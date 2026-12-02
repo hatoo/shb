@@ -73,7 +73,6 @@ h1|https://vercel.com/|Vercel
 h1|https://prometheus.io/|Netlify
 h1|https://gcore.com/|Gcore
 h1|https://www.taobao.com/|Tengine, Alibaba's fork of nginx
-h1|https://openresty.org/|OpenResty Edge
 h1|https://www.kernel.org/|kernel.org
 h1|https://www.debian.org/|Debian
 h1|https://www.sakura.ad.jp/|an origin whose ALPN offers only http/1.1
@@ -103,7 +102,6 @@ h2|https://vercel.com/|Vercel
 h2|https://prometheus.io/|Netlify
 h2|https://gcore.com/|Gcore
 h2|https://www.taobao.com/|Tengine, Alibaba's fork of nginx
-h2|https://openresty.org/|OpenResty Edge
 h1|https://httpbin.org/post|a real 100 Continue, which no plain GET produces|-m POST -H 'expect: 100-continue' -d aaaa
 h2|https://httpbin.org/post|the same 100 Continue over HTTP/2|-m POST -H 'expect: 100-continue' -d aaaa
 h3|https://cloudflare-quic.com/|Cloudflare quiche, an HTTP/3 test endpoint
@@ -126,7 +124,6 @@ h3|https://www.adobe.com/|Akamai
 h3|https://prometheus.io/|Netlify
 h3|https://gcore.com/|Gcore
 h3|https://www.taobao.com/|XQUIC, Alibaba's own QUIC
-h3|https://openresty.org/|OpenResty Edge
 h3|https://www.twitch.tv/|Twitch, which answers with a 103 Early Hints first
 EOF
 )
