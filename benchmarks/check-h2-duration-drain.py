@@ -124,6 +124,7 @@ async def check(binary, workers):
         report = json.loads(stdout)
         total = sum(row["accepted"] for row in ledgers)
         assert report["requests"] == dict(total=total, ok=total, errors=0, connectErrors=0)
+        assert report["requestBudget"] == dict(used=total, unresolved=0)
         assert report["latencySamples"] == total
         assert report["statusCodes"] == {"200": total}
         assert report["latencySeconds"]["max"] >= 0.5

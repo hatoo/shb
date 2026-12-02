@@ -98,11 +98,19 @@ fn exhausted_budget_still_fails_live_requests_and_held_give_backs_once() {
         true,
     );
     assert_eq!((conn.streams.len(), conn.held, started), (1, 2, 3));
+    stats
+        .finish_requests(started, conn.streams.len() as u64 + conn.held)
+        .unwrap();
+    assert_eq!((stats.budget_used, stats.unresolved), (3, 3));
     fail_connect(&mut stats, &mut started, budget);
     assert_eq!((stats.errors, stats.connect_errors), (0, 0));
     conn.fail_inflight(&mut stats);
     conn.fail_inflight(&mut stats);
     assert_eq!((started, stats.errors, stats.connect_errors), (3, 3, 0));
+    stats
+        .finish_requests(started, conn.streams.len() as u64 + conn.held)
+        .unwrap();
+    assert_eq!((stats.budget_used, stats.unresolved), (3, 0));
     assert_samples(&stats, 0);
 }
 
@@ -125,6 +133,10 @@ fn a_confirmed_give_back_can_pay_for_a_later_connect_failure() {
     answer(&mut conn, &mut stats, &mut started, 1);
     let samples = stats.latencies_ns.clone();
     assert_eq!((started, conn.held), (2, 0));
+    stats
+        .finish_requests(started, conn.streams.len() as u64 + conn.held)
+        .unwrap();
+    assert_eq!((stats.budget_used, stats.unresolved), (2, 1));
     fail_connect(&mut stats, &mut started, budget);
     conn.fail_inflight(&mut stats);
     assert_eq!((started, stats.errors, stats.connect_errors), (3, 2, 1));

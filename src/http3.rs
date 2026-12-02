@@ -1306,6 +1306,13 @@ pub fn run_worker(
         }
     }
 
+    stats.finish_requests(
+        started,
+        conns
+            .iter()
+            .map(|conn| conn.streams.len() as u64 + conn.give_backs.unjudged)
+            .sum(),
+    )?;
     finish_io(
         &submitter,
         &mut sq,
@@ -1585,10 +1592,14 @@ mod tests {
             g.give_back(8, &mut stats, &mut started);
         }
         assert_eq!((started, stats.errors), (8, 0), "not decided yet");
+        stats.finish_requests(started, g.unjudged).unwrap();
+        assert_eq!((stats.budget_used, stats.unresolved), (8, 8));
         g.judge(false, 8, &mut stats, &mut started);
         assert_eq!(stats.errors, 0, "something is still in flight");
         g.judge(true, 8, &mut stats, &mut started);
         assert_eq!((started, stats.errors), (8, 8));
+        stats.finish_requests(started, g.unjudged).unwrap();
+        assert_eq!((stats.budget_used, stats.unresolved), (8, 0));
     }
 
     /// A GOAWAY can arrive a datagram ahead of the responses it lets
@@ -1603,9 +1614,14 @@ mod tests {
         }
         g.judge(false, 100, &mut stats, &mut started);
         assert_eq!((started, stats.errors, g.unjudged), (100, 0, 90));
+        stats.finish_requests(started, 10 + g.unjudged).unwrap();
+        assert_eq!((stats.budget_used, stats.unresolved), (100, 100));
         g.completed = 10;
+        stats.completed = 10;
         g.judge(false, 100, &mut stats, &mut started);
         assert_eq!((started, stats.errors, g.unjudged), (10, 0, 0));
+        stats.finish_requests(started, g.unjudged).unwrap();
+        assert_eq!((stats.budget_used, stats.unresolved), (10, 0));
     }
 
     /// A server that keeps a connection open only to turn away many times

@@ -13,6 +13,12 @@ pub struct Stats {
     /// ok has to be in this table, or it does not sum to what the report says
     /// completed.
     pub status_counts: Box<[u64; 1000]>,
+    /// Net worker request budget consumed, including failed connection charges
+    /// and excluding refunded retries. This is not a count of wire requests.
+    pub budget_used: u64,
+    /// Budget still owned at worker exit: active requests (possibly unsent)
+    /// and unprocessed requests whose retry/error verdict is still pending.
+    pub unresolved: u64,
 }
 
 impl Default for Stats {
@@ -25,11 +31,36 @@ impl Default for Stats {
             bytes_sent: 0,
             latencies_ns: Vec::new(),
             status_counts: Box::new([0u64; 1000]),
+            budget_used: 0,
+            unresolved: 0,
         }
     }
 }
 
 impl Stats {
+    /// Snapshot once, before teardown erases request ownership. The caller
+    /// counts unresolved work from live state, independently of the budget.
+    /// Never turn a broken ledger into an apparently complete report.
+    pub fn finish_requests(&mut self, budget_used: u64, unresolved: u64) -> std::io::Result<()> {
+        if self
+            .completed
+            .checked_add(self.errors)
+            .and_then(|total| total.checked_add(unresolved))
+            != Some(budget_used)
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!(
+                    "request budget mismatch: {budget_used} used, {} completed, {} errors, {unresolved} unresolved",
+                    self.completed, self.errors,
+                ),
+            ));
+        }
+        self.budget_used = budget_used;
+        self.unresolved = unresolved;
+        Ok(())
+    }
+
     /// `status_code` is three digits, which is what every decoder produces,
     /// so it is always in the table
     pub fn record_success(&mut self, status_code: u16, request_start: Instant) {
@@ -43,6 +74,8 @@ impl Stats {
         self.completed += other.completed;
         self.errors += other.errors;
         self.connect_errors += other.connect_errors;
+        self.budget_used += other.budget_used;
+        self.unresolved += other.unresolved;
         self.bytes_received += other.bytes_received;
         self.bytes_sent += other.bytes_sent;
         self.latencies_ns.extend(other.latencies_ns);
@@ -448,6 +481,7 @@ mod tests {
         a.connect_errors = 1;
         a.bytes_received = 100;
         a.bytes_sent = 10;
+        a.finish_requests(7, 4).unwrap();
 
         let mut b = Stats::default();
         b.record_success(200, Instant::now());
@@ -456,6 +490,7 @@ mod tests {
         b.connect_errors = 2;
         b.bytes_received = 200;
         b.bytes_sent = 20;
+        b.finish_requests(11, 6).unwrap();
 
         a.merge(b);
         assert_eq!(a.completed, 3);
@@ -466,16 +501,44 @@ mod tests {
         assert_eq!(a.status_counts[200], 2);
         assert_eq!(a.status_counts[500], 1);
         assert_eq!(a.latencies_ns.len(), 3);
+        assert_eq!((a.budget_used, a.unresolved), (18, 10));
     }
 
     fn assert_same_stats(actual: &Stats, expected: &Stats) {
         assert_eq!(actual.completed, expected.completed);
         assert_eq!(actual.errors, expected.errors);
         assert_eq!(actual.connect_errors, expected.connect_errors);
+        assert_eq!(actual.budget_used, expected.budget_used);
+        assert_eq!(actual.unresolved, expected.unresolved);
         assert_eq!(actual.bytes_received, expected.bytes_received);
         assert_eq!(actual.bytes_sent, expected.bytes_sent);
         assert_eq!(actual.latencies_ns, expected.latencies_ns);
         assert_eq!(actual.status_counts, expected.status_counts);
+    }
+
+    #[test]
+    fn final_budget_preserves_samples_and_rejects_inconsistent_or_overflowed_ledgers() {
+        let mut stats = Stats::default();
+        stats.record_success(200, Instant::now());
+        stats.errors = 2;
+        stats.connect_errors = 1;
+        let samples = stats.latencies_ns.clone();
+        let pointer = stats.latencies_ns.as_ptr();
+        stats.finish_requests(7, 4).unwrap();
+        for (used, unresolved) in [(2, 0), (8, 4), (7, 0), (2, u64::MAX)] {
+            let error = stats.finish_requests(used, unresolved).unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+            assert_eq!((stats.budget_used, stats.unresolved), (7, 4));
+        }
+        assert_eq!(stats.latencies_ns, samples);
+        assert_eq!(stats.latencies_ns.as_ptr(), pointer);
+        assert_eq!(stats.status_counts[200], 1);
+        assert_eq!(
+            (stats.completed, stats.errors, stats.connect_errors),
+            (1, 2, 1)
+        );
+        stats.completed = u64::MAX;
+        assert!(stats.finish_requests(1, 0).is_err());
     }
 
     fn worker(id: usize) -> Stats {
@@ -489,6 +552,9 @@ mod tests {
         stats.connect_errors = id as u64;
         stats.bytes_received = id as u64 * 197;
         stats.bytes_sent = id as u64 * 97;
+        stats
+            .finish_requests(stats.completed + stats.errors + id as u64, id as u64)
+            .unwrap();
         stats
     }
 
@@ -547,6 +613,9 @@ mod tests {
                 input.latencies_ns.clear();
                 input.latencies_ns.reserve(len + 4096);
                 input.completed = len as u64;
+                input
+                    .finish_requests(input.completed + input.errors + id as u64, id as u64)
+                    .unwrap();
                 input.status_counts.fill(0);
                 for i in 0..len {
                     input.latencies_ns.push([u64::MAX, 0, 73, 73][(i + id) % 4]);
@@ -555,6 +624,8 @@ mod tests {
                 expected.completed += input.completed;
                 expected.errors += input.errors;
                 expected.connect_errors += input.connect_errors;
+                expected.budget_used += input.budget_used;
+                expected.unresolved += input.unresolved;
                 expected.bytes_received += input.bytes_received;
                 expected.bytes_sent += input.bytes_sent;
                 expected.latencies_ns.extend_from_slice(&input.latencies_ns);

@@ -35,6 +35,10 @@ pub fn print_report(args: &Args, threads: usize, stats: &mut Stats, elapsed: Dur
     );
     println!("Requests/sec: {:.1}", stats.completed as f64 / secs);
     println!(
+        "Budget used:  {} ({} unresolved at exit)",
+        stats.budget_used, stats.unresolved
+    );
+    println!(
         "Transfer:     recv {:.2} MB/s ({} bytes), sent {:.2} MB/s ({} bytes)",
         stats.bytes_received as f64 / secs / (1024.0 * 1024.0),
         stats.bytes_received,
@@ -112,6 +116,10 @@ pub fn print_json_report(
             "ok": stats.completed,
             "errors": stats.errors,
             "connectErrors": stats.connect_errors,
+        },
+        "requestBudget": {
+            "used": stats.budget_used,
+            "unresolved": stats.unresolved,
         },
         "requestsPerSec": stats.completed as f64 / secs,
         "bytesReceived": stats.bytes_received,

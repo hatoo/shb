@@ -293,6 +293,11 @@ fn check(case: Case, tls: bool, workers: usize) {
     };
     let workers = workers as u64;
     assert_eq!(seen, if case == Case::Upload { 2 } else { 6 } * workers);
+    assert_eq!(report["requestBudget"]["used"], seen);
+    assert_eq!(
+        report["requestBudget"]["unresolved"],
+        if case == Case::Cutoff { 4 * workers } else { 0 }
+    );
     assert_eq!(
         report["requests"],
         serde_json::json!({"ok":ok*workers,"errors":errors*workers,"total":(ok+errors)*workers,"connectErrors":0}),

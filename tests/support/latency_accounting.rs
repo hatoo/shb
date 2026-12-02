@@ -9,6 +9,12 @@ pub fn assert_samples(report: &serde_json::Value) {
     let ok = report["requests"]["ok"].as_u64().unwrap();
     let errors = report["requests"]["errors"].as_u64().unwrap();
     assert_eq!(report["requests"]["total"], ok + errors, "{report}");
+    let unresolved = report["requestBudget"]["unresolved"].as_u64().unwrap();
+    assert_eq!(
+        report["requestBudget"]["used"],
+        ok + errors + unresolved,
+        "{report}"
+    );
     assert_eq!(report["latencySamples"].as_u64(), Some(ok), "{report}");
     assert_eq!(
         report["statusCodes"]

@@ -992,6 +992,14 @@ pub fn run_worker(
         debug_assert_eq!(started, stats.completed + stats.errors);
     }
 
+    stats.finish_requests(
+        started,
+        conns
+            .iter()
+            .map(|conn| conn.streams.len() as u64 + conn.held)
+            .sum(),
+    )?;
+
     // Best-effort GOAWAY before closing so servers do not log our teardown as
     // a connection error. The frame is tiny, so a non-blocking send on the raw
     // fd is enough; if the socket buffer is full we just close as before.
