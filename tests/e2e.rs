@@ -24,6 +24,9 @@ mod body_sources;
 #[path = "support/latency_accounting.rs"]
 mod latency_accounting;
 
+#[path = "support/final_budget.rs"]
+mod final_budget;
+
 #[path = "support/h2_timeout.rs"]
 mod h2_timeout;
 
@@ -195,6 +198,10 @@ fn shb_fail(args: &[&str]) -> String {
 }
 
 fn assert_all_ok(report: &serde_json::Value, n: u64, status: &str) {
+    assert_eq!(
+        report["requestBudget"],
+        serde_json::json!({"used": n, "unresolved": 0})
+    );
     assert_eq!(report["requests"]["ok"], n, "report: {report}");
     assert_eq!(report["requests"]["errors"], 0, "report: {report}");
     assert_eq!(report["statusCodes"][status], n, "report: {report}");
@@ -1198,6 +1205,10 @@ fn h3_refused_connections_preserve_the_exact_request_budget() {
         assert_eq!(report["requests"]["total"], requests, "{report}");
         assert_eq!(report["requests"]["errors"], requests, "{report}");
         assert_eq!(report["requests"]["connectErrors"], requests, "{report}");
+        assert_eq!(
+            report["requestBudget"],
+            serde_json::json!({"used": requests, "unresolved": 0})
+        );
         assert_eq!(report["requests"]["ok"], 0, "{report}");
         assert_eq!(report["statusCodes"], serde_json::json!({}));
         assert!(report["latencySeconds"].is_null());

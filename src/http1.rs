@@ -737,6 +737,10 @@ pub fn run_worker(
         }
     }
 
+    stats.finish_requests(
+        started,
+        conns.iter().filter(|conn| conn.active).count() as u64,
+    )?;
     for (conn_idx, conn) in conns.iter_mut().enumerate() {
         retire(&submitter, &mut sq, conn_idx, conn)?;
     }

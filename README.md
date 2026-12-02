@@ -137,6 +137,17 @@ On `http://` URLs `--http2` uses prior knowledge (no `Upgrade` dance); on
 `https://` the protocol is negotiated with ALPN.
 
 By default, `-z` stops at its deadline and reports responses completed so far.
+The report also shows the net request budget used and how much remains
+unresolved at exit. JSON adds `requestBudget: {"used": ..., "unresolved": ...}`;
+the existing `requests` fields keep their meanings. `used` always equals
+`requests.ok + requests.errors + unresolved`. This is a budget ledger, not a
+count of requests sent on the wire: it includes charged connection failures
+and excludes refunded retries. Unresolved work includes requests waiting to
+be sent or completed, and refusals still awaiting a retry/error decision.
+It contributes no success, error or latency sample until resolved. H1 reserves
+its first request before connecting; H2/H3 reserve streams once ready, charging
+failed connection attempts separately. Cutoff counts reflect that distinction.
+
 For an HTTP/2 run that accounts for all outstanding requests, use
 `--http2 -z 10s --drain-timeout 2s`. Each worker stops opening streams and
 reconnecting at its issuing deadline, then finishes existing uploads and

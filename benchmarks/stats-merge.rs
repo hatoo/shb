@@ -132,6 +132,9 @@ fn make_workers(samples: &[u64], count: usize, grown: bool) -> Vec<stats::Stats>
             }
             start += len;
             worker
+                .finish_requests(worker.completed + worker.errors, 0)
+                .unwrap();
+            worker
         })
         .collect()
 }
@@ -214,6 +217,8 @@ fn main() {
         assert_eq!(result.completed, n as u64);
         assert_eq!(result.errors, (workers * (workers - 1) / 2 * 3) as u64);
         assert_eq!(result.connect_errors, (workers * (workers - 1) / 2) as u64);
+        assert_eq!(result.budget_used, result.completed + result.errors);
+        assert_eq!(result.unresolved, 0);
         assert_eq!(result.bytes_received, n as u64 * 197);
         assert_eq!(result.bytes_sent, n as u64 * 97);
         let mut expected_status = [0; 1000];
