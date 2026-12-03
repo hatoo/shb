@@ -19,6 +19,8 @@ const PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
 /// second, which a long run reaches.
 const MAX_STREAM_ID: u32 = 0x7fff_ffff;
 const FRAME_HEADER_LEN: usize = 9;
+/// Bound CONTINUATION carry even when the peer never finishes a field block.
+const MAX_HEADER_BLOCK: usize = 1 << 20;
 
 // Frame types
 const DATA: u8 = 0x0;
@@ -78,9 +80,9 @@ const WINDOW_REFRESH: u32 = 1 << 30;
 pub enum Event {
     /// The response headers arrived; the stream may still be carrying a body
     Status { stream_id: u32, status: u16 },
-    /// The stream is finished
+    /// The response is complete and its body length has been validated
     End { stream_id: u32 },
-    /// The peer gave up on this stream
+    /// The peer gave up, or its response was malformed
     Reset { stream_id: u32 },
     /// The peer never acted on this stream, so the request is not lost: it
     /// can be sent again as if for the first time (RFC 9113 Section 8.7)
@@ -96,6 +98,12 @@ struct OpenStream {
     sent: usize,
     /// What this stream's flow-control window still allows
     window: i64,
+    /// Response content only, excluding DATA padding.
+    received: u64,
+    length: Option<u64>,
+    /// Zero until final response headers arrive.
+    status: u16,
+    no_body: bool,
 }
 
 pub struct Connection {
@@ -148,6 +156,8 @@ pub struct Connection {
     /// The peer's preface - its first SETTINGS - has arrived. Until it has,
     /// nothing else may (RFC 9113 Section 3.4).
     peer_preface_seen: bool,
+    /// Every request on this connection has the same method.
+    is_head: bool,
 }
 
 impl Connection {
@@ -171,7 +181,13 @@ impl Connection {
             table_size_update: None,
             goaway: false,
             peer_preface_seen: false,
+            is_head: false,
         }
+    }
+
+    /// Configure HEAD response semantics before opening any streams.
+    pub fn set_head_request(&mut self) {
+        self.is_head = true;
     }
 
     /// Queue the client preface, our settings and the connection window bump
@@ -274,6 +290,10 @@ impl Connection {
                 id,
                 sent: 0,
                 window: self.peer_initial_window as i64,
+                received: 0,
+                length: None,
+                status: 0,
+                no_body: self.is_head,
             },
         );
         if !body.is_empty() {
@@ -462,7 +482,7 @@ impl Connection {
             }
 
             match kind {
-                DATA => self.on_data(stream, flags, payload, events),
+                DATA => self.on_data(stream, flags, payload, events)?,
                 HEADERS => self.on_headers(stream, flags, payload, events)?,
                 CONTINUATION => self.on_continuation(stream, flags, payload, events)?,
                 SETTINGS => self.on_settings(flags, payload)?,
@@ -477,7 +497,25 @@ impl Connection {
         Ok(pos)
     }
 
-    fn on_data(&mut self, stream: u32, flags: u8, payload: &[u8], events: &mut Vec<Event>) {
+    fn on_data(
+        &mut self,
+        stream: u32,
+        flags: u8,
+        payload: &[u8],
+        events: &mut Vec<Event>,
+    ) -> Result<()> {
+        if stream == 0 {
+            bail!("DATA on stream zero");
+        }
+        let content_len = if flags & FLAG_PADDED != 0 {
+            let pad = *payload.first().ok_or_else(|| bad("padded DATA"))? as usize;
+            payload
+                .len()
+                .checked_sub(pad + 1)
+                .ok_or_else(|| bad("DATA padding"))?
+        } else {
+            payload.len()
+        };
         // The whole frame counts against the connection window, padding included
         self.recv_consumed += payload.len() as u32;
         if self.recv_consumed >= WINDOW_REFRESH {
@@ -485,9 +523,26 @@ impl Connection {
             self.recv_consumed = 0;
             self.window_update(0, credit);
         }
-        if flags & FLAG_END_STREAM != 0 && self.finish_stream(stream) {
-            events.push(Event::End { stream_id: stream });
+        if let Some(s) = self.open.get_mut(stream as u64) {
+            let total = s.received.checked_add(content_len as u64);
+            if s.status == 0
+                || total.is_none_or(|n| {
+                    if s.no_body {
+                        n != 0
+                    } else {
+                        s.length.is_some_and(|length| n > length)
+                    }
+                })
+            {
+                self.reject_response(stream, events);
+                return Ok(());
+            }
+            s.received = total.unwrap();
         }
+        if flags & FLAG_END_STREAM != 0 {
+            self.complete_response(stream, events);
+        }
+        Ok(())
     }
 
     fn on_headers(
@@ -516,7 +571,7 @@ impl Connection {
         if flags & FLAG_END_HEADERS != 0 {
             return self.complete_headers(stream, flags & FLAG_END_STREAM != 0, block, events);
         }
-        self.header_block.extend_from_slice(block);
+        self.carry_headers(block)?;
         self.header_stream = stream;
         self.header_end_stream = flags & FLAG_END_STREAM != 0;
         Ok(())
@@ -532,7 +587,7 @@ impl Connection {
         if self.header_stream == 0 || stream != self.header_stream {
             bail!("unexpected CONTINUATION");
         }
-        self.header_block.extend_from_slice(payload);
+        self.carry_headers(payload)?;
         if flags & FLAG_END_HEADERS == 0 {
             return Ok(());
         }
@@ -552,21 +607,77 @@ impl Connection {
         block: &[u8],
         events: &mut Vec<Event>,
     ) -> Result<()> {
-        // A section with no `:status` is trailers, and a 1xx is informational
-        // and precedes the real response (RFC 9110 Section 15.2); neither is
-        // the status this request gets answered with
-        if let Some(status) = hpack::find_status(block)?
-            && !crate::is_informational(status)
-        {
-            events.push(Event::Status {
-                stream_id: stream,
-                status,
-            });
+        if block.len() > MAX_HEADER_BLOCK {
+            bail!("oversized HTTP/2 field block");
         }
-        if end_stream && self.finish_stream(stream) {
-            events.push(Event::End { stream_id: stream });
+        let headers = hpack::decode_response(block)?;
+        let Some(s) = self.open.get_mut(stream as u64) else {
+            return Ok(());
+        };
+        let valid = !headers.malformed
+            && match (s.status, headers.status) {
+                (0, Some(code)) if (100..200).contains(&code) && code != 101 => {
+                    !end_stream && headers.length.is_none()
+                }
+                (0, Some(code)) if (200..600).contains(&code) => {
+                    s.status = code;
+                    s.length = headers.length;
+                    s.no_body |= matches!(code, 204 | 304);
+                    events.push(Event::Status {
+                        stream_id: stream,
+                        status: code,
+                    });
+                    code != 204 || headers.length.is_none()
+                }
+                // Trailers must finish the response and cannot replace its length.
+                (200..=599, None) => end_stream && headers.length.is_none(),
+                _ => false,
+            };
+        if !valid {
+            self.reject_response(stream, events);
+        } else if end_stream {
+            self.complete_response(stream, events);
         }
         Ok(())
+    }
+
+    fn carry_headers(&mut self, fragment: &[u8]) -> Result<()> {
+        if fragment.len() > MAX_HEADER_BLOCK - self.header_block.len() {
+            bail!("oversized HTTP/2 field block");
+        }
+        self.header_block.extend_from_slice(fragment);
+        Ok(())
+    }
+
+    fn reject_response(&mut self, stream: u32, events: &mut Vec<Event>) {
+        if self.finish_stream(stream) {
+            self.response_error(stream, events);
+        }
+    }
+
+    fn response_error(&mut self, stream: u32, events: &mut Vec<Event>) {
+        // RFC 9113 Section 8.1.1: malformed messages are stream errors, so
+        // valid parallel responses can still finish on this connection.
+        self.frame_header(4, RST_STREAM, 0, stream);
+        self.out.extend_from_slice(&1u32.to_be_bytes()); // PROTOCOL_ERROR
+        events.push(Event::Reset { stream_id: stream });
+    }
+
+    fn complete_response(&mut self, stream: u32, events: &mut Vec<Event>) {
+        let Some(s) = self.open.take(stream as u64) else {
+            return;
+        };
+        let complete = s.status != 0
+            && if s.no_body {
+                s.received == 0
+            } else {
+                s.length.is_none_or(|length| length == s.received)
+            };
+        if complete {
+            events.push(Event::End { stream_id: stream });
+        } else {
+            self.response_error(stream, events);
+        }
     }
 
     fn on_settings(&mut self, flags: u8, payload: &[u8]) -> Result<()> {
@@ -739,6 +850,7 @@ mod tests {
 
     mod body_burst;
     mod continuation;
+    mod finalization;
     mod windows;
 
     fn frame(kind: u8, flags: u8, stream: u32, payload: &[u8]) -> Vec<u8> {
@@ -1385,7 +1497,7 @@ mod tests {
         c.take_output();
         let mut events = Vec::new();
         // One pad-length byte, the block, then two padding bytes
-        let payload = [1u8, 0x88, 0, 0];
+        let payload = [2u8, 0x88, 0, 0];
         c.feed(
             &frame(
                 HEADERS,
@@ -1406,6 +1518,8 @@ mod tests {
         c.take_output();
         let mut events = Vec::new();
         let body = vec![0u8; 16384];
+        c.feed(&frame(HEADERS, FLAG_END_HEADERS, id, &[0x88]), &mut events)
+            .unwrap();
         // Well short of the refresh threshold: no update yet
         for _ in 0..16 {
             c.feed(&frame(DATA, 0, id, &body), &mut events).unwrap();
