@@ -156,6 +156,12 @@ impl SendStream {
                 || (self.fin && !self.fin_sent))
     }
 
+    /// Only fresh bytes remain. Loss and a FIN at the sent offset can make
+    /// progress without connection credit and must stay on the ready queue.
+    pub fn needs_connection_credit(&self) -> bool {
+        !self.reset && self.lost.is_empty() && self.sent < self.buf.len() - self.buf_start
+    }
+
     /// Retransmissions use packet room but no new connection credit. Only
     /// previously unsent bytes are limited by `credit` (RFC 9000 Section 4.1).
     pub fn next_send(&self, max: usize, credit: u64) -> Option<(u64, &[u8], bool)> {
