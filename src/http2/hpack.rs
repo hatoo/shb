@@ -247,11 +247,52 @@ fn read_str<'a>(buf: &'a [u8], pos: &mut usize) -> Result<(&'a [u8], bool)> {
 /// Metadata needed to validate response completion. Invalid HTTP values are
 /// stream errors; malformed HPACK remains a connection error. Keep walking
 /// after a bad value so compression errors cannot hide behind it.
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ResponseHeaders {
     pub status: Option<u16>,
     pub length: Option<u64>,
     pub malformed: bool,
+    /// No table updates or incremental indexing, even before SETTINGS is ACKed.
+    reusable: bool,
+}
+
+/// One small, fully decoded field block per connection. The byte key owns its
+/// storage and includes every field, including values we do not interpret.
+/// Only stateless representations are admitted; stream semantics are always
+/// checked by the connection after decoding (including on a cache hit).
+pub struct ResponseDecoder {
+    block: [u8; 64],
+    len: u8,
+    headers: ResponseHeaders,
+}
+
+impl ResponseDecoder {
+    pub fn new() -> Self {
+        Self {
+            block: [0; 64],
+            // Also permits an empty trailer block to have an unambiguous key.
+            len: u8::MAX,
+            headers: ResponseHeaders {
+                status: None,
+                length: None,
+                malformed: false,
+                reusable: false,
+            },
+        }
+    }
+
+    pub fn decode(&mut self, block: &[u8]) -> Result<ResponseHeaders> {
+        if block.len() == usize::from(self.len) && self.block.get(..block.len()) == Some(block) {
+            return Ok(self.headers);
+        }
+        let headers = decode_response(block)?;
+        if block.len() <= self.block.len() && headers.reusable && !headers.malformed {
+            self.block[..block.len()].copy_from_slice(block);
+            self.len = block.len() as u8;
+            self.headers = headers;
+        }
+        Ok(headers)
+    }
 }
 
 /// Decode completion metadata from the entire field block, including fields
@@ -261,6 +302,7 @@ pub fn decode_response(block: &[u8]) -> Result<ResponseHeaders> {
         status: None,
         length: None,
         malformed: false,
+        reusable: true,
     };
     let mut pos = 0;
     while pos < block.len() {
@@ -288,8 +330,10 @@ pub fn decode_response(block: &[u8]) -> Result<ResponseHeaders> {
         // Literal field: incremental (01), size update (001), never (0001) or
         // without indexing (0000)
         let name_index = if first & 0x40 != 0 {
+            response.reusable = false;
             decode_int(block, &mut pos, 6)?
         } else if first & 0x20 != 0 {
+            response.reusable = false;
             // Dynamic table size update, no field follows
             decode_int(block, &mut pos, 5)?;
             continue;
@@ -333,6 +377,10 @@ pub fn decode_response(block: &[u8]) -> Result<ResponseHeaders> {
     }
     Ok(response)
 }
+
+#[cfg(test)]
+#[path = "hpack_cache_tests.rs"]
+mod cache_tests;
 
 #[cfg(test)]
 fn find_status(block: &[u8]) -> Result<Option<u16>> {
