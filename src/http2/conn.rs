@@ -115,6 +115,7 @@ pub struct Connection {
     pending: Vec<u8>,
     /// Header block fragments of a HEADERS still awaiting END_HEADERS
     header_block: Vec<u8>,
+    response_decoder: hpack::ResponseDecoder,
     /// Stream awaiting CONTINUATION, or zero when no field block is pending.
     /// The first fragment may be empty, so the buffer length is not its state.
     header_stream: u32,
@@ -167,6 +168,7 @@ impl Connection {
             spare: Vec::new(),
             pending: Vec::new(),
             header_block: Vec::new(),
+            response_decoder: hpack::ResponseDecoder::new(),
             header_stream: 0,
             header_end_stream: false,
             next_id: 1,
@@ -610,7 +612,7 @@ impl Connection {
         if block.len() > MAX_HEADER_BLOCK {
             bail!("oversized HTTP/2 field block");
         }
-        let headers = hpack::decode_response(block)?;
+        let headers = self.response_decoder.decode(block)?;
         let Some(s) = self.open.get_mut(stream as u64) else {
             return Ok(());
         };
@@ -851,6 +853,7 @@ mod tests {
     mod body_burst;
     mod continuation;
     mod finalization;
+    mod header_cache;
     mod windows;
 
     fn frame(kind: u8, flags: u8, stream: u32, payload: &[u8]) -> Vec<u8> {
