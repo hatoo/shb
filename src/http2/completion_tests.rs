@@ -234,12 +234,19 @@ fn completion_schedules_preserve_notices_accounting_and_samples_at_every_cut() {
             end(),
             frame(0, 1, 3, &[], &[End(3)]),
         ],
-        vec![end()],
-        vec![interim(), trailer()],
-        vec![headers(), frame(1, 4, 1, &[0x8d], &[Status(1, 404)]), end()],
+        vec![frame(0, 1, 1, b"body", &[Reset(1)])],
+        vec![
+            interim(),
+            frame(1, 5, 1, &[0, 1, b'x', 1, b'y'], &[Reset(1)]),
+        ],
+        vec![
+            headers(),
+            frame(1, 4, 1, &[0x8d], &[Reset(1)]),
+            frame(0, 1, 1, b"body", &[]),
+        ],
         vec![
             ok(),
-            frame(1, 5, 1, &[0x8d], &[Status(1, 404)]),
+            frame(1, 5, 1, &[0x8d], &[]),
             frame(0, 1, 1, &[], &[]),
             frame(3, 0, 1, &[0; 4], &[]),
         ],
@@ -286,5 +293,72 @@ fn completion_schedules_preserve_notices_accounting_and_samples_at_every_cut() {
             "completion schedule {index}: {} transport schedules",
             len + 2
         );
+    }
+}
+
+#[test]
+fn body_validation_preserves_parallel_streams_refunds_and_latency_at_every_cut() {
+    use Notice::*;
+    let headers = || frame(1, 4, 1, b"\x88\x0f\x0d\x0213", &[Status(1, 200)]);
+    let valid = || frame(1, 5, 3, &[0x88], &[Status(3, 200), End(3)]);
+    let short = || frame(0, 1, 1, b"short", &[Reset(1)]);
+    let schedules = [
+        vec![headers(), short(), valid()],
+        vec![
+            headers(),
+            frame(0, 0, 1, b"hello", &[]),
+            valid(),
+            frame(0, 1, 1, b" world!!", &[End(1)]),
+        ],
+        vec![
+            headers(),
+            frame(0, 1, 1, b"hello world!!!", &[Reset(1)]),
+            valid(),
+        ],
+        vec![
+            headers(),
+            frame(3, 0, 5, &[0, 0, 0, 7], &[Retry(5)]),
+            short(),
+            valid(),
+        ],
+        vec![
+            headers(),
+            frame(3, 0, 1, &[0, 0, 0, 7], &[Retry(1)]),
+            frame(0, 1, 1, b"short", &[]),
+            valid(),
+        ],
+        vec![
+            headers(),
+            frame(3, 0, 1, &[0; 4], &[Reset(1)]),
+            frame(0, 1, 1, b"short", &[]),
+            valid(),
+        ],
+        vec![
+            headers(),
+            short(),
+            frame(
+                7,
+                0,
+                0,
+                &[0, 0, 0, 3, 0, 0, 0, 0],
+                &[Retry(5), Retry(7), Goaway],
+            ),
+            valid(),
+        ],
+        vec![
+            headers(),
+            short(),
+            frame(3, 0, 1, &[0, 0, 0, 7], &[]),
+            valid(),
+        ],
+        // No END_STREAM: exact content alone must not record a success.
+        vec![headers(), frame(0, 0, 1, b"hello world!!", &[]), valid()],
+    ];
+    for frames in &schedules {
+        let len = frames.iter().map(|f| f.bytes.len()).sum();
+        for cut in 0..=len {
+            run_schedule(frames, &[cut]);
+        }
+        run_schedule(frames, &(0..=len).collect::<Vec<_>>());
     }
 }

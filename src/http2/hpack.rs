@@ -10,9 +10,9 @@
 //!
 //! Responses go the other way: the client advertises
 //! `SETTINGS_HEADER_TABLE_SIZE = 0`, which forbids the peer's encoder from
-//! indexing, so decoding needs no dynamic table either. And since the only
-//! field worth reading is `:status`, [`find_status`] walks the block measuring
-//! fields and steps over every one of them without decoding its contents.
+//! indexing, so decoding needs no dynamic table either. [`decode_response`]
+//! walks the whole block and reads `:status` and `content-length`; other
+//! values remain encoded.
 
 use anyhow::{Result, bail};
 
@@ -244,15 +244,24 @@ fn read_str<'a>(buf: &'a [u8], pos: &mut usize) -> Result<(&'a [u8], bool)> {
     Ok((s, huffman))
 }
 
-/// Find `:status` in a response header block
-///
-/// Every other field is measured and stepped over; none of their names or
-/// values are decoded.
-///
-/// `Ok(None)` means the block carried no `:status` at all, which is what a
-/// trailer section looks like (RFC 9113 Section 8.1); it is the caller's job
-/// to tell that apart from a response.
-pub fn find_status(block: &[u8]) -> Result<Option<u16>> {
+/// Metadata needed to validate response completion. Invalid HTTP values are
+/// stream errors; malformed HPACK remains a connection error. Keep walking
+/// after a bad value so compression errors cannot hide behind it.
+#[derive(Debug)]
+pub struct ResponseHeaders {
+    pub status: Option<u16>,
+    pub length: Option<u64>,
+    pub malformed: bool,
+}
+
+/// Decode completion metadata from the entire field block, including fields
+/// after :status. No body or decoded string storage is needed.
+pub fn decode_response(block: &[u8]) -> Result<ResponseHeaders> {
+    let mut response = ResponseHeaders {
+        status: None,
+        length: None,
+        malformed: false,
+    };
     let mut pos = 0;
     while pos < block.len() {
         let first = block[pos];
@@ -260,8 +269,13 @@ pub fn find_status(block: &[u8]) -> Result<Option<u16>> {
             // Fully indexed field
             let index = decode_int(block, &mut pos, 7)?;
             if (STATUS_INDEX_LO..=STATUS_INDEX_HI).contains(&index) {
-                return Ok(Some(STATUS_BY_INDEX[(index - STATUS_INDEX_LO) as usize]));
+                response.malformed |= response
+                    .status
+                    .replace(STATUS_BY_INDEX[(index - STATUS_INDEX_LO) as usize])
+                    .is_some();
             }
+            // The static content-length value is empty, not zero.
+            response.malformed |= index == 28;
             if index == 0 {
                 bail!("HPACK index 0");
             }
@@ -283,32 +297,135 @@ pub fn find_status(block: &[u8]) -> Result<Option<u16>> {
             decode_int(block, &mut pos, 4)?
         };
 
-        let named_status = if name_index == 0 {
+        let (named_status, named_length) = if name_index == 0 {
             let (name, huffman) = read_str(block, &mut pos)?;
             if huffman {
                 // RFC 7541 Appendix B gives one encoding of this fixed name;
                 // compare it directly without decoding or allocating a string.
-                name == b"\xb8\x84\x8d\x36\xa3"
+                (
+                    name == b"\xb8\x84\x8d\x36\xa3",
+                    name == b"\x21\xea\x49\x6a\x4a\xd4\x16\xa9\x93\x3f",
+                )
             } else {
-                name == b":status"
+                (name == b":status", name == b"content-length")
             }
         } else {
             if name_index > 61 {
                 bail!("HPACK dynamic table reference");
             }
-            (STATUS_INDEX_LO..=STATUS_INDEX_HI).contains(&name_index)
+            (
+                (STATUS_INDEX_LO..=STATUS_INDEX_HI).contains(&name_index),
+                name_index == 28,
+            )
         };
         let (value, huffman) = read_str(block, &mut pos)?;
         if named_status {
-            return crate::status::status_value(value, huffman).map(Some);
+            match crate::status::status_value(value, huffman) {
+                Ok(status) => response.malformed |= response.status.replace(status).is_some(),
+                Err(_) => response.malformed = true,
+            }
+        } else if named_length {
+            match crate::status::decimal_value(value, huffman) {
+                Ok(length) => response.malformed |= response.length.replace(length).is_some(),
+                Err(_) => response.malformed = true,
+            }
         }
     }
-    Ok(None)
+    Ok(response)
+}
+
+#[cfg(test)]
+fn find_status(block: &[u8]) -> Result<Option<u16>> {
+    let response = decode_response(block)?;
+    if response.malformed {
+        bail!("malformed response fields");
+    }
+    Ok(response.status)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn content_length_names_and_values_support_plain_huffman_and_static_names() {
+        for mode in [0x00, 0x10, 0x40] {
+            for (name, mask) in [
+                (b"content-length".as_slice(), 0),
+                (b"\x21\xea\x49\x6a\x4a\xd4\x16\xa9\x93\x3f".as_slice(), 0x80),
+            ] {
+                for (value, value_mask) in [(b"13".as_slice(), 0), (b"\x0b\x3f".as_slice(), 0x80)] {
+                    for before in [false, true] {
+                        let mut block = vec![0x20];
+                        if !before {
+                            block.push(0x88);
+                        }
+                        block.extend([mode, mask | name.len() as u8]);
+                        block.extend_from_slice(name);
+                        block.push(value_mask | value.len() as u8);
+                        block.extend_from_slice(value);
+                        if before {
+                            block.push(0x88);
+                        }
+                        let decoded = decode_response(&block).unwrap();
+                        assert!(!decoded.malformed, "{block:?}");
+                        assert_eq!((decoded.status, decoded.length), (Some(200), Some(13)));
+                    }
+                }
+            }
+        }
+        for block in [
+            b"\x88\x0f\x0d\x0213".as_slice(),
+            b"\x88\x5c\x82\x0b\x3f",
+            b"\x88\x1f\x0d\x0213",
+        ] {
+            let decoded = decode_response(block).unwrap();
+            assert!(!decoded.malformed);
+            assert_eq!((decoded.status, decoded.length), (Some(200), Some(13)));
+        }
+    }
+
+    #[test]
+    fn invalid_values_and_duplicate_fields_are_stream_errors() {
+        for value in [
+            b"".as_slice(),
+            b"-1",
+            b"1x",
+            b"13,13",
+            b"18446744073709551616",
+        ] {
+            let mut block = vec![0x88];
+            literal_indexed_name(&mut block, 28, value);
+            assert!(decode_response(&block).unwrap().malformed);
+        }
+        for block in [
+            b"\x88\x88".as_slice(),
+            b"\x88\x9c", // indexed empty content-length
+            b"\x88\x0f\x0d\x010\x0f\x0d\x011",
+            b"\x88\x0f\x0d\x010\x0f\x0d\x010",
+            b"\x88\x0f\x0d\x82\x0b\x3e", // bad Huffman padding
+            b"\x08\x032x0",
+        ] {
+            assert!(decode_response(block).unwrap().malformed, "{block:?}");
+        }
+    }
+
+    #[test]
+    fn compression_errors_after_status_or_bad_values_are_not_skipped() {
+        for prefix in [b"\x88".as_slice(), b"\x88\x0f\x0d\x01x"] {
+            for tail in [
+                b"\xff".as_slice(),
+                b"\xbe",
+                b"\x80",
+                b"\x00\x03ab",
+                b"\x0f\x0d\x03x",
+            ] {
+                let mut block = prefix.to_vec();
+                block.extend_from_slice(tail);
+                assert!(decode_response(&block).is_err(), "{block:?}");
+            }
+        }
+    }
 
     #[test]
     fn integers_round_trip_across_the_prefix_boundary() {

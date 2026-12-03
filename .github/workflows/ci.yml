@@ -71,6 +71,20 @@ jobs:
           path: ${{ runner.temp }}/h2-duration-drain.json
           if-no-files-found: ignore
 
+      - name: HTTP/2 complete responses and exact accounting (hyper-h2)
+        timeout-minutes: 3
+        run: |
+          "$RUNNER_TEMP/h2-drain-venv/bin/python" -m unittest discover -s benchmarks -p 'test_h2_finalization.py' -v
+          "$RUNNER_TEMP/h2-drain-venv/bin/python" benchmarks/h2_finalization.py --shb ./target/release/shb --output "$RUNNER_TEMP/h2-finalization.json"
+
+      - name: Retain HTTP/2 finalization wire and accounting evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: h2-finalization
+          path: ${{ runner.temp }}/h2-finalization.json
+          if-no-files-found: ignore
+
       - name: Literal QPACK status names (aioquic)
         run: |
           python3 -m unittest discover -s benchmarks -p 'test_h3_response_fragments.py'

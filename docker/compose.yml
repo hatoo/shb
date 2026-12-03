@@ -153,7 +153,9 @@ services:
   # Bun, from the image its own project publishes. Another HTTP/1.1 and
   # HTTP/2, and an eighth QUIC implementation - Bun writes all three itself.
   bun:
-    image: oven/bun:1.4.0
+    # 1.4.0 and 1.4.5 ignore the peer's HPACK table limit. Pin the official
+    # 1.4.6-canary.1+c24943ad0 image containing oven-sh/bun@9183b4eb's fix.
+    image: oven/bun:canary@sha256:dc753128772690aadfbf935b4cf622a8d3028622950506732b3983a217585bd7
     command: ["bun", "run", "/app/server.js"]
     volumes:
       - "./conf:/certs:ro"

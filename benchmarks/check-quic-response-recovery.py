@@ -215,6 +215,21 @@ class Failures:
         assert not self.errors, ('peer callback failure', self.errors)
 
 
+class PacketEvents:
+    def __init__(self, quic):
+        # aioquic clears its logger reference when close completes, including
+        # inside datagrams_to_send. Retain the trace so the last packet's
+        # evidence remains available instead of dropping or skipping it.
+        self.trace = quic._quic_logger
+        self.cursor = 0
+
+    def take(self):
+        events = list(self.trace._events)
+        pending = events[self.cursor:]
+        self.cursor = len(events)
+        return pending
+
+
 async def until(predicate, failures, label, timeout=5):
     try:
         async with asyncio.timeout(timeout):
@@ -251,7 +266,7 @@ async def check(binary, config, case):
             self.h3 = H3Connection(self._quic)
             self.scripted = False
             self.generation = 0
-            self.cursor = 0
+            packet_events = PacketEvents(self._quic)
             self.uploads = {}
             write_ack = self._quic._write_ack_frame
 
@@ -265,8 +280,7 @@ async def check(binary, config, case):
 
             def send(now):
                 result = datagrams(now)
-                events = list(self._quic._quic_logger._events)
-                for event in events[self.cursor:]:
+                for event in packet_events.take():
                     if event['name'] != 'transport:packet_sent':
                         continue
                     packet = event['data']
@@ -278,7 +292,6 @@ async def check(binary, config, case):
                         if frame['frame_type'] == 'stream' and frame['stream_id'] == 0:
                             ledger['server_stream_packets'].append(dict(
                                 pn=packet['header']['packet_number'], **frame))
-                self.cursor = len(events)
                 return result
             self._quic.datagrams_to_send = send
             peers.append(self)

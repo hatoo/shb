@@ -768,6 +768,9 @@ pub fn run_worker(
                         // server has agreed to h2; this flush carries the
                         // ClientHello.
                         let mut h2 = Connection::new();
+                        if target.method == "HEAD" {
+                            h2.set_head_request();
+                        }
                         if tls_setup.is_none() {
                             h2.initiate();
                         }

@@ -208,6 +208,24 @@ class OracleTests(unittest.TestCase):
         self.assertEqual(oracle.response_for(token), 41)
 
 
+class PacketEventTests(unittest.TestCase):
+    def test_trace_survives_close_during_datagrams_to_send(self):
+        trace = SimpleNamespace(_events=[])
+        quic = SimpleNamespace(_quic_logger=trace)
+        capture = fixture.PacketEvents(quic)
+        first = dict(name='transport:packet_sent', data=dict(packet_number=1))
+        trace._events.append(first)
+        self.assertEqual(capture.take(), [first])
+        self.assertEqual(capture.take(), [])
+        # The real connection ends the trace and clears its reference during
+        # close. Events added before that clear must still be consumed once.
+        last = dict(name='transport:packet_sent', data=dict(packet_number=2))
+        trace._events.append(last)
+        quic._quic_logger = None
+        self.assertEqual(capture.take(), [last])
+        self.assertEqual(capture.take(), [])
+
+
 class FailureTests(unittest.IsolatedAsyncioTestCase):
     async def test_callback_error_beats_successful_predicate(self):
         failures = fixture.Failures()
