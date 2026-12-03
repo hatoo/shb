@@ -139,6 +139,10 @@ def validate_result(row):
         expected_diagnostics = ['[drive] truncated QPACK field section', '[broken] 1 requests in flight discarded']
     elif workload['name'] in ('bad-value-20', 'bad-value-2x0', 'bad-value-padding'):
         expected_diagnostics = ['[drive] malformed :status', '[broken] 1 requests in flight discarded']
+    elif not row['original'] and workload['name'] in ('missing-status', 'missing-:statu', 'missing-:statusx'):
+        # The complete-section reader rejects missing response control data
+        # when HEADERS arrives. Keep exact zero-success/error/wire checks.
+        expected_diagnostics = ['[drive] invalid HTTP/3 response headers', '[broken] 1 requests in flight discarded']
     else:
         expected_diagnostics = [f'[fail] stream {sid} reset=None status=0' for sid in peer['requests']]
     require(sorted(diagnostics) == sorted(expected_diagnostics), 'parser-error', diagnostics)

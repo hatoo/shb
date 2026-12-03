@@ -278,6 +278,7 @@ impl H3Init {
 
 struct Conn {
     fd: RawFd,
+    is_head: bool,
     quic: Option<Connection>,
     /// QUIC handshake finished and the H3 control/QPACK streams are set up
     h3_ready: bool,
@@ -336,6 +337,7 @@ impl Conn {
     fn new() -> Self {
         Conn {
             fd: -1,
+            is_head: false,
             quic: None,
             h3_ready: false,
             h3_init: None,
@@ -478,7 +480,7 @@ fn fill_streams(
             InFlight {
                 stream_id: qsid,
                 start: Instant::now(),
-                reader: ResponseReader::default(),
+                reader: ResponseReader::new(conn.is_head),
                 unsent: request[sent..].to_vec(),
             },
         );
@@ -855,10 +857,10 @@ fn drive(
                 // connection, timed from there: what is measured is a
                 // request the server answered, not one it turned away.
                 conn.give_backs.give_back(parallel, stats, started);
-            } else if reset.is_some() || status == 0 {
-                // Every response begins with a HEADERS frame carrying
-                // :status (RFC 9114 Section 4.1); a stream that ends without
-                // one never answered the request
+            } else if reset.is_some() || !inflight.reader.complete() {
+                // FIN is successful only after a final status, complete
+                // frames and the declared body. A partial response gets no
+                // success/status count or latency sample.
                 if narrate() {
                     eprintln!("[fail] stream {id} reset={reset:?} status={status}");
                 }
@@ -960,7 +962,10 @@ pub fn run_worker(
     let recv_msg = recv::template();
     let mut conns: Vec<Conn> = Vec::with_capacity(connections);
     for _ in 0..connections {
-        conns.push(Conn::new());
+        conns.push(Conn {
+            is_head: target.method == "HEAD",
+            ..Conn::new()
+        });
     }
     // Sends outliving their connection; before the ring for the same reason
     let mut retired: Vec<Retired> = Vec::new();
@@ -1486,6 +1491,10 @@ fn finish_close(
 #[cfg(test)]
 #[path = "http3/critical_tests.rs"]
 mod critical_tests;
+
+#[cfg(test)]
+#[path = "http3/finalization_tests.rs"]
+mod finalization_tests;
 
 #[cfg(test)]
 #[path = "http3/budget_tests.rs"]

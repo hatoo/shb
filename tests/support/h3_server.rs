@@ -205,7 +205,9 @@ pub fn h3_server_addr() -> SocketAddr {
                                 if stream.send_response(response).await.is_err() {
                                     return;
                                 }
-                                if !body.is_empty() {
+                                // HEAD describes the GET representation without
+                                // sending its body (RFC 9110 Section 9.3.2).
+                                if !body.is_empty() && request.method() != http::Method::HEAD {
                                     let _ = stream
                                         .send_data(bytes::Bytes::from_static(body.as_bytes()))
                                         .await;

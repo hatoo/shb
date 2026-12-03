@@ -42,7 +42,7 @@ const SETTINGS_QPACK_BLOCKED_STREAMS: u64 = 0x07;
 /// The client's control stream contents: the stream type then SETTINGS
 ///
 /// `QPACK_MAX_TABLE_CAPACITY: 0` is what forbids the peer from inserting into
-/// the dynamic table, which in turn lets [`qpack::find_status`] stay stateless
+/// the dynamic table, which in turn lets [`qpack::decode_response`] stay stateless
 /// and never block on an unreceived insert.
 pub fn control_stream_prelude() -> Vec<u8> {
     let mut settings = Vec::new();
@@ -87,11 +87,36 @@ pub struct ResponseReader {
     pending: Vec<u8>,
     /// Bytes still to skip from the frame being read
     skip: u64,
-    /// Status from the first HEADERS frame (0 = not seen yet)
+    /// Status from the final response HEADERS (0 = not seen yet)
     status: u16,
+    /// Sum of declared DATA lengths; `skip == 0` proves they all arrived.
+    body: u64,
+    length: Option<u64>,
+    no_body: bool,
+    trailers: bool,
 }
 
 impl ResponseReader {
+    pub fn new(is_head: bool) -> Self {
+        Self {
+            no_body: is_head,
+            ..Self::default()
+        }
+    }
+
+    /// Called only after QUIC FIN and after consuming all readable bytes.
+    /// The frame/body ledgers follow xdp-http's custom reader (MIT).
+    pub fn complete(&self) -> bool {
+        (200..600).contains(&self.status)
+            && self.skip == 0
+            && self.pending.is_empty()
+            && if self.no_body {
+                self.body == 0
+            } else {
+                self.length.is_none_or(|n| n == self.body)
+            }
+    }
+
     pub fn status(&self) -> u16 {
         self.status
     }
@@ -137,6 +162,10 @@ impl ResponseReader {
             };
             let header_len = n1 + n2;
             if kind == FRAME_HEADERS {
+                // Match the advertised field-section limit and bound carry.
+                if len > 1 << 20 {
+                    bail!("oversized HTTP/3 field section");
+                }
                 let end = pos + header_len + len as usize;
                 if buf.len() < end {
                     // Wait for the whole field section: decoding it in pieces
@@ -148,16 +177,39 @@ impl ResponseReader {
                 // informational and precedes the real response (RFC 9110
                 // Section 15.2); neither is the status this request gets
                 // answered with
-                if let Some(status) = qpack::find_status(section)?
-                    && !crate::is_informational(status)
-                {
-                    self.status = status;
+                let (status, length) = qpack::decode_response(section)?;
+                match (self.status, status) {
+                    (0, Some(code)) if (100..200).contains(&code) && code != 101 => {
+                        if length.is_some() {
+                            bail!("Content-Length in informational response");
+                        }
+                    }
+                    (0, Some(code)) if (200..600).contains(&code) => {
+                        if code == 204 && length.is_some() {
+                            bail!("Content-Length in 204 response");
+                        }
+                        self.status = code;
+                        self.length = length;
+                        self.no_body |= matches!(code, 204 | 304);
+                    }
+                    (200..=599, None) if !self.trailers && length.is_none() => {
+                        self.trailers = true;
+                    }
+                    _ => bail!("invalid HTTP/3 response headers"),
                 }
                 pos = end;
                 continue;
             }
-            if kind == FRAME_GOAWAY && len > 1 << 20 {
-                bail!("oversized GOAWAY");
+            if kind == FRAME_DATA {
+                if self.status == 0 || self.trailers {
+                    bail!("DATA outside response body");
+                }
+                self.body = self
+                    .body
+                    .checked_add(len)
+                    .ok_or_else(|| anyhow::anyhow!("HTTP/3 body length overflow"))?;
+            } else if [2, 3, 4, 5, 6, 7, 8, 9, 13].contains(&kind) {
+                bail!("unexpected HTTP/3 response frame");
             }
             // DATA and anything else the client may ignore: skip by length
             pos += header_len;
@@ -270,6 +322,136 @@ mod tests {
         v.extend_from_slice(&varint(payload.len() as u64));
         v.extend_from_slice(payload);
         v
+    }
+
+    fn response(status: u8, length: Option<&[u8]>, body: &[u8]) -> Vec<u8> {
+        let mut section = vec![0, 0, 0xc0 | status];
+        if let Some(length) = length {
+            section.extend_from_slice(&[0x54, length.len() as u8]);
+            section.extend_from_slice(length);
+        }
+        let mut bytes = frame(FRAME_HEADERS, &section);
+        bytes.extend(frame(FRAME_DATA, body));
+        bytes
+    }
+
+    fn check_splits(bytes: &[u8], head: bool, expected: bool) {
+        for split in 0..=bytes.len() {
+            let mut reader = ResponseReader::new(head);
+            let valid = reader.feed(&bytes[..split]).is_ok()
+                && reader.feed(&bytes[split..]).is_ok()
+                && reader.complete();
+            assert_eq!(valid, expected, "split {split}, bytes {bytes:?}");
+        }
+        let mut reader = ResponseReader::new(head);
+        let valid = bytes.iter().all(|b| reader.feed(&[*b]).is_ok()) && reader.complete();
+        assert_eq!(valid, expected, "byte-at-a-time, bytes {bytes:?}");
+    }
+
+    #[test]
+    fn completion_requires_full_frames_and_matching_body() {
+        let bytes = response(25, Some(b"13"), b"hello world!!");
+        check_splits(&bytes, false, true);
+        // Every premature FIN, including inside frame varints/HEADERS/DATA.
+        for end in 0..bytes.len() {
+            check_splits(&bytes[..end], false, false);
+        }
+        for length in [b"0".as_slice(), b"5", b"14", b"18446744073709551615"] {
+            check_splits(&response(25, Some(length), b"hello world!!"), false, false);
+        }
+        check_splits(&response(25, None, b"unknown length"), false, true);
+        check_splits(&response(25, Some(b"0"), b""), false, true);
+    }
+
+    #[test]
+    fn unknown_frame_after_complete_body_must_also_finish() {
+        let mut bytes = response(25, Some(b"13"), b"hello world!!");
+        let boundary = bytes.len();
+        // Two-byte type and length varints, including partial varints at FIN.
+        bytes.extend(frame(0x1f * 3 + 0x21, &[b'x'; 70]));
+        check_splits(&bytes, false, true);
+        for end in boundary + 1..bytes.len() {
+            check_splits(&bytes[..end], false, false);
+        }
+        assert!(!ResponseReader::default().complete());
+    }
+
+    #[test]
+    fn no_body_responses_use_method_and_status_semantics() {
+        check_splits(&response(25, Some(b"13"), b""), true, true);
+        check_splits(&response(25, None, b""), true, true);
+        check_splits(&response(25, Some(b"1"), b"x"), true, false);
+        // Static index 26 is 304; index 64 is 204 (extended QPACK integer).
+        check_splits(&response(26, Some(b"13"), b""), false, true);
+        check_splits(&response(26, Some(b"13"), b"x"), false, false);
+        let headers = frame(FRAME_HEADERS, &[0, 0, 0xff, 1]);
+        check_splits(&headers, false, true);
+        let mut with_data = headers;
+        with_data.extend(frame(FRAME_DATA, b"x"));
+        check_splits(&with_data, false, false);
+        check_splits(
+            &frame(FRAME_HEADERS, b"\0\0\xff\x01\x54\x010"),
+            false,
+            false,
+        );
+    }
+
+    #[test]
+    fn informational_headers_and_trailers_keep_the_final_body_ledger() {
+        let early = frame(FRAME_HEADERS, &[0, 0, 0xd8]);
+        check_splits(&early, false, false);
+        let mut bytes = early;
+        bytes.extend(response(25, Some(b"4"), b"body"));
+        bytes.extend(frame(FRAME_HEADERS, b"\0\0\x23abc\x011"));
+        bytes.extend(frame(0x21, b"ignored after trailers"));
+        check_splits(&bytes, false, true);
+        for tail in [
+            frame(FRAME_DATA, b""),
+            frame(FRAME_HEADERS, b"\0\0"),
+            frame(FRAME_HEADERS, b"\0\0\xd9"),
+        ] {
+            let mut invalid = bytes.clone();
+            invalid.extend(tail);
+            check_splits(&invalid, false, false);
+        }
+        for first in [
+            frame(FRAME_DATA, b"body"),
+            frame(FRAME_HEADERS, b"\0\0"),
+            frame(FRAME_HEADERS, b"\0\0\xd8\x54\x010"),
+        ] {
+            let mut invalid = first;
+            invalid.extend(response(25, None, b""));
+            check_splits(&invalid, false, false);
+        }
+    }
+
+    #[test]
+    fn second_status_and_trailer_length_cannot_replace_final_metadata() {
+        for section in [b"\0\0\xd9".as_slice(), b"\0\0\xd8", b"\0\0\x54\x010"] {
+            let mut bytes = response(25, Some(b"13"), b"short");
+            bytes.extend(frame(FRAME_HEADERS, section));
+            check_splits(&bytes, false, false);
+        }
+    }
+
+    #[test]
+    fn response_header_carry_is_bounded_and_reserved_frames_rejected() {
+        let mut bytes = varint(FRAME_HEADERS);
+        bytes.extend(varint((1 << 20) + 1));
+        let mut reader = ResponseReader::default();
+        assert!(reader.feed(&bytes).is_err());
+        assert!(reader.pending.is_empty());
+        for kind in [2, 3, 4, 5, 6, 7, 8, 9, 13] {
+            let mut bytes = response(25, None, b"");
+            bytes.extend(frame(kind, b""));
+            check_splits(&bytes, false, false);
+        }
+        let mut reader = ResponseReader {
+            body: u64::MAX,
+            status: 200,
+            ..Default::default()
+        };
+        assert!(reader.feed(&frame(FRAME_DATA, b"x")).is_err());
     }
 
     /// The worked examples from RFC 9000 Appendix A.1, so the codec is checked
