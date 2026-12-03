@@ -149,6 +149,13 @@ def audit(row):
     if len(requests) != count:
         raise ValueError('independent request ledger differs')
     for peer in row['peers']:
+        if peer.get('close_error'):
+            # shb retires the socket after its final budget, including TLS.
+            # A read-side reset is a completed teardown only after every
+            # response in that connection's cohort was written and audited.
+            # Never accept a failed write or a premature close as success.
+            if peer.get('close_stage') != 'read' or (not case['timeout'] and len(peer['requests']) != 8):
+                raise ValueError('premature peer close or failed write')
         if len({r['id'] for r in peer['requests']}) != len(peer['requests']):
             raise ValueError('duplicate request id')
         if peer['alpn'] != ('h2' if row['tls'] else None):
@@ -185,24 +192,30 @@ async def trial(binary, context, name, case, workers, tls, baseline):
         task = asyncio.current_task()
         peers.add(task)
         session = writer.get_extra_info('ssl_object')
-        ledger = dict(requests=[], response_writes='', alpn=session.selected_alpn_protocol() if session else None)
+        ledger = dict(requests=[], response_writes='', alpn=session.selected_alpn_protocol() if session else None,
+                      close_error=None, close_stage=None)
         ledgers.append(ledger)
         conn = H2Connection(config=H2Configuration(client_side=False))
+        stage = 'control-write'
         try:
             conn.initiate_connection()
-            writer.write(conn.data_to_send())
-            await writer.drain()
-            while data := await reader.read(65536):
+            await write_controls(writer, conn)
+            while True:
+                stage = 'read'
+                data = await reader.read(65536)
+                if not data:
+                    break
+                stage = 'control-write'
                 events = conn.receive_data(data)
                 # Flush complete control frames before a deliberate partial
                 # frame. Later bytes would become that frame's payload.
-                writer.write(conn.data_to_send())
-                await writer.drain()
+                await write_controls(writer, conn)
                 for event in events:
                     if isinstance(event, RequestReceived):
                         sid = event.stream_id
                         wire = response(case, sid)
                         ledger['requests'].append(dict(id=sid, method=dict(event.headers)[b':method'].decode(), response=wire.hex()))
+                        stage = 'response-write'
                         pos = 0
                         while pos < len(wire):
                             size = (1 if pos < 12 else 4096) if case['fragmented'] else len(wire)
@@ -211,14 +224,11 @@ async def trial(binary, context, name, case, workers, tls, baseline):
                             await writer.drain()
                             ledger['response_writes'] += part.hex()
                             pos += len(part)
-                            if case['fragmented']:
+                            if case['fragmented'] and pos < len(wire):
                                 await asyncio.sleep(.001)
-                writer.write(conn.data_to_send())
-                await writer.drain()
-        except (ConnectionResetError, BrokenPipeError):
-            # Timeout deliberately closes an incomplete response connection.
-            if not case['timeout']:
-                failures.append('unexpected reset/broken pipe')
+        except (ConnectionResetError, BrokenPipeError) as error:
+            ledger['close_error'] = repr(error)
+            ledger['close_stage'] = stage
         except Exception as error:
             failures.append(repr(error))
         finally:
@@ -260,6 +270,13 @@ async def trial(binary, context, name, case, workers, tls, baseline):
                    peers=ledgers, failures=failures, cleanup=dict(client_reaped=process is not None and process.returncode is not None,
                        communication_joined=communication is not None and communication.done(), server_closed=not server.is_serving(), peers_closed=not peers))
     return row
+
+
+async def write_controls(writer, conn):
+    data = conn.data_to_send()
+    if data:
+        writer.write(data)
+        await writer.drain()
 
 
 async def main(args):

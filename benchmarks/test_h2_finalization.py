@@ -2,8 +2,9 @@
 import copy
 import json
 import unittest
+from unittest.mock import AsyncMock, Mock
 
-from h2_finalization import audit, cases, decode_wire, response
+from h2_finalization import audit, cases, decode_wire, response, write_controls
 
 
 def evidence(name='short-length'):
@@ -65,6 +66,40 @@ class AuditTests(unittest.TestCase):
         for name in ('literal-name', 'huffman-name', 'plain-length'):
             decoded = decode_wire(response(cases()[name], 1), 1)
             self.assertEqual(decoded['sections'], [[(b':status', b'200'), (b'content-length', b'13')]])
+
+    def test_only_fully_written_cohort_accepts_a_read_side_teardown_reset(self):
+        row = evidence('valid')
+        row['peers'][0].update(close_error='ConnectionResetError()', close_stage='read')
+        audit(row)
+        for mutate in [
+            lambda r: r['peers'][0].update(close_stage='response-write'),
+            lambda r: r['peers'][0]['requests'].pop(),
+            lambda r: r['peers'][0].update(response_writes=r['peers'][0]['response_writes'][:-2]),
+        ]:
+            changed = copy.deepcopy(row)
+            mutate(changed)
+            with self.assertRaises(ValueError):
+                audit(changed)
+
+
+class ControlWrites(unittest.IsolatedAsyncioTestCase):
+    async def test_empty_control_queue_does_not_write_or_drain_a_closed_transport(self):
+        writer = Mock()
+        writer.drain = AsyncMock(side_effect=BrokenPipeError())
+        conn = Mock()
+        conn.data_to_send.return_value = b''
+        await write_controls(writer, conn)
+        writer.write.assert_not_called()
+        writer.drain.assert_not_awaited()
+
+    async def test_nonempty_control_write_failures_are_propagated(self):
+        writer = Mock()
+        writer.drain = AsyncMock(side_effect=BrokenPipeError())
+        conn = Mock()
+        conn.data_to_send.return_value = b'control'
+        with self.assertRaises(BrokenPipeError):
+            await write_controls(writer, conn)
+        writer.write.assert_called_once_with(b'control')
 
 
 if __name__ == '__main__':
