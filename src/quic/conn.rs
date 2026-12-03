@@ -278,6 +278,13 @@ pub struct Connection {
     /// stream to build each packet is work proportional to the streams in
     /// flight; this keeps it proportional to the streams that have data.
     send_queue: VecDeque<u64>,
+    /// Scheduling adapted from hatoo/xdp-http commit 0f4c482 (MIT).
+    /// Fresh sends waiting for a larger MAX_DATA. Loss may also put one of
+    /// these streams on send_queue; membership here stays unique until a
+    /// grant or retirement, so repeated loss cannot grow this queue.
+    connection_blocked: VecDeque<u64>,
+    /// Retired IDs awaiting amortized compaction of connection_blocked.
+    connection_blocked_retired: usize,
     base_stream: u64,
     /// Cumulative peer uni limit advertised in our transport parameters. We
     /// never send MAX_STREAMS, and advertise no peer bidirectional streams.
@@ -328,6 +335,8 @@ struct StreamPair {
     retired: bool,
     /// Already in `send_queue`, so it is not queued twice
     queued: bool,
+    /// Has an entry in connection_blocked, independently of ready loss work.
+    credit_queued: bool,
 }
 
 /// A connection ID the peer issued, and the token it would end a stateless
@@ -419,6 +428,8 @@ impl Connection {
             next_uni: 0,
             streams: VecDeque::new(),
             send_queue: VecDeque::new(),
+            connection_blocked: VecDeque::new(),
+            connection_blocked_retired: 0,
             base_stream: 0,
             max_peer_uni: local_params.initial_max_streams_uni,
             peer_uni: Vec::new(),
@@ -1324,7 +1335,7 @@ impl Connection {
                 final_size,
             } => self.on_reset(id, error, final_size)?,
             Frame::StopSending { id, error } => self.on_stop_sending(id, error),
-            Frame::MaxData(limit) => self.max_data_peer = self.max_data_peer.max(limit),
+            Frame::MaxData(limit) => self.on_max_data(limit),
             Frame::MaxStreamData { id, limit } => self.on_max_stream_data(id, limit),
             Frame::MaxStreams { uni, limit } => {
                 if !uni {
@@ -1465,6 +1476,27 @@ impl Connection {
         }
         // A raised limit can unblock bytes that would not fit before
         self.queue_send(id);
+    }
+
+    fn on_max_data(&mut self, limit: u64) {
+        if limit <= self.max_data_peer {
+            return;
+        }
+        self.max_data_peer = limit;
+        self.connection_blocked_retired = 0;
+        while let Some(id) = self.connection_blocked.pop_front() {
+            let Some(i) = self.stream_index(id) else {
+                continue;
+            };
+            let Some(pair) = self.streams[i].as_mut() else {
+                continue;
+            };
+            pair.credit_queued = false;
+            if !pair.queued && pair.send.has_pending() {
+                pair.queued = true;
+                self.send_queue.push_back(id);
+            }
+        }
     }
 
     /// Answered on the next packet. A client that never migrates has one path,
@@ -2008,6 +2040,13 @@ impl Connection {
         if pair.queued {
             return;
         }
+        if self.data_sent == self.max_data_peer && pair.send.needs_connection_credit() {
+            if !pair.credit_queued {
+                pair.credit_queued = true;
+                self.connection_blocked.push_back(id);
+            }
+            return;
+        }
         pair.queued = true;
         self.send_queue.push_back(id);
     }
@@ -2028,6 +2067,7 @@ impl Connection {
             finished: false,
             retired: false,
             queued: false,
+            credit_queued: false,
         }));
         Some(id)
     }
@@ -2180,11 +2220,28 @@ impl Connection {
         {
             return;
         }
-        if let Some(mut pair) = self.streams[i].take()
-            && self.spare_bufs.len() < SPARES
-        {
-            self.spare_bufs
-                .push((pair.send.take_buf(), pair.recv.take_buf()));
+        if let Some(mut pair) = self.streams[i].take() {
+            if pair.credit_queued {
+                // Usually a cancelled blocked request. Compact in batches:
+                // removing each ID separately makes a mass timeout quadratic.
+                // At most one stale ID per live blocked entry is retained.
+                self.connection_blocked_retired += 1;
+                if self.connection_blocked_retired >= self.connection_blocked.len().div_ceil(2) {
+                    let base = self.base_stream;
+                    let streams = &self.streams;
+                    self.connection_blocked.retain(|&pending| {
+                        (pending / 4)
+                            .checked_sub(base)
+                            .and_then(|i| streams.get(i as usize))
+                            .is_some_and(Option::is_some)
+                    });
+                    self.connection_blocked_retired = 0;
+                }
+            }
+            if self.spare_bufs.len() < SPARES {
+                self.spare_bufs
+                    .push((pair.send.take_buf(), pair.recv.take_buf()));
+            }
         }
         // Trim the front so the ring does not grow for the life of the run
         while matches!(self.streams.front(), Some(None)) {
@@ -2556,6 +2613,8 @@ mod tests {
     mod receive;
     mod receive_limits;
     mod retry_token;
+    mod send_blocked;
+    mod send_blocked_wire;
     mod stream_limits;
     mod uni_finished;
     mod uni_send_credit;
@@ -2771,7 +2830,7 @@ mod tests {
                 fin: false
             }]
         );
-        assert!(conn.send_queue.contains(&blocked));
+        assert!(conn.connection_blocked.contains(&blocked));
         assert_eq!(conn.data_sent, 6);
     }
 
