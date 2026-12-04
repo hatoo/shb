@@ -106,6 +106,7 @@ pub fn print_json_report(
         serde_json::Value::Object(obj)
     });
     let report = serde_json::json!({
+        "version": env!("CARGO_PKG_VERSION"),
         "url": args.url,
         "protocol": protocol_name(args),
         "threads": threads,

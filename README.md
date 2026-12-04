@@ -132,6 +132,7 @@ and `--disable-keepalive` only applies to HTTP/1.1.
 | `--http2` | off | Use HTTP/2 |
 | `--http3` | off | Use HTTP/3 (requires an `https://` URL) |
 | `-j, --json` | off | Print the report as JSON |
+| `-V, --version` | | Print the crate version and exit (no URL required) |
 
 On `http://` URLs `--http2` uses prior knowledge (no `Upgrade` dance); on
 `https://` the protocol is negotiated with ALPN.
@@ -211,6 +212,8 @@ Options:
           Number of concurrent streams per connection (HTTP/2 and HTTP/3) [default: 1]
   -h, --help
           Print help (see more with '--help')
+  -V, --version
+          Print version
 ```
 
 The default for `-t` is the number of physical cores on the machine running
@@ -305,10 +308,12 @@ declining the connection, and what it turned away on it counts as errors, so
 that a server turning everything away ends a run rather than being asked
 for ever.
 
-`-j` prints the same run as JSON, with every latency in seconds:
+`-j` prints the same run as JSON, with every latency in seconds. The top-level
+`version` field records the shb crate version, also printed by `shb --version`:
 
 ```json
 {
+  "version": "0.6.0",
   "url": "http://127.0.0.1:3010/",
   "protocol": "HTTP/2",
   "threads": 8,
