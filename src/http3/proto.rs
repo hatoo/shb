@@ -349,6 +349,28 @@ mod tests {
     }
 
     #[test]
+    fn invalid_ignored_huffman_is_rejected_at_every_response_split() {
+        let bad = b"\x56\x84\xff\xff\xff\xff"; // server: EOS
+        for prefix in [b"\0\0\xd9".as_slice(), b"\0\0\xd8", b"\0\0"] {
+            let mut section = prefix.to_vec();
+            section.extend_from_slice(bad);
+            let mut wire = if prefix.len() == 2 {
+                frame(FRAME_HEADERS, b"\0\0\xd9")
+            } else {
+                Vec::new()
+            };
+            wire.extend(frame(FRAME_HEADERS, &section));
+            for split in 0..=wire.len() {
+                let mut reader = ResponseReader::default();
+                let result = reader
+                    .feed(&wire[..split])
+                    .and_then(|()| reader.feed(&wire[split..]));
+                assert!(result.is_err(), "{prefix:?} split {split}");
+            }
+        }
+    }
+
+    #[test]
     fn completion_requires_full_frames_and_matching_body() {
         let bytes = response(25, Some(b"13"), b"hello world!!");
         check_splits(&bytes, false, true);
