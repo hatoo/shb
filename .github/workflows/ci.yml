@@ -85,6 +85,20 @@ jobs:
           path: ${{ runner.temp }}/h2-finalization.json
           if-no-files-found: ignore
 
+      - name: HTTP/2 early receive frame-size validation (TCP and TLS)
+        timeout-minutes: 3
+        run: |
+          "$RUNNER_TEMP/h2-drain-venv/bin/python" -m unittest discover -s benchmarks -p 'test_h2_frame_size.py' -v
+          "$RUNNER_TEMP/h2-drain-venv/bin/python" benchmarks/h2_frame_size.py --shb ./target/release/shb --output "$RUNNER_TEMP/h2-frame-size.json"
+
+      - name: Retain HTTP/2 frame-size wire and accounting evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: h2-frame-size
+          path: ${{ runner.temp }}/h2-frame-size.json
+          if-no-files-found: ignore
+
       - name: Literal QPACK status names (aioquic)
         run: |
           python3 -m unittest discover -s benchmarks -p 'test_h3_response_fragments.py'
