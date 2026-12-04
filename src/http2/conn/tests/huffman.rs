@@ -1,0 +1,96 @@
+use super::*;
+
+fn ignored(bad: &[u8]) -> Vec<u8> {
+    let mut block = vec![0x88, 0, 1, b'x', 0x80 | bad.len() as u8];
+    block.extend_from_slice(bad);
+    block
+}
+
+#[test]
+fn invalid_ignored_huffman_never_completes_at_any_transport_or_header_cut() {
+    for bad in [
+        b"\xff\xff\xff\xff".as_slice(),
+        b"\x18",
+        b"\x1f\xff",
+        b"\xfe",
+    ] {
+        let block = ignored(bad);
+        for split in 0..=block.len() {
+            let mut wire = frame(HEADERS, FLAG_END_STREAM, 1, &block[..split]);
+            wire.extend(frame(CONTINUATION, FLAG_END_HEADERS, 1, &block[split..]));
+            for cut in 0..=wire.len() + 1 {
+                let mut c = connected();
+                c.start_stream(&[0x82], b"").unwrap();
+                let mut events = Vec::new();
+                let result = if cut > wire.len() {
+                    wire.chunks(1).try_for_each(|b| c.feed(b, &mut events))
+                } else {
+                    c.feed(&wire[..cut], &mut events)
+                        .and_then(|()| c.feed(&wire[cut..], &mut events))
+                };
+                assert!(result.unwrap_err().to_string().contains("HPACK Huffman"));
+                assert!(events.is_empty(), "split={split}, cut={cut}");
+            }
+        }
+        let mut c = connected();
+        c.start_stream(&[0x82], b"").unwrap();
+        let mut events = Vec::new();
+        assert!(c.feed(&frame(HEADERS, 5, 1, &block), &mut events).is_err());
+        assert!(events.is_empty());
+    }
+}
+
+#[test]
+fn invalid_huffman_trailer_preserves_only_previously_completed_streams() {
+    for fragmented in [false, true] {
+        let mut c = connected();
+        for id in [1, 3, 5] {
+            assert_eq!(c.start_stream(&[0x82], b""), Some(id));
+        }
+        let mut wire = frame(HEADERS, 5, 1, b"\x88");
+        wire.extend(frame(HEADERS, 4, 3, b"\x88\x0f\x0d\x0213"));
+        wire.extend(frame(DATA, 0, 3, b"hello world!!"));
+        let block = ignored(b"\xff\xff\xff\xff");
+        wire.extend(frame(HEADERS, 5, 3, &block[1..]));
+        wire.extend(frame(HEADERS, 5, 5, b"\x88"));
+        let mut events = Vec::new();
+        let result = if fragmented {
+            wire.chunks(1).try_for_each(|b| c.feed(b, &mut events))
+        } else {
+            c.feed(&wire, &mut events)
+        };
+        assert!(result.is_err());
+        let ends: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::End { stream_id } => Some(*stream_id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ends, [1]);
+        assert_eq!(c.open.len(), 2);
+    }
+}
+
+#[test]
+fn ignored_huffman_is_validated_after_stream_reset_or_local_retirement() {
+    for reset in [false, true] {
+        let mut c = connected();
+        c.start_stream(&[0x82], b"").unwrap();
+        let mut events = Vec::new();
+        if reset {
+            c.feed(&frame(RST_STREAM, 0, 1, &[0, 0, 0, 8]), &mut events)
+                .unwrap();
+        } else {
+            // Model a stream that was already retired without a peer reset.
+            assert!(c.finish_stream(1));
+        }
+        events.clear();
+        assert!(
+            c.feed(&frame(HEADERS, 5, 1, &ignored(b"\xfe")), &mut events)
+                .is_err()
+        );
+        assert!(events.is_empty());
+        assert!(c.open.is_empty());
+    }
+}
