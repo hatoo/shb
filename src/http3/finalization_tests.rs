@@ -137,3 +137,33 @@ fn reset_and_goaway_precedence_preserve_refunds_and_exact_errors() {
     conn.fail_inflight(&mut stats);
     stats.finish_requests(started, 0).unwrap();
 }
+
+#[test]
+fn invalid_ignored_huffman_fails_the_connection_without_false_samples() {
+    for invalid in [
+        b"\x01\x09\0\0\xd9\x56\x84\xff\xff\xff\xff".as_slice(),
+        b"\x01\x09\0\0\xd9\x2c\xff\xff\xff\xff\0",
+        &[VALID, b"\x01\x08\0\0\x56\x84\xff\xff\xff\xff"].concat(),
+    ] {
+        let (mut conn, mut stats, mut started) = fixture();
+        // Complete one earlier response, then fail a later read batch. The
+        // existing QPACK error scope is the connection, including other live
+        // streams; no FIN in the failed batch earns a sample.
+        stream(&mut conn, 0, VALID, true);
+        assert!(step(&mut conn, &mut stats, &mut started));
+        stream(&mut conn, 4, invalid, true);
+        stream(&mut conn, 8, VALID, true);
+        assert!(!step(&mut conn, &mut stats, &mut started));
+        conn.fail_inflight(&mut stats);
+        assert_eq!((started, stats.completed, stats.errors), (4, 1, 3));
+        assert_eq!(stats.status_counts[200], 1);
+        assert_eq!(stats.status_counts.iter().sum::<u64>(), 1);
+        assert_eq!(stats.latencies_ns.len(), 1);
+        conn.fail_inflight(&mut stats);
+        assert_eq!(
+            (stats.completed, stats.errors, stats.latencies_ns.len()),
+            (1, 3, 1)
+        );
+        stats.finish_requests(started, 0).unwrap();
+    }
+}

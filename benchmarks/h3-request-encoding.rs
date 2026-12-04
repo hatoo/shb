@@ -4,6 +4,9 @@
 use std::io::{self, BufRead};
 
 #[allow(dead_code)]
+#[path = "../src/huffman.rs"]
+mod huffman;
+#[allow(dead_code)]
 #[path = "../src/http3/qpack.rs"]
 mod qpack;
 #[allow(dead_code)]

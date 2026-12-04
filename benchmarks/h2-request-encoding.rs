@@ -7,7 +7,7 @@ use std::io::{self, BufRead};
 #[path = "../src/http2/hpack.rs"]
 mod hpack;
 #[allow(dead_code)]
-#[path = "../src/http2/huffman.rs"]
+#[path = "../src/huffman.rs"]
 mod huffman;
 #[allow(dead_code)]
 #[path = "../src/status.rs"]

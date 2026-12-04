@@ -1,6 +1,6 @@
 //! Adapted from hatoo/xdp-http src/http2/huffman.rs at ec43cb6 (C489).
 //!
-//! Validate ignored HPACK strings without materializing their decoded octets.
+//! Validate ignored HPACK and QPACK strings without materializing their decoded octets.
 //!
 //! Symbol identities do not matter here. RFC 7541 Appendix B assigns contiguous
 //! code ranges at each length, so these ranges describe the entire code tree.
@@ -109,7 +109,7 @@ const fn tables() -> Tables {
 
 static TABLES: Tables = tables();
 
-pub(super) fn validate(bytes: &[u8]) -> Result<()> {
+pub(crate) fn validate(bytes: &[u8]) -> Result<()> {
     let mut state = 0;
     for &byte in bytes {
         state = TABLES.next[state][(byte >> 4) as usize] as usize;
