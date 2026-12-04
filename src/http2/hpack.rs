@@ -307,7 +307,7 @@ pub fn decode_response(block: &[u8]) -> Result<ResponseHeaders> {
                     name == b"\x21\xea\x49\x6a\x4a\xd4\x16\xa9\x93\x3f",
                 );
                 if !known.0 && !known.1 {
-                    super::huffman::validate(name)?;
+                    crate::huffman::validate(name)?;
                 }
                 known
             } else {
@@ -335,7 +335,7 @@ pub fn decode_response(block: &[u8]) -> Result<ResponseHeaders> {
             }
         } else if huffman {
             // Ignoring a field's value must not hide a compression error.
-            super::huffman::validate(value)?;
+            crate::huffman::validate(value)?;
         }
     }
     Ok(response)

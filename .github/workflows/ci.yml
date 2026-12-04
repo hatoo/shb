@@ -142,6 +142,20 @@ jobs:
           path: ${{ runner.temp }}/h3-finalization.json
           if-no-files-found: ignore
 
+      - name: HTTP/3 ignored QPACK Huffman validation and exact samples (aioquic)
+        timeout-minutes: 3
+        run: |
+          "$RUNNER_TEMP/h3-status-venv/bin/python" -m unittest discover -s benchmarks -p 'test_h3_qpack_huffman.py' -v
+          "$RUNNER_TEMP/h3-status-venv/bin/python" benchmarks/h3_qpack_huffman.py --shb ./target/release/shb --output "$RUNNER_TEMP/h3-qpack-huffman.json"
+
+      - name: Retain HTTP/3 QPACK Huffman wire and accounting evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: h3-qpack-huffman
+          path: ${{ runner.temp }}/h3-qpack-huffman.json
+          if-no-files-found: ignore
+
       - name: QUIC receive flow control, stream counts and final sizes (aioquic)
         run: |
           "$RUNNER_TEMP/h3-status-venv/bin/python" benchmarks/check-quic-receive-limits.py --shb ./target/release/shb

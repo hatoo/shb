@@ -78,12 +78,12 @@ def cases():
     add('trailer-length', good+headers([(b'content-length', b'13')]), None)
     add('missing-status', headers([(b'content-length', b'0')]), None)
     add('reset-after-body', good, None, reset=True)
-    add('mixed-fin', good, mixed=True, parallel=4)
+    add('mixed-fin', good, mixed=True, mixed_wire=out['short-length']['wire'], parallel=4)
     return out
 
 
-def audit(row):
-    case = cases()[row['case']]
+def audit(row, case_set=None, baseline_cases=('valid', 'short-length', 'short-data', 'short-unknown')):
+    case = (cases() if case_set is None else case_set)[row['case']]
     count = row['workers'] * 8
     if row['failures'] or row['client_exit'] != 0 or row['cleanup'] != dict(
             client_reaped=True, communication_joined=True, server_closed=True, peers_closed=True):
@@ -92,7 +92,7 @@ def audit(row):
     validate_sample_accounting(report)
     ok = count // 2 if case['mixed'] else (count if case['status'] is not None else 0)
     if row['baseline']:
-        if row['case'] not in ('valid', 'short-length', 'short-data', 'short-unknown'):
+        if row['case'] not in baseline_cases:
             raise ValueError('unsupported baseline case')
         ok = count  # Explicitly require the known false successes, never a candidate pass.
     if report['requests'] != dict(total=count, ok=ok, errors=count-ok, connectErrors=0):
@@ -115,7 +115,7 @@ def audit(row):
         for request in peer['requests']:
             sid = request['id']
             expected = bytes.fromhex(request['response'])
-            planned = cases()['short-length']['wire'] if case['mixed'] and (sid//4)%2 else case['wire']
+            planned = case['mixed_wire'] if case['mixed'] and (sid//4)%2 else case['wire']
             if expected != planned:
                 raise ValueError('peer response differs from the fixed case')
             # Reconstruct actual encrypted-packet STREAM payloads, allowing
@@ -140,7 +140,7 @@ def audit(row):
     return dict(ok=ok, errors=count-ok, samples=report['latencySamples'], peer_requests=len(requests))
 
 
-async def trial(binary, config, name, case, workers, baseline):
+async def trial(binary, config, name, case, workers, baseline, audit_result=audit):
     peers, tasks, failures = [], [], []
     loop = asyncio.get_running_loop()
     old_handler = loop.get_exception_handler()
@@ -182,7 +182,7 @@ async def trial(binary, config, name, case, workers, baseline):
                 for received in self.http.handle_event(event):
                     if isinstance(received, HeadersReceived):
                         sid = received.stream_id
-                        wire = cases()['short-length']['wire'] if case['mixed'] and (sid//4)%2 else case['wire']
+                        wire = case['mixed_wire'] if case['mixed'] and (sid//4)%2 else case['wire']
                         self.ledger['requests'].append(dict(id=sid, method=dict(received.headers)[b':method'].decode(), response=wire.hex()))
                         tasks.append(asyncio.create_task(self.answer(sid, wire)))
             except Exception as error:
@@ -230,7 +230,7 @@ async def trial(binary, config, name, case, workers, baseline):
                                 communication_joined=communication is not None and communication.done(),
                                 server_closed=transport.is_closing(), peers_closed=all(peer._closed.is_set() for peer in peers)))
     try:
-        row.update(counts=audit(row), passed=True)
+        row.update(counts=audit_result(row), passed=True)
     except Exception as error:
         row.update(passed=False, failure=repr(error))
     return row
