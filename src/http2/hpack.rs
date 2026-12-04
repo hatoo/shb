@@ -12,7 +12,7 @@
 //! `SETTINGS_HEADER_TABLE_SIZE = 0`, which forbids the peer's encoder from
 //! indexing, so decoding needs no dynamic table either. [`decode_response`]
 //! walks the whole block and reads `:status` and `content-length`; other
-//! values remain encoded.
+//! values remain encoded, but Huffman literals are still validated.
 
 use anyhow::{Result, bail};
 
@@ -302,10 +302,14 @@ pub fn decode_response(block: &[u8]) -> Result<ResponseHeaders> {
             if huffman {
                 // RFC 7541 Appendix B gives one encoding of this fixed name;
                 // compare it directly without decoding or allocating a string.
-                (
+                let known = (
                     name == b"\xb8\x84\x8d\x36\xa3",
                     name == b"\x21\xea\x49\x6a\x4a\xd4\x16\xa9\x93\x3f",
-                )
+                );
+                if !known.0 && !known.1 {
+                    super::huffman::validate(name)?;
+                }
+                known
             } else {
                 (name == b":status", name == b"content-length")
             }
@@ -329,6 +333,9 @@ pub fn decode_response(block: &[u8]) -> Result<ResponseHeaders> {
                 Ok(length) => response.malformed |= response.length.replace(length).is_some(),
                 Err(_) => response.malformed = true,
             }
+        } else if huffman {
+            // Ignoring a field's value must not hide a compression error.
+            super::huffman::validate(value)?;
         }
     }
     Ok(response)
@@ -346,6 +353,75 @@ fn find_status(block: &[u8]) -> Result<Option<u16>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ignored_huffman_names_and_values_still_require_valid_codes() {
+        for mode in [0x00, 0x10, 0x40] {
+            for bad in [
+                &b"\xff\xff\xff\xff"[..],
+                b"\x18",
+                b"\x1f\xff",
+                b"\xfe",
+                b"\xb8\x84\x8d\x36\xa3\xff",
+            ] {
+                // Both sides of :status, including never/incrementally indexed
+                // fields and indexed names, must reject the compression error.
+                for prefix in [&b""[..], &b"\x88"[..]] {
+                    let mut name = prefix.to_vec();
+                    name.extend_from_slice(&[mode, 0x80 | bad.len() as u8]);
+                    name.extend_from_slice(bad);
+                    name.extend_from_slice(b"\x02ok\x8e");
+                    assert!(decode_response(&name).is_err(), "{name:?}");
+                    for indexed in [false, true] {
+                        let mut value = prefix.to_vec();
+                        if indexed {
+                            encode_int(&mut value, if mode == 0x40 { 6 } else { 4 }, mode, 54);
+                        } else {
+                            value.extend_from_slice(&[mode, 1, b'x']);
+                        }
+                        value.push(0x80 | bad.len() as u8);
+                        value.extend_from_slice(bad);
+                        value.push(0x8e);
+                        assert!(decode_response(&value).is_err(), "{value:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ignored_huffman_validates_the_last_byte_of_long_fields() {
+        for name in [false, true] {
+            // 0x1f encodes 'a' plus padding; concatenate the byte-aligned
+            // five-bit code for eight 'a's instead, then end on legal padding.
+            let mut encoded = [0x18, 0xc6, 0x31, 0x8c, 0x63].repeat(4096);
+            encoded.push(0x1f);
+            let mut block = vec![0x88, 0];
+            if !name {
+                encode_str(&mut block, b"x");
+            }
+            encode_int(&mut block, 7, 0x80, encoded.len() as u32);
+            let start = block.len();
+            block.append(&mut encoded);
+            if name {
+                encode_str(&mut block, b"ok");
+            }
+            assert!(!decode_response(&block).unwrap().malformed);
+            let last = start + 5 * 4096;
+            block[last] = 0xfe;
+            assert!(decode_response(&block).is_err());
+        }
+    }
+
+    #[test]
+    fn ignored_errors_cannot_hide_behind_malformed_numeric_fields() {
+        for prefix in [b"\x08\x032x0".as_slice(), b"\x88\x0f\x0d\x82\x0b\x3e"] {
+            assert!(decode_response(prefix).unwrap().malformed);
+            let mut block = prefix.to_vec();
+            block.extend_from_slice(b"\x0f\x27\x81\xfe");
+            assert!(decode_response(&block).is_err());
+        }
+    }
 
     #[test]
     fn content_length_names_and_values_support_plain_huffman_and_static_names() {
@@ -592,17 +668,18 @@ mod tests {
             &[0xb9, 0xb9, 0x23, 0x4d, 0xa8],       // :Status
             &[0xb8, 0x84, 0x8d, 0x36, 0xff],       // :statu
             &[0xb8, 0x84, 0x8d, 0x36, 0xa3, 0xcf], // :statusx
-            &[0xb8, 0x84, 0x8d, 0x36, 0xa3, 0xff], // excess padding
-            b":status",                            // not Huffman bytes despite the flag
+            b":status",                            // valid Huffman for the unrelated name otKj/.sk6
         ] {
             let mut block = vec![0, 0x80 | name.len() as u8];
             block.extend_from_slice(name);
             block.extend_from_slice(b"\x03200");
-            // Ignored fields are still skipped, never promoted to :status.
+            // Valid ignored names are never promoted to :status.
             assert_eq!(find_status(&block).unwrap(), None, "{name:?}");
             block.push(0x8e);
             assert_eq!(find_status(&block).unwrap(), Some(500), "{name:?}");
         }
+        // The former excess-padding lookalike must fail compression validation.
+        assert!(find_status(b"\x00\x86\xb8\x84\x8d\x36\xa3\xff\x03200").is_err());
         assert_eq!(
             find_status(b"\x00\x05\xb8\x84\x8d\x36\xa3\x03200").unwrap(),
             None

@@ -5,6 +5,7 @@
 
 mod conn;
 mod hpack;
+mod huffman;
 
 use std::net::TcpStream;
 use std::os::fd::{FromRawFd, RawFd};
