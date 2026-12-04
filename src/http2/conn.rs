@@ -645,6 +645,14 @@ impl Connection {
         if fragment.len() > MAX_HEADER_BLOCK - self.header_block.len() {
             bail!("oversized HTTP/2 field block");
         }
+        let capacity = self.header_block.capacity();
+        if capacity > MAX_HEADER_BLOCK / 2 && fragment.len() > capacity - self.header_block.len() {
+            // Vec's next doubling could exceed the field-block limit, and
+            // this buffer is retained across responses. Keep ordinary growth
+            // below that point, but bound the last allocation at the limit.
+            self.header_block
+                .reserve_exact(MAX_HEADER_BLOCK - self.header_block.len());
+        }
         self.header_block.extend_from_slice(fragment);
         Ok(())
     }
@@ -849,6 +857,7 @@ mod tests {
     use super::*;
 
     mod body_burst;
+    mod capacity;
     mod continuation;
     mod finalization;
     mod windows;
