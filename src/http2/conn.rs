@@ -468,6 +468,14 @@ impl Connection {
                 self.peer_preface_seen = true;
             }
 
+            // We do not advertise MAX_FRAME_SIZE, so our receive limit stays
+            // at the default. The peer's setting only controls our sends.
+            // Check the header before retaining/waiting for an oversized body
+            // (RFC 9113 Section 4.2), including for unknown frame types.
+            if len > DEFAULT_MAX_FRAME as usize {
+                bail!("HTTP/2 frame size {len} exceeds local limit {DEFAULT_MAX_FRAME}");
+            }
+
             let end = pos + FRAME_HEADER_LEN + len;
             if buf.len() < end {
                 break;
@@ -851,6 +859,7 @@ mod tests {
     mod body_burst;
     mod continuation;
     mod finalization;
+    mod frame_size;
     mod windows;
 
     fn frame(kind: u8, flags: u8, stream: u32, payload: &[u8]) -> Vec<u8> {
