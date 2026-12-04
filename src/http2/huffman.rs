@@ -30,18 +30,17 @@ const CODES: [(u32, u32, u32); 21] = [
     (30, 0x3ffffffc, 0x3fffffff),
 ];
 
-const INVALID: usize = 256;
+const EOS: usize = 256;
 const LEAF: u16 = 257;
 const MISSING: u16 = u16::MAX;
-struct Tables {
-    next: [[u16; 16]; 257],
-    accepting: [bool; 257],
+struct CodeTree {
+    next: [[u16; 2]; 256],
+    accepting: [bool; 256],
 }
 
-// Build at compile time. The 257 symbols (including EOS) have 256 internal
-// nodes. Nibble transitions consume input in two lookups per byte; a decoded
-// octet returns to the root, while EOS enters an absorbing invalid state.
-const fn tables() -> Tables {
+// The 257 symbols (including EOS) have 256 internal nodes. Parents are allocated
+// before their children, which permits bottom-up compaction below.
+const fn code_tree() -> CodeTree {
     let mut tree = [[MISSING; 2]; 256];
     let mut nodes = 1;
     let mut group = 0;
@@ -56,11 +55,7 @@ const fn tables() -> Tables {
                 let side = ((code >> bit) & 1) as usize;
                 if bit == 0 {
                     assert!(tree[node][side] == MISSING);
-                    tree[node][side] = if code == 0x3fffffff {
-                        INVALID as u16
-                    } else {
-                        LEAF
-                    };
+                    tree[node][side] = if code == 0x3fffffff { EOS as u16 } else { LEAF };
                 } else {
                     if tree[node][side] == MISSING {
                         tree[node][side] = nodes as u16;
@@ -74,27 +69,15 @@ const fn tables() -> Tables {
         group += 1;
     }
     assert!(nodes == 256);
-    let mut result = Tables {
-        next: [[INVALID as u16; 16]; 257],
-        accepting: [false; 257],
-    };
-    let mut state = 0;
-    while state < 256 {
-        let mut nibble = 0;
-        while nibble < 16 {
-            let mut node = state;
-            let mut bit = 4;
-            while bit > 0 && node != INVALID {
-                bit -= 1;
-                let edge = tree[node][(nibble >> bit) & 1];
-                assert!(edge != MISSING);
-                node = if edge == LEAF { 0 } else { edge as usize };
-            }
-            result.next[state][nibble] = node as u16;
-            nibble += 1;
-        }
-        state += 1;
+    let mut node = 0;
+    while node < nodes {
+        assert!(tree[node][0] != MISSING && tree[node][1] != MISSING);
+        node += 1;
     }
+    let mut result = CodeTree {
+        next: tree,
+        accepting: [false; 256],
+    };
     // RFC 7541 section 5.2: no remainder, or up to seven all-one EOS bits.
     result.accepting[0] = true;
     let mut node = 0;
@@ -107,13 +90,92 @@ const fn tables() -> Tables {
     result
 }
 
+const STATES: usize = 51;
+const INVALID: usize = 1;
+struct CompactTree {
+    next: [[u8; 2]; STATES],
+    accepting: [bool; STATES],
+}
+
+// Symbol identities are discarded, so two subtrees are equivalent when their
+// children and padding acceptance agree. Merge them from the leaves upwards;
+// leaf edges return to the reserved root, and EOS has its own absorbing state.
+// This construction and the byte table expansion run entirely at compile time.
+const fn compact_tree(tree: &CodeTree) -> (CompactTree, [u8; 258]) {
+    let mut result = CompactTree {
+        next: [[0; 2]; STATES],
+        accepting: [false; STATES],
+    };
+    result.next[INVALID] = [INVALID as u8; 2];
+    result.accepting[0] = true;
+    let mut classes = [0; 258];
+    classes[EOS] = INVALID as u8;
+    let mut count = 2;
+    let mut node = 256;
+    while node > 1 {
+        node -= 1;
+        let children = tree.next[node];
+        let next = [classes[children[0] as usize], classes[children[1] as usize]];
+        let mut class = 2;
+        while class < count {
+            if result.next[class][0] == next[0]
+                && result.next[class][1] == next[1]
+                && result.accepting[class] == tree.accepting[node]
+            {
+                break;
+            }
+            class += 1;
+        }
+        if class == count {
+            result.next[class] = next;
+            result.accepting[class] = tree.accepting[node];
+            count += 1;
+        }
+        classes[node] = class as u8;
+    }
+    assert!(count == STATES);
+    result.next[0] = [
+        classes[tree.next[0][0] as usize],
+        classes[tree.next[0][1] as usize],
+    ];
+    (result, classes)
+}
+
+struct Tables {
+    next: [[u8; 256]; STATES],
+    accepting: [bool; STATES],
+}
+
+const fn tables() -> Tables {
+    let (tree, _) = compact_tree(&code_tree());
+    let mut result = Tables {
+        next: [[0; 256]; STATES],
+        accepting: tree.accepting,
+    };
+    let mut state = 0;
+    while state < STATES {
+        let mut byte = 0;
+        while byte < 256 {
+            let mut node = state;
+            let mut bit = 8;
+            while bit > 0 {
+                bit -= 1;
+                node = tree.next[node][(byte >> bit) & 1] as usize;
+            }
+            result.next[state][byte] = node as u8;
+            byte += 1;
+        }
+        state += 1;
+    }
+    result
+}
+
 static TABLES: Tables = tables();
 
 pub(super) fn validate(bytes: &[u8]) -> Result<()> {
     let mut state = 0;
     for &byte in bytes {
-        state = TABLES.next[state][(byte >> 4) as usize] as usize;
-        state = TABLES.next[state][(byte & 15) as usize] as usize;
+        state = TABLES.next[state][byte as usize] as usize;
         if state == INVALID {
             bail!("HPACK Huffman EOS");
         }
@@ -127,6 +189,48 @@ pub(super) fn validate(bytes: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_state_and_byte_preserves_transition_and_acceptance() {
+        let original = code_tree();
+        let (compact, classes) = compact_tree(&original);
+        for state in 0..=EOS {
+            let class = classes[state] as usize;
+            assert_eq!(
+                compact.accepting[class],
+                state != EOS && original.accepting[state]
+            );
+            assert_eq!(class == INVALID, state == EOS);
+            for byte in 0..=255 {
+                let mut next = state;
+                for bit in (0..8).rev() {
+                    if next == EOS {
+                        break;
+                    }
+                    let edge = original.next[next][(byte >> bit) & 1];
+                    next = if edge == LEAF { 0 } else { edge as usize };
+                }
+                assert_eq!(TABLES.next[class][byte], classes[next], "{state}/{byte}");
+            }
+        }
+        assert_eq!(classes[0], 0);
+    }
+
+    #[test]
+    fn eos_remains_distinct_from_incomplete_padding() {
+        for suffix in [&b""[..], b"\0", b"\x1f", b"\xff"] {
+            let mut wire = vec![0xff; 4];
+            wire.extend_from_slice(suffix);
+            assert_eq!(
+                validate(&wire).unwrap_err().to_string(),
+                "HPACK Huffman EOS"
+            );
+        }
+        assert_eq!(
+            validate(&[0xff; 3]).unwrap_err().to_string(),
+            "invalid HPACK Huffman padding"
+        );
+    }
 
     fn encoded(codes: &[(u32, u32)]) -> Vec<u8> {
         let mut bits = Vec::new();
