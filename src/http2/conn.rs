@@ -725,7 +725,15 @@ impl Connection {
                     let delta = value as i64 - self.peer_initial_window as i64;
                     self.peer_initial_window = value;
                     for s in self.open.iter_mut() {
-                        s.window += delta;
+                        let window = s.window + delta;
+                        // Private WINDOW_UPDATE credit can put a stream near
+                        // the limit even when the setting itself is legal.
+                        // Check each change: a later decrease in this frame
+                        // cannot undo an intermediate overflow (RFC 9113 6.9.2).
+                        if window > i64::from(MAX_WINDOW) {
+                            bail!("SETTINGS stream window overflow (FLOW_CONTROL_ERROR)");
+                        }
+                        s.window = window;
                     }
                 }
                 SETTINGS_INITIAL_WINDOW_SIZE => bail!("SETTINGS_INITIAL_WINDOW_SIZE out of range"),
@@ -861,6 +869,7 @@ mod tests {
     mod finalization;
     mod frame_size;
     mod huffman;
+    mod settings_bounds;
     mod windows;
 
     fn frame(kind: u8, flags: u8, stream: u32, payload: &[u8]) -> Vec<u8> {
