@@ -696,6 +696,9 @@ impl Connection {
         if !rest.is_empty() {
             bail!("malformed SETTINGS");
         }
+        let initial_window = self.peer_initial_window;
+        let mut max_changed_window = None;
+        let mut setting_error = None;
         for entry in entries {
             let id = u16::from_be_bytes([entry[0], entry[1]]);
             let value = u32::from_be_bytes([entry[2], entry[3], entry[4], entry[5]]);
@@ -719,24 +722,46 @@ impl Connection {
                     if value == self.peer_initial_window {
                         continue;
                     }
-                    // RFC 9113 Section 6.9.2: the change moves every open
-                    // stream's window by the same amount, and may make one
-                    // negative
-                    let delta = value as i64 - self.peer_initial_window as i64;
+                    // No DATA is sent between entries in this frame. Their
+                    // deltas telescope, but a later decrease cannot undo an
+                    // intermediate overflow. Remember the largest applied
+                    // value, including excursions that return to the start.
+                    max_changed_window = max_changed_window.max(Some(value));
                     self.peer_initial_window = value;
-                    for s in self.open.iter_mut() {
-                        s.window += delta;
-                    }
                 }
-                SETTINGS_INITIAL_WINDOW_SIZE => bail!("SETTINGS_INITIAL_WINDOW_SIZE out of range"),
+                SETTINGS_INITIAL_WINDOW_SIZE => {
+                    setting_error = Some("SETTINGS_INITIAL_WINDOW_SIZE out of range");
+                    break;
+                }
                 SETTINGS_MAX_FRAME_SIZE
                     if (DEFAULT_MAX_FRAME..=MAX_FRAME_CEILING).contains(&value) =>
                 {
                     self.peer_max_frame = value
                 }
-                SETTINGS_MAX_FRAME_SIZE => bail!("SETTINGS_MAX_FRAME_SIZE out of range"),
+                SETTINGS_MAX_FRAME_SIZE => {
+                    setting_error = Some("SETTINGS_MAX_FRAME_SIZE out of range");
+                    break;
+                }
                 _ => {}
             }
+        }
+        if let Some(max_window) = max_changed_window {
+            // Check every intermediate ceiling with one stream traversal
+            // (RFC 9113 Section 6.9.2), then apply the final signed delta.
+            // Private WINDOW_UPDATE grants and negative credit are retained.
+            let upper = i64::from(MAX_WINDOW) - (i64::from(max_window) - i64::from(initial_window));
+            let delta = i64::from(self.peer_initial_window) - i64::from(initial_window);
+            for s in self.open.iter_mut() {
+                if s.window > upper {
+                    bail!("SETTINGS stream window overflow (FLOW_CONTROL_ERROR)");
+                }
+                s.window += delta;
+            }
+        }
+        // Only the valid prefix was summarized: an earlier window overflow
+        // must win over this later invalid entry, never the reverse.
+        if let Some(error) = setting_error {
+            bail!(error);
         }
         // The peer has now said what it will take, and if that said nothing
         // about streams it takes any number: the limit is unlimited until a
@@ -861,6 +886,8 @@ mod tests {
     mod finalization;
     mod frame_size;
     mod huffman;
+    mod settings_bounds;
+    mod settings_fold;
     mod windows;
 
     fn frame(kind: u8, flags: u8, stream: u32, payload: &[u8]) -> Vec<u8> {

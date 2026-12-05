@@ -325,6 +325,15 @@ jobs:
           cargo build --release --locked --example h2-upload-server
           "$RUNNER_TEMP/h3-status-venv/bin/python" benchmarks/check-h2-complete-uploads.py --shb ./target/release/shb --peer ./target/release/examples/h2-upload-server
 
+      - name: HTTP/2 intermediate SETTINGS window bounds (independent wire peer)
+        run: |
+          "$RUNNER_TEMP/h3-status-venv/bin/python" benchmarks/check-h2-settings-bounds.py --shb ./target/release/shb --output "$RUNNER_TEMP/h2-settings-bounds"
+
+      - name: HTTP/2 repeated SETTINGS and exact uploads (hyper-h2 and shb)
+        run: |
+          rustc --edition=2024 -O -C lto=fat -C codegen-units=1 benchmarks/h2-settings-upload-peer.rs -o "$RUNNER_TEMP/h2-settings-upload-peer"
+          "$RUNNER_TEMP/h3-status-venv/bin/python" benchmarks/check-h2-settings-upload-peer.py --peer "$RUNNER_TEMP/h2-settings-upload-peer" --shb ./target/release/shb --output "$RUNNER_TEMP/h2-settings-upload"
+
       - name: HTTP/3 final-send byte accounting (aioquic)
         run: |
           if ! command -v strace; then
