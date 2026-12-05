@@ -51,6 +51,10 @@ pub fn h3_server_addr() -> SocketAddr {
                 let key = rustls::pki_types::PrivatePkcs8KeyDer::from(
                     certified.signing_key.serialize_der(),
                 );
+                #[allow(
+                    deprecated,
+                    reason = "retain ring and the existing benchmark TLS algorithms"
+                )]
                 let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
                 let mut tls = rustls::ServerConfig::builder_with_provider(provider)
                     .with_safe_default_protocol_versions()

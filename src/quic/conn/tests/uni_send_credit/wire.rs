@@ -31,6 +31,10 @@ fn run(disrupt: bool) {
                     let key = rustls::pki_types::PrivatePkcs8KeyDer::from(
                         certified.signing_key.serialize_der(),
                     );
+                    #[allow(
+                        deprecated,
+                        reason = "retain ring and the existing benchmark TLS algorithms"
+                    )]
                     let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(
                         rustls::crypto::ring::default_provider(),
                     ))

@@ -60,7 +60,12 @@ impl std::fmt::Debug for ConnectionId {
 
 /// rustls already carries a CSPRNG, so there is no reason to pull in another
 fn getrandom(out: &mut [u8]) {
-    rustls::crypto::ring::default_provider()
+    #[allow(
+        deprecated,
+        reason = "retain ring and the existing benchmark TLS algorithms"
+    )]
+    let provider = rustls::crypto::ring::default_provider();
+    provider
         .secure_random
         .fill(out)
         .expect("the system CSPRNG failed");

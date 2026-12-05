@@ -62,6 +62,10 @@ impl ServerCertVerifier for TrustAll {
 ///
 /// `alpn` is the single protocol to offer (`b"h3"`, `b"h2"` or `b"http/1.1"`).
 pub fn client_config(alpn: &[u8]) -> Result<Arc<ClientConfig>> {
+    #[allow(
+        deprecated,
+        reason = "retain ring and the existing benchmark TLS algorithms"
+    )]
     let mut base = rustls::crypto::ring::default_provider();
     // The provider offers AES-256-GCM first, which browsers and curl do not:
     // they put AES-128-GCM ahead of it, ten AES rounds against fourteen. A
@@ -361,6 +365,10 @@ mod tests {
         let cert = certified.cert.der().clone();
         let key =
             rustls::pki_types::PrivatePkcs8KeyDer::from(certified.signing_key.serialize_der());
+        #[allow(
+            deprecated,
+            reason = "retain ring and the existing benchmark TLS algorithms"
+        )]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let config = ServerConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()

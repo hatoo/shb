@@ -88,6 +88,10 @@ fn server_with_completion_gate(
             let certified = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
             let key =
                 rustls::pki_types::PrivatePkcs8KeyDer::from(certified.signing_key.serialize_der());
+            #[allow(
+                deprecated,
+                reason = "retain ring and the existing benchmark TLS algorithms"
+            )]
             let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(
                 rustls::crypto::ring::default_provider(),
             ))
