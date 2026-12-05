@@ -44,6 +44,10 @@ fn check(tls: bool, timeout: Option<Duration>) {
         if tls {
             let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
             let key = rustls::pki_types::PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der());
+            #[allow(
+                deprecated,
+                reason = "retain ring and the existing benchmark TLS algorithms"
+            )]
             let config = Arc::new(
                 rustls::ServerConfig::builder_with_provider(Arc::new(
                     rustls::crypto::ring::default_provider(),

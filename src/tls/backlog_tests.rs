@@ -12,6 +12,10 @@ const VERSIONS: [&SupportedProtocolVersion; 2] = [&rustls::version::TLS12, &rust
 fn pair(version: &'static SupportedProtocolVersion) -> (TlsSession, ServerConnection) {
     let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
     let key = rustls::pki_types::PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der());
+    #[allow(
+        deprecated,
+        reason = "retain ring and the existing benchmark TLS algorithms"
+    )]
     let config =
         ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
             .with_protocol_versions(&[version])

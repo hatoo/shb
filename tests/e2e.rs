@@ -1094,6 +1094,10 @@ fn start_tls_server_without_h2() -> SocketAddr {
         rcgen::generate_simple_self_signed(vec!["localhost".into()]).expect("self-signed cert");
     let cert = certified.cert.der().clone();
     let key = rustls::pki_types::PrivatePkcs8KeyDer::from(certified.signing_key.serialize_der());
+    #[allow(
+        deprecated,
+        reason = "retain ring and the existing benchmark TLS algorithms"
+    )]
     let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
     let config = std::sync::Arc::new(
         rustls::ServerConfig::builder_with_provider(provider)

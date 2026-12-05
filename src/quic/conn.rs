@@ -1507,8 +1507,13 @@ impl Connection {
         let s = &mut self.spaces[space as usize];
         s.crypto_in.push(offset, data, false)?;
         let tls = &mut self.tls;
+        let tls_space = match space {
+            Space::Initial => rustls::quic::Space::Initial,
+            Space::Handshake => rustls::quic::Space::Handshake,
+            Space::Data => rustls::quic::Space::ApplicationData,
+        };
         let n = match s.crypto_in.consume(|ordered| {
-            tls.read_hs(ordered)
+            tls.read_hs_in_space(ordered, tls_space)
                 .map_err(|e| anyhow::anyhow!("TLS handshake: {e}"))
         }) {
             Ok(n) => n,
@@ -4095,6 +4100,27 @@ mod tests {
             (0x100..0x200).contains(&error),
             "0x100 plus the alert, got {error:#x}"
         );
+    }
+
+    #[test]
+    fn a_tls_message_cannot_span_encryption_levels() {
+        let mut conn = client();
+        // A partial ServerHello header is buffered within Initial.
+        conn.on_crypto(Space::Initial, 0, &[0x02, 0x00]).unwrap();
+        conn.on_crypto(Space::Initial, 2, &[0x00]).unwrap();
+        assert!(conn.closed.is_none());
+        // Even another partial header byte must not continue it in Handshake.
+        conn.on_crypto(Space::Handshake, 0, &[0x30]).unwrap();
+        let close = conn.close_pending.as_ref().expect("TLS alert closes QUIC");
+        assert!(!close.app);
+        assert_eq!(
+            close.code,
+            0x100 + u64::from(u8::from(rustls::AlertDescription::UnexpectedMessage))
+        );
+        assert!(matches!(
+            conn.poll_event(),
+            Some(Event::Lost(why)) if why.contains("TLS handshake")
+        ));
     }
 
     /// RFC 9000 Section 5.2: a packet whose header cannot be read is
