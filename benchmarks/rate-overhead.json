@@ -1,0 +1,2849 @@
+{
+  "manifest": {
+    "binaries": {
+      "baseline": {
+        "path": "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "sha256": "2a110a1291e28c5a450ce906101c281bbd195b8b4773db71bcd8b3af9d6a9bbe"
+      },
+      "candidate": {
+        "path": "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "sha256": "df14e17cce2fa6138e76662da96a7cc2bd6fd5dde0f097a7f3a22700690e7d6d"
+      }
+    },
+    "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+    "clientCpu": "2",
+    "serverCpu": "0",
+    "requests": 200000,
+    "repeats": 6,
+    "reverseOrder": false,
+    "baselineCommit": "cc8b79c4e50fa6b07d462b3724fe941168904375",
+    "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+    "sourceSha256": {
+      "src/budget.rs": "95bbe27f27976d5c78dcbb3be707fc114b84771bfb0ac6bea65bae46ebb33af5",
+      "src/buf_ring.rs": "1836559edc14fb051bc48f72a67a69e2688a955ace5e7ded5768b2dad09ea429",
+      "src/clock.rs": "d88eb32f2c9d5d804025f147186f3ed6d8914079a751d2b7c57e5bf5ff1fd356",
+      "src/fd_table.rs": "41ff4964d8e70c9d37fffe9a68d1478aaabb1d67d48b2094c3d4f6b1cba4c3fa",
+      "src/http1/header_tests.rs": "74bbfa5f75621e16e62a0df6541e682617e1ca0743b75d8f82a18ab52234ebbd",
+      "src/http1/idle_tests.rs": "dbe64791ff7b6b744e193c17f0f4a2db7efce520b7c5e97b698ea5d7f29567bf",
+      "src/http1/lifetime_tests.rs": "24b9edad76d474dca294d82c868222b1ae394156bbfa34481334948ef5bfa5ca",
+      "src/http1/oneshot_tests.rs": "6a13ff6ae2fe9ba987fdfc99c646efbb9cba22034c9555a7f287fb3d16a28d51",
+      "src/http1/parse/incremental_tests.rs": "a8a76bbc6f182bb65aa3c2936b2f9e9dad83293f65f2f3320118889360ab8366",
+      "src/http1/parse/reference.rs": "14c058ef899fd33b52eb0f43bdfafd6f8bd77d1f169efe8849496f378148eaf4",
+      "src/http1/parse.rs": "b0e9d2bf0ea435db7948cf0fcf46b8e203b75d3733429cff69874f94ff26efd3",
+      "src/http1/trailer_tests.rs": "68336086ed843087d4c942e073cee74e493af1c0023ec4a5074fa301d60bc0f2",
+      "src/http1.rs": "435dec49f02c1adde922a91da93dded26ab3746c98e970f385dec3c7fb96e2c9",
+      "src/http2/budget_tests.rs": "d65e1892f68f89069520cc935626ecd26cf69fb7df16072dfe046dc690b18627",
+      "src/http2/completion_tests.rs": "27404bd3bda465a6507dbb2764891201ed0812f517396d68aefb3b8ba567750d",
+      "src/http2/conn/tests/body_burst.rs": "5bb7a2e46e2e4164e5b7f317c5b3b2160a9e24f98a7db437d998d091112a0937",
+      "src/http2/conn/tests/continuation.rs": "0716cc3681c871a15879f1eda8f64a841100d9b90587e0088edf6b838c933282",
+      "src/http2/conn/tests/finalization.rs": "a5459f9eb7d596ec9dc9ade8758d6c080b20e96bbf341e22f8143459dd51290c",
+      "src/http2/conn/tests/frame_size.rs": "5cc6aa471231a883bc75b8f126d5dadca92cd3f61a4997e03740f9e2b214f0f6",
+      "src/http2/conn/tests/huffman.rs": "175ec69e98b0780f8cc275ed87c4d59db09a1b59883d0d70d8e701672c15ae33",
+      "src/http2/conn/tests/settings_bounds.rs": "9a7a3cc81764f83fa61f4813c965129eb78e75947169390e193c092396ab5b39",
+      "src/http2/conn/tests/settings_fold.rs": "b60aa1921ef599af3d71c01e84a0b8ff6e492755ee358f2478a260479e661fa0",
+      "src/http2/conn/tests/windows.rs": "9dcda6caca89fa506121674f161265566b50cccc43829e3c2edd825a48c7a90f",
+      "src/http2/conn.rs": "4c71a4c270f440c758f66e754afbe6c2d8fe3252282deb2c371ffe0cf470a9b6",
+      "src/http2/drain_tests.rs": "8957dcb073606a473c0536dad02b37c261ab2c9a2986bc207f24af282209be0c",
+      "src/http2/flush_tests.rs": "b3636a8437001b2e87039f1c0754aa65878e0aa6ab51e3561e70d89f52dcd986",
+      "src/http2/goaway_tests.rs": "188ce03bc9978977658d957b425ffe3dd5a48b5eff4388a5e092ec751cd4a6ed",
+      "src/http2/hpack.rs": "1542f5fdf0dd415979712389e06ea46acf708437016604d4c791fc6e7c60b3d6",
+      "src/http2/lifetime_tests.rs": "6d23058d035b7259df1ad3f6181b11e384fa9a0fd834283681f86baf379a7e36",
+      "src/http2/pending_tests.rs": "67615db60cf75b6baa57659243fa39f942d181d677d4729997c8b919f9d5675e",
+      "src/http2/timeout_tests.rs": "5a95fa3b55e62082982e580e8bd6b75b89df2cd542795a883ed51eb03c42fde0",
+      "src/http2.rs": "1ba5070e984ffd00ad6192ac78ed98f25267ba5938a84da4bd7c7f95061670e5",
+      "src/http3/budget_tests.rs": "32d127d761f1697e96668501ad2a65a7a0d681c46f2826cad84a5c5de93f33bc",
+      "src/http3/critical_tests.rs": "ab7132a08fc0aa728ddaf2f9d7a62a0233e95f87c0469884fcd94e7c08d5ae06",
+      "src/http3/finalization_tests.rs": "fafe6f628d96ea8d34804cf4dc0c11fcf723ace0612bd6883b37bc7a07fc342b",
+      "src/http3/gso_tests.rs": "80928628136d07be68a494aa14dc7708e91a59465dcf9ffa340b27a29360557e",
+      "src/http3/init_tests.rs": "a0e29e11acd38fbf3a83ff33128dd5c5df177f4ccf641ff4fa24f25f6d32962d",
+      "src/http3/lifetime_tests.rs": "92300fb8774ee2898afaba990ab33ab7c474c5030679eb7844f700da7360ce5f",
+      "src/http3/proto.rs": "c949c2954ce3826889294b5edbf8d650a3c62a4a65e6cf1d0f391d28c1ff7b59",
+      "src/http3/qpack.rs": "6ff655d84a346dd41a7ab52c69fbab42c8a7a61ca6d7872087d1eb9ee5a40543",
+      "src/http3/recv/tests.rs": "bd5b0311e404248b579f08165a0d96f0b69776c93ab5180fd9df87608846de63",
+      "src/http3/recv.rs": "7ea9f2f3159df73e69548f836c39f5bf7b6cd8d8e9636225d6cbf0479a59b389",
+      "src/http3/send_accounting_tests.rs": "ab169858c17c5434e28e806c751fda5caf7d80c03ccec712153176f8c42d6186",
+      "src/http3/timeout_tests.rs": "daee2d7f27d555b4aed76ef487dc3b865a8c655b2ce7c3b93ae154e3dc9e7fdd",
+      "src/http3/unsent_tests.rs": "f1d440801853f165a587864915895d9d3deca590456c98e7accf9061b3a26593",
+      "src/http3.rs": "bb4d08ba7dab3480859e58ebac560eeda56babaa04505d85dbb66c7e2a3a84d1",
+      "src/huffman.rs": "dd38e61c728763b02db6ec80b1725278c9ed871b8236b887917b40afc1e665ce",
+      "src/inflight.rs": "4ad42186e73f10ea43257b7ce9535535e3675d51035bb14f637d443336bf0b03",
+      "src/inflight_goaway_tests.rs": "ad11b02dfef39a62bd0f0c7e836f8eb61b597b5fac9ecd6838210ec1476f6000",
+      "src/main.rs": "6adcb8ec0288fa3430dbe068de240861f924240ea224b86a01c5c54335073f33",
+      "src/quic/ack/bounded_tests.rs": "d1496a13dfb7ab765d4e22692897b2c4a7bcfb69238e2c1bea85d8bf5492c059",
+      "src/quic/ack.rs": "c41c8a78fe30b1de5d18a702c8cdb2d6123b67710655af5260658a71e0d863cc",
+      "src/quic/conn/tests/credit.rs": "052fbd134bc58e2a50df3191a1b7ea550cdd8a51dfa48eff373aa144d6fe157b",
+      "src/quic/conn/tests/credit_wire.rs": "03d0e5504b7d4be4bce5ba9eed4033bf0de3743930a9a2ec9efe9556b0600d52",
+      "src/quic/conn/tests/loss_deadlines.rs": "b8b1fb5702e5d89b1e87e1fb3b934dddb198d3808e80b90d1facec6838c5ba79",
+      "src/quic/conn/tests/receive.rs": "85b432044d868bb9e4ae1bda96bc9a6bcf08ad81d9a7cdd45c13865856dcf134",
+      "src/quic/conn/tests/receive_limits.rs": "ae9b960395f754a7de0562e228a3d3b02c68e968e953dea83543ba95fa11b2b4",
+      "src/quic/conn/tests/retry_token.rs": "c9849332deba945b3885c26562656a8cfa99c2eb56bc39af56d739a53921f61a",
+      "src/quic/conn/tests/stream_limits.rs": "7dbb07a317957a5be4fa8ff28dabb6d1bbace37666501f297e8b6d1d49c8f695",
+      "src/quic/conn/tests/timer_mode.rs": "a12540665955627fc720a81d7406b3ec458fa4c0ca1afc5928df4bd7c8f14bb4",
+      "src/quic/conn/tests/uni_finished.rs": "829e076fe759aac92bc3724d8f253a16b7d8d1c274a894816b4e05050dc53dfc",
+      "src/quic/conn/tests/uni_send_credit/wire.rs": "66f3ce8080e546e20da939892f38329b018467e6dfd7825a98255dba2dcab8ce",
+      "src/quic/conn/tests/uni_send_credit.rs": "bdce3a5e8ed9f68f1a34df52a4b3d400ee8f21764fd801157ada4e54d3a5e0ca",
+      "src/quic/conn.rs": "e8fd3df05f503b04df1ca6a07f98d04e886a216e96b29b7d45fdb23e3bc9c22e",
+      "src/quic/crypto.rs": "0c59e070ab583d4604dcd569bc523929462bfe2ca50f890225917624640c2e02",
+      "src/quic/frame.rs": "e3cdad5a51186c56bc026dbd26470e013ef97e15cf334eadc504040ab5ba39c8",
+      "src/quic/header.rs": "353c252bdc4ce0cde1639e399c97834db73cb9918e38143db81fa2f9a59279cf",
+      "src/quic/mod.rs": "4a3a571a83202f2f2ffa090aed5af3e4fb6e45752b18df5dd3cadffff3317f50",
+      "src/quic/packet.rs": "9f92c8b2ac02b3803710bea3e4300579f06355dedda5269437f4d3de5345e55a",
+      "src/quic/receive_limit_tests.rs": "93b38451bd14c847608310e98abf6f4e34b7d9f99a2a19c4e3a1e565acf2de95",
+      "src/quic/received.rs": "0b93bb98d6506d4d71e308e8e101df920363592470148b657cce1157a95f53fd",
+      "src/quic/recovery.rs": "74d3767a00b678ffb9d94eef83f3396881c19fa61a1936f0a770b21fe08e6e5d",
+      "src/quic/send_buffer_tests.rs": "7dc1e3d95cf075f3438f84149a812a09f4e92ce46c43291903dc3a4d6c61665b",
+      "src/quic/stream.rs": "22a0019eb56fac809764fcf3bcbec78edc31ac22a215899c45127eb418ac300c",
+      "src/quic/transport.rs": "60f383495f3beb3f0eacd49c9a776efb99aed699b67275f4acc6ad8b0d2b3ee0",
+      "src/quic/varint.rs": "648f21fb52d12cf8079c61db9c28735e9840950dd8a902ab729542930801e0b2",
+      "src/rate.rs": "5fc207647ee2e63e1ecefb61dd9be1f4d53042930d5e54277d31668f644e9c5e",
+      "src/report.rs": "079ccab72d2b729de9486e9eda4f4506eb125bcdb302203f016a1bfa1c1c5001",
+      "src/shutdown.rs": "80c952ab1b210f19624a3bff94c207e409e8e69d919774b8dde0e650cc8592de",
+      "src/stats.rs": "9b81f8f32364cc7f53a64ad3d8f2479c92a74ab4330d2faeb5bcb402a5f81704",
+      "src/status.rs": "a309d669f0f47930d29253852dd84b720e4d14d241d87dcf38eeb94747f2603b",
+      "src/target.rs": "cc2e149177269b3ec9afb208a004bcce1a2263632ce3c5305b2ff48d0f5d7728",
+      "src/tls/backlog_tests.rs": "0f05f3c6aa55893f3947836dcc95ac0a3dddcf207410ffff6fff41316d2d066f",
+      "src/tls.rs": "09a30c0960be054c05f32794c3d521871136eb4485b0a84fa7374327c3b06485",
+      "src/uring/connect_tests.rs": "488286ea773e78d31db000b857f05eacbfb7cd251c34a23ca6c3030787cf639e",
+      "src/uring.rs": "b2a45ba847de63b3138613a503a29958ff8f0062736c5e688ff4b06ca6a64932",
+      "Cargo.toml": "809fe995ee79c3d716302222897a013d2d9fa043205d6d4d29ae2d4def15f04d",
+      "Cargo.lock": "7620e86b4b1c45b7821b359cd8e6cba1a2ded4d59e2aefc4ed65860d0930fdb8"
+    }
+  },
+  "unlimitedDirectCallAudit": {
+    "http1": {
+      "symbol": "shb::http1::run_worker_paced::<shb::rate::Unlimited>",
+      "reachableDirectSymbols": 355,
+      "fixedRatePolicyHooks": []
+    },
+    "http2": {
+      "symbol": "shb::http2::run_worker_paced::<shb::rate::Unlimited>",
+      "reachableDirectSymbols": 401,
+      "fixedRatePolicyHooks": []
+    },
+    "http3": {
+      "symbol": "shb::http3::run_worker_paced::<shb::rate::Unlimited>",
+      "reachableDirectSymbols": 523,
+      "fixedRatePolicyHooks": []
+    }
+  },
+  "summary": {
+    "h1": {
+      "baseline": {
+        "medianRps": 110348.14729544135,
+        "medianCpuNsPerRequest": 7259.069999999994,
+        "rps": [
+          110660.48489459151,
+          113472.43201249733,
+          111946.09081958763,
+          109931.5964437544,
+          110035.80969629118,
+          109112.23878779629
+        ]
+      },
+      "candidate": {
+        "medianRps": 112677.39605498928,
+        "medianCpuNsPerRequest": 7229.450000000002,
+        "rps": [
+          109535.10624965004,
+          111251.3119922849,
+          121477.56035680158,
+          112065.22553838535,
+          113289.56657159321,
+          113865.35696182505
+        ]
+      },
+      "rpsChangePercent": 2.1108181846603236,
+      "cpuChangePercent": -0.40804125046310924
+    },
+    "h1-tls": {
+      "baseline": {
+        "medianRps": 63572.74837988897,
+        "medianCpuNsPerRequest": 10185.542499999992,
+        "rps": [
+          63916.64937577489,
+          62261.57678255715,
+          63543.388172555606,
+          61395.734986683965,
+          63602.10858722234,
+          66195.07004007688
+        ]
+      },
+      "candidate": {
+        "medianRps": 62912.68487222803,
+        "medianCpuNsPerRequest": 10251.984999999993,
+        "rps": [
+          63652.886652680936,
+          65112.311343564696,
+          60525.42476522939,
+          62172.48309177512,
+          66151.60561270324,
+          61221.41172701964
+        ]
+      },
+      "rpsChangePercent": -1.0382805911058557,
+      "cpuChangePercent": 0.6523216608246507
+    },
+    "h2": {
+      "baseline": {
+        "medianRps": 78356.40722142736,
+        "medianCpuNsPerRequest": 3274.49500000002,
+        "rps": [
+          82066.13193048043,
+          78644.22790132911,
+          78068.5865415256,
+          80204.26785460502,
+          76990.94381820274,
+          77160.53535453195
+        ]
+      },
+      "candidate": {
+        "medianRps": 79763.36409562489,
+        "medianCpuNsPerRequest": 3273.039999999998,
+        "rps": [
+          81918.31405870769,
+          77913.2155973617,
+          77358.69133081651,
+          81613.51259388805,
+          82238.00527257622,
+          76790.76289442077
+        ]
+      },
+      "rpsChangePercent": 1.7955862501730202,
+      "cpuChangePercent": -0.044434332622944606
+    },
+    "h2-tls": {
+      "baseline": {
+        "medianRps": 108103.81878762407,
+        "medianCpuNsPerRequest": 3294.192499999973,
+        "rps": [
+          106457.98324248505,
+          110555.88435059821,
+          109749.65433276308,
+          113485.51263181536,
+          106297.90777277498,
+          105272.06014339335
+        ]
+      },
+      "candidate": {
+        "medianRps": 109650.96658215321,
+        "medianCpuNsPerRequest": 3216.234999999994,
+        "rps": [
+          108858.68935966837,
+          108555.2756890787,
+          109931.39486705967,
+          109370.53829724675,
+          110806.30997679278,
+          112696.90952020092
+        ]
+      },
+      "rpsChangePercent": 1.431168493287549,
+      "cpuChangePercent": -2.3665131894987645
+    },
+    "h3": {
+      "baseline": {
+        "medianRps": 273798.30664919014,
+        "medianCpuNsPerRequest": 1390.0250000000015,
+        "rps": [
+          293770.8285628929,
+          252919.11113040266,
+          275556.77941955917,
+          295166.8340651252,
+          261306.097503313,
+          272039.83387882105
+        ]
+      },
+      "candidate": {
+        "medianRps": 267153.1337828197,
+        "medianCpuNsPerRequest": 1394.6899999999828,
+        "rps": [
+          262508.01469782373,
+          257193.68883003358,
+          271075.4717526096,
+          290610.31138333987,
+          272334.4290754476,
+          263230.7958130299
+        ]
+      },
+      "rpsChangePercent": -2.42703212729678,
+      "cpuChangePercent": 0.3356054747203352
+    }
+  },
+  "runs": [
+    {
+      "workload": "h1",
+      "trial": -1,
+      "version": "baseline",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "10000",
+        "http://127.0.0.1:33407/"
+      ],
+      "cpuSeconds": 0.098097,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 10000,
+          "total": 10000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 10000
+        },
+        "requestsPerSec": 105049.38019447519,
+        "durationSeconds": 0.095193327,
+        "latencySamples": 10000
+      }
+    },
+    {
+      "workload": "h1",
+      "trial": -1,
+      "version": "candidate",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "10000",
+        "http://127.0.0.1:33407/"
+      ],
+      "cpuSeconds": 0.09794900000000001,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 10000,
+          "total": 10000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 10000
+        },
+        "requestsPerSec": 115930.48298146306,
+        "durationSeconds": 0.08625859,
+        "latencySamples": 10000
+      }
+    },
+    {
+      "workload": "h1",
+      "trial": 0,
+      "version": "baseline",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "http://127.0.0.1:33407/"
+      ],
+      "cpuSeconds": 1.455951,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 110660.48489459151,
+        "durationSeconds": 1.807329872,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h1",
+      "trial": 0,
+      "version": "candidate",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "http://127.0.0.1:33407/"
+      ],
+      "cpuSeconds": 1.4592649999999998,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 109535.10624965004,
+        "durationSeconds": 1.8258986259999999,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h1",
+      "trial": 1,
+      "version": "baseline",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "http://127.0.0.1:33407/"
+      ],
+      "cpuSeconds": 1.439392999999999,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 113472.43201249733,
+        "durationSeconds": 1.762542641,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h1",
+      "trial": 1,
+      "version": "candidate",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "http://127.0.0.1:33407/"
+      ],
+      "cpuSeconds": 1.4567600000000005,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 111251.3119922849,
+        "durationSeconds": 1.7977316079999999,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h1",
+      "trial": 2,
+      "version": "baseline",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "http://127.0.0.1:33407/"
+      ],
+      "cpuSeconds": 1.4479690000000005,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 111946.09081958763,
+        "durationSeconds": 1.786574221,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h1",
+      "trial": 2,
+      "version": "candidate",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "http://127.0.0.1:33407/"
+      ],
+      "cpuSeconds": 1.4133249999999986,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 121477.56035680158,
+        "durationSeconds": 1.646394605,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h1",
+      "trial": 3,
+      "version": "baseline",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "http://127.0.0.1:33407/"
+      ],
+      "cpuSeconds": 1.4507019999999997,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 109931.5964437544,
+        "durationSeconds": 1.819313159,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h1",
+      "trial": 3,
+      "version": "candidate",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "http://127.0.0.1:33407/"
+      ],
+      "cpuSeconds": 1.447063,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 112065.22553838535,
+        "durationSeconds": 1.784674943,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h1",
+      "trial": 4,
+      "version": "baseline",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "http://127.0.0.1:33407/"
+      ],
+      "cpuSeconds": 1.4620029999999993,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 110035.80969629118,
+        "durationSeconds": 1.817590115,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h1",
+      "trial": 4,
+      "version": "candidate",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "http://127.0.0.1:33407/"
+      ],
+      "cpuSeconds": 1.4444649999999992,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 113289.56657159321,
+        "durationSeconds": 1.765387635,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h1",
+      "trial": 5,
+      "version": "baseline",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "http://127.0.0.1:33407/"
+      ],
+      "cpuSeconds": 1.452925999999998,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 109112.23878779629,
+        "durationSeconds": 1.832974946,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h1",
+      "trial": 5,
+      "version": "candidate",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "http://127.0.0.1:33407/"
+      ],
+      "cpuSeconds": 1.4447170000000007,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 113865.35696182505,
+        "durationSeconds": 1.756460484,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h1-tls",
+      "trial": -1,
+      "version": "baseline",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "10000",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 0.12779700000000105,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 10000,
+          "total": 10000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 10000
+        },
+        "requestsPerSec": 59362.09199135628,
+        "durationSeconds": 0.168457675,
+        "latencySamples": 10000
+      }
+    },
+    {
+      "workload": "h1-tls",
+      "trial": -1,
+      "version": "candidate",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "10000",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 0.13276100000000213,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 10000,
+          "total": 10000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 10000
+        },
+        "requestsPerSec": 52880.250552126665,
+        "durationSeconds": 0.189106517,
+        "latencySamples": 10000
+      }
+    },
+    {
+      "workload": "h1-tls",
+      "trial": 0,
+      "version": "baseline",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 2.0368569999999977,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 63916.64937577489,
+        "durationSeconds": 3.129075162,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h1-tls",
+      "trial": 0,
+      "version": "candidate",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 2.0394840000000016,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 63652.886652680936,
+        "durationSeconds": 3.14204132,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h1-tls",
+      "trial": 1,
+      "version": "baseline",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 2.045158999999998,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 62261.57678255715,
+        "durationSeconds": 3.212254015,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h1-tls",
+      "trial": 1,
+      "version": "candidate",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 2.012194000000001,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 65112.311343564696,
+        "durationSeconds": 3.071615734,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h1-tls",
+      "trial": 2,
+      "version": "baseline",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 2.0042040000000014,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 63543.388172555606,
+        "durationSeconds": 3.147455711,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h1-tls",
+      "trial": 2,
+      "version": "candidate",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 2.0650060000000003,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 60525.42476522939,
+        "durationSeconds": 3.304396471,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h1-tls",
+      "trial": 3,
+      "version": "baseline",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 2.045897,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 61395.734986683965,
+        "durationSeconds": 3.257555269,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h1-tls",
+      "trial": 3,
+      "version": "candidate",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 2.0613099999999953,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 62172.48309177512,
+        "durationSeconds": 3.216857202,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h1-tls",
+      "trial": 4,
+      "version": "baseline",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 2.0373599999999996,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 63602.10858722234,
+        "durationSeconds": 3.144549834,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h1-tls",
+      "trial": 4,
+      "version": "candidate",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 2.0076539999999987,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 66151.60561270324,
+        "durationSeconds": 3.023358211,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h1-tls",
+      "trial": 5,
+      "version": "baseline",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 1.9699770000000072,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 66195.07004007688,
+        "durationSeconds": 3.02137304,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h1-tls",
+      "trial": 5,
+      "version": "candidate",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 2.0699299999999923,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 61221.41172701964,
+        "durationSeconds": 3.266830907,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h2",
+      "trial": -1,
+      "version": "baseline",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "10000",
+        "--http2",
+        "-p",
+        "16",
+        "http://127.0.0.1:33407/"
+      ],
+      "cpuSeconds": 0.05976999999999322,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 10000,
+          "total": 10000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 10000
+        },
+        "requestsPerSec": 82876.20957102702,
+        "durationSeconds": 0.120661889,
+        "latencySamples": 10000
+      }
+    },
+    {
+      "workload": "h2",
+      "trial": -1,
+      "version": "candidate",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "10000",
+        "--http2",
+        "-p",
+        "16",
+        "http://127.0.0.1:33407/"
+      ],
+      "cpuSeconds": 0.058522000000003516,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 10000,
+          "total": 10000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 10000
+        },
+        "requestsPerSec": 84523.61102413398,
+        "durationSeconds": 0.118310137,
+        "latencySamples": 10000
+      }
+    },
+    {
+      "workload": "h2",
+      "trial": 0,
+      "version": "baseline",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http2",
+        "-p",
+        "16",
+        "http://127.0.0.1:33407/"
+      ],
+      "cpuSeconds": 0.6619329999999977,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 82066.13193048043,
+        "durationSeconds": 2.437058934,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h2",
+      "trial": 0,
+      "version": "candidate",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http2",
+        "-p",
+        "16",
+        "http://127.0.0.1:33407/"
+      ],
+      "cpuSeconds": 0.651606000000001,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 81918.31405870769,
+        "durationSeconds": 2.441456496,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h2",
+      "trial": 1,
+      "version": "baseline",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http2",
+        "-p",
+        "16",
+        "http://127.0.0.1:33407/"
+      ],
+      "cpuSeconds": 0.6562440000000009,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 78644.22790132911,
+        "durationSeconds": 2.543098271,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h2",
+      "trial": 1,
+      "version": "candidate",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http2",
+        "-p",
+        "16",
+        "http://127.0.0.1:33407/"
+      ],
+      "cpuSeconds": 0.6698469999999972,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 77913.2155973617,
+        "durationSeconds": 2.566958615,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h2",
+      "trial": 2,
+      "version": "baseline",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http2",
+        "-p",
+        "16",
+        "http://127.0.0.1:33407/"
+      ],
+      "cpuSeconds": 0.6368440000000106,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 78068.5865415256,
+        "durationSeconds": 2.561849892,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h2",
+      "trial": 2,
+      "version": "candidate",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http2",
+        "-p",
+        "16",
+        "http://127.0.0.1:33407/"
+      ],
+      "cpuSeconds": 0.638461999999997,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 77358.69133081651,
+        "durationSeconds": 2.585359144,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h2",
+      "trial": 3,
+      "version": "baseline",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http2",
+        "-p",
+        "16",
+        "http://127.0.0.1:33407/"
+      ],
+      "cpuSeconds": 0.6543520000000029,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 80204.26785460502,
+        "durationSeconds": 2.493632887,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h2",
+      "trial": 3,
+      "version": "candidate",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http2",
+        "-p",
+        "16",
+        "http://127.0.0.1:33407/"
+      ],
+      "cpuSeconds": 0.6576099999999983,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 81613.51259388805,
+        "durationSeconds": 2.450574588,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h2",
+      "trial": 4,
+      "version": "baseline",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http2",
+        "-p",
+        "16",
+        "http://127.0.0.1:33407/"
+      ],
+      "cpuSeconds": 0.6486279999999951,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 76990.94381820274,
+        "durationSeconds": 2.597708121,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h2",
+      "trial": 4,
+      "version": "candidate",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http2",
+        "-p",
+        "16",
+        "http://127.0.0.1:33407/"
+      ],
+      "cpuSeconds": 0.6709729999999965,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 82238.00527257622,
+        "durationSeconds": 2.431965602,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h2",
+      "trial": 5,
+      "version": "baseline",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http2",
+        "-p",
+        "16",
+        "http://127.0.0.1:33407/"
+      ],
+      "cpuSeconds": 0.6554460000000049,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 77160.53535453195,
+        "durationSeconds": 2.591998605,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h2",
+      "trial": 5,
+      "version": "candidate",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http2",
+        "-p",
+        "16",
+        "http://127.0.0.1:33407/"
+      ],
+      "cpuSeconds": 0.643730000000005,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 76790.76289442077,
+        "durationSeconds": 2.60447992,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h2-tls",
+      "trial": -1,
+      "version": "baseline",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "10000",
+        "--http2",
+        "-p",
+        "16",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 0.0625220000000013,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 10000,
+          "total": 10000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 10000
+        },
+        "requestsPerSec": 90905.13323015418,
+        "durationSeconds": 0.110004789,
+        "latencySamples": 10000
+      }
+    },
+    {
+      "workload": "h2-tls",
+      "trial": -1,
+      "version": "candidate",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "10000",
+        "--http2",
+        "-p",
+        "16",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 0.06205999999999534,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 10000,
+          "total": 10000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 10000
+        },
+        "requestsPerSec": 84317.78137387494,
+        "durationSeconds": 0.118598946,
+        "latencySamples": 10000
+      }
+    },
+    {
+      "workload": "h2-tls",
+      "trial": 0,
+      "version": "baseline",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http2",
+        "-p",
+        "16",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 0.6459699999999984,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 106457.98324248505,
+        "durationSeconds": 1.8786754540000001,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h2-tls",
+      "trial": 0,
+      "version": "candidate",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http2",
+        "-p",
+        "16",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 0.6362730000000028,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 108858.68935966837,
+        "durationSeconds": 1.83724424,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h2-tls",
+      "trial": 1,
+      "version": "baseline",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http2",
+        "-p",
+        "16",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 0.6646160000000023,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 110555.88435059821,
+        "durationSeconds": 1.8090398460000001,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h2-tls",
+      "trial": 1,
+      "version": "candidate",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http2",
+        "-p",
+        "16",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 0.6431169999999966,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 108555.2756890787,
+        "durationSeconds": 1.8423793659999999,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h2-tls",
+      "trial": 2,
+      "version": "baseline",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http2",
+        "-p",
+        "16",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 0.6649279999999962,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 109749.65433276308,
+        "durationSeconds": 1.8223292020000001,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h2-tls",
+      "trial": 2,
+      "version": "candidate",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http2",
+        "-p",
+        "16",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 0.643377000000001,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 109931.39486705967,
+        "durationSeconds": 1.819316495,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h2-tls",
+      "trial": 3,
+      "version": "baseline",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http2",
+        "-p",
+        "16",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 0.664560999999992,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 113485.51263181536,
+        "durationSeconds": 1.7623394860000001,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h2-tls",
+      "trial": 3,
+      "version": "candidate",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http2",
+        "-p",
+        "16",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 0.6415740000000056,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 109370.53829724675,
+        "durationSeconds": 1.828646024,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h2-tls",
+      "trial": 4,
+      "version": "baseline",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http2",
+        "-p",
+        "16",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 0.6422650000000019,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 106297.90777277498,
+        "durationSeconds": 1.8815045769999998,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h2-tls",
+      "trial": 4,
+      "version": "candidate",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http2",
+        "-p",
+        "16",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 0.6527540000000016,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 110806.30997679278,
+        "durationSeconds": 1.804951361,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h2-tls",
+      "trial": 5,
+      "version": "baseline",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http2",
+        "-p",
+        "16",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 0.6531159999999971,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 105272.06014339335,
+        "durationSeconds": 1.899839328,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h2-tls",
+      "trial": 5,
+      "version": "candidate",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http2",
+        "-p",
+        "16",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 0.6627040000000122,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 112696.90952020092,
+        "durationSeconds": 1.774671558,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h3",
+      "trial": -1,
+      "version": "baseline",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "10000",
+        "--http3",
+        "-p",
+        "16",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 0.04758400000000762,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 10000,
+          "total": 10000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 10000
+        },
+        "requestsPerSec": 78202.14091342306,
+        "durationSeconds": 0.127873737,
+        "latencySamples": 10000
+      }
+    },
+    {
+      "workload": "h3",
+      "trial": -1,
+      "version": "candidate",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "10000",
+        "--http3",
+        "-p",
+        "16",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 0.05100000000000193,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 10000,
+          "total": 10000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 10000
+        },
+        "requestsPerSec": 76306.1621460925,
+        "durationSeconds": 0.131051015,
+        "latencySamples": 10000
+      }
+    },
+    {
+      "workload": "h3",
+      "trial": 0,
+      "version": "baseline",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http3",
+        "-p",
+        "16",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 0.28252200000000016,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 293770.8285628929,
+        "durationSeconds": 0.680802791,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h3",
+      "trial": 0,
+      "version": "candidate",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http3",
+        "-p",
+        "16",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 0.2792559999999966,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 262508.01469782373,
+        "durationSeconds": 0.7618815,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h3",
+      "trial": 1,
+      "version": "baseline",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http3",
+        "-p",
+        "16",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 0.27927700000000044,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 252919.11113040266,
+        "durationSeconds": 0.790766657,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h3",
+      "trial": 1,
+      "version": "candidate",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http3",
+        "-p",
+        "16",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 0.2755419999999944,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 257193.68883003358,
+        "durationSeconds": 0.777624058,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h3",
+      "trial": 2,
+      "version": "baseline",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http3",
+        "-p",
+        "16",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 0.2876229999999964,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 275556.77941955917,
+        "durationSeconds": 0.725803228,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h3",
+      "trial": 2,
+      "version": "candidate",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http3",
+        "-p",
+        "16",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 0.27938999999999936,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 271075.4717526096,
+        "durationSeconds": 0.737801907,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h3",
+      "trial": 3,
+      "version": "baseline",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http3",
+        "-p",
+        "16",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 0.2739199999999897,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 295166.8340651252,
+        "durationSeconds": 0.677582902,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h3",
+      "trial": 3,
+      "version": "candidate",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http3",
+        "-p",
+        "16",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 0.28035500000000724,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 290610.31138333987,
+        "durationSeconds": 0.688206826,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h3",
+      "trial": 4,
+      "version": "baseline",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http3",
+        "-p",
+        "16",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 0.27228600000000824,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 261306.097503313,
+        "durationSeconds": 0.76538589,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h3",
+      "trial": 4,
+      "version": "candidate",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http3",
+        "-p",
+        "16",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 0.2744739999999979,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 272334.4290754476,
+        "durationSeconds": 0.73439117,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h3",
+      "trial": 5,
+      "version": "baseline",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85-baseline/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http3",
+        "-p",
+        "16",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 0.2767330000000001,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 272039.83387882105,
+        "durationSeconds": 0.735186451,
+        "latencySamples": 200000
+      }
+    },
+    {
+      "workload": "h3",
+      "trial": 5,
+      "version": "candidate",
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "/home/hatoo/workspace/shb-issue-85/target/release/shb",
+        "-j",
+        "-c",
+        "32",
+        "-t",
+        "1",
+        "-n",
+        "200000",
+        "--http3",
+        "-p",
+        "16",
+        "https://127.0.0.1:41043/"
+      ],
+      "cpuSeconds": 0.27861999999999654,
+      "report": {
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 200000,
+          "total": 200000
+        },
+        "requestBudget": {
+          "unresolved": 0,
+          "used": 200000
+        },
+        "requestsPerSec": 263230.7958130299,
+        "durationSeconds": 0.75978952,
+        "latencySamples": 200000
+      }
+    }
+  ]
+}

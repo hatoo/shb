@@ -29,6 +29,7 @@ use io_uring::{Submitter, cqueue, squeue, types};
 use self::parse::Parser;
 use crate::budget::Budget;
 use crate::buf_ring::BufRing;
+use crate::rate::{Pacer, Unlimited};
 use crate::stats::Stats;
 use crate::target::Target;
 use crate::tls::{TlsSession, TlsSetup};
@@ -350,12 +351,22 @@ fn flush(
 
 /// The stream ended: a close-delimited body completes normally here, and
 /// anything else was cut short
+#[cfg(test)]
 fn finish_at_eof(conn: &mut Conn, stats: &mut Stats) {
+    finish_at_eof_paced(conn, stats, &mut Unlimited, 0);
+}
+
+fn finish_at_eof_paced<P: Pacer>(
+    conn: &mut Conn,
+    stats: &mut Stats,
+    pace: &mut P,
+    conn_idx: usize,
+) {
     if !conn.active {
         return;
     }
     if conn.parser.mark_eof() {
-        stats.record_success(conn.parser.status(), conn.request_start);
+        pace.record(stats, conn.parser.status(), conn.request_start, conn_idx, 0);
     } else {
         stats.errors += 1;
     }
@@ -389,8 +400,35 @@ pub fn run_worker(
     connect_timeout: Duration,
     timeout: Option<Duration>,
 ) -> Result<Stats> {
+    run_worker_paced(
+        target,
+        tls_setup,
+        connections,
+        budget,
+        connect_timeout,
+        timeout,
+        Unlimited,
+    )
+}
+
+// Keep both specializations out of the thread-entry dispatcher: the large
+// rate worker must not affect the unrestricted loop's stack/register allocation.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+pub fn run_worker_paced<P: Pacer>(
+    target: &Target,
+    tls_setup: Option<&TlsSetup>,
+    connections: usize,
+    budget: Budget,
+    connect_timeout: Duration,
+    timeout: Option<Duration>,
+    mut pace: P,
+) -> Result<Stats> {
+    let budget = pace.budget(budget);
     if connections == 0 || budget.is_empty() {
-        return Ok(Stats::default());
+        let mut stats = Stats::default();
+        pace.finish(&mut stats);
+        return Ok(stats);
     }
     if connections > 1 << CONN_IDX_BITS {
         bail!(
@@ -429,16 +467,23 @@ pub fn run_worker(
 
     let mut stats = Stats::default();
     if let Some(n) = budget.expected_requests() {
-        stats.latencies_ns.reserve(n as usize);
+        // A rate schedule can be much larger than the work a stalled peer
+        // completes. Reserve samples gradually, not storage for its backlog.
+        let reserve = if P::ENABLED { n.min(4096) } else { n };
+        stats.latencies_ns.reserve(reserve as usize);
     }
     let mut started: u64 = 0;
 
     // Held for its lifetime: the SQE points at it until the run is over
-    let _deadline = uring::arm_deadline(&submitter, &mut sq, budget.deadline())?;
+    let _deadline = uring::arm_deadline(
+        &submitter,
+        &mut sq,
+        if P::ENABLED { None } else { budget.deadline() },
+    )?;
 
     // Kick off the initial requests (connection setup is async via io_uring too)
     for (i, conn) in conns.iter_mut().enumerate() {
-        if !budget.may_start(started) {
+        if P::ENABLED || !budget.may_start(started) {
             break;
         }
         started += 1;
@@ -461,15 +506,50 @@ pub fn run_worker(
     let batch = uring::batch_size(connections);
 
     'outer: loop {
-        if budget.is_met(stats.completed + stats.errors) {
+        if budget.is_met(stats.completed + stats.errors) && pace.arrivals_finished() {
             break;
         }
         if crate::shutdown::requested() {
             break;
         }
+        if P::ENABLED {
+            if pace.expired() {
+                break;
+            }
+            for (conn_idx, conn) in conns.iter_mut().enumerate() {
+                if conn.active || !pace.ready() || !budget.may_start(started) {
+                    continue;
+                }
+                pace.claim(conn_idx, 0);
+                started += 1;
+                conn.begin_request(timeout);
+                if conn.fd < 0 {
+                    conn.fd = uring::start_connect(
+                        &submitter,
+                        &mut sq,
+                        conn_idx,
+                        conn.generation,
+                        &target.addr,
+                        &raw_addr,
+                        &connect_timeout,
+                    )?;
+                } else {
+                    if !conn.recv_armed {
+                        push_recv(&submitter, &mut sq, conn_idx, conn)?;
+                    }
+                    queue_and_flush_request(
+                        &submitter,
+                        &mut sq,
+                        conn_idx,
+                        conn,
+                        &target.request_bytes,
+                    )?;
+                }
+            }
+        }
         // Publish the tail of pushed SQEs before submitting
         sq.sync();
-        uring::submit_and_wait_timeout(&submitter, uring::WAIT_TIMEOUT, batch)?;
+        uring::submit_and_wait_timeout(&submitter, pace.wait(uring::WAIT_TIMEOUT), batch)?;
 
         cq.sync();
 
@@ -480,9 +560,10 @@ pub fn run_worker(
             for (conn_idx, conn) in conns.iter_mut().enumerate() {
                 if conn.deadline.is_some_and(|d| now >= d) {
                     conn.fail_request(&mut stats);
+                    pace.clear(conn_idx);
                     retire(&submitter, &mut sq, conn_idx, conn)?;
                     conn.parser.reset();
-                    if stop || !budget.may_start(started) {
+                    if P::ENABLED || stop || !budget.may_start(started) {
                         continue;
                     }
                     started += 1;
@@ -624,7 +705,7 @@ pub fn run_worker(
                         if let Some(bid) = cqueue::buffer_select(flags) {
                             buf_ring.recycle(bid);
                         }
-                        finish_at_eof(conn, &mut stats);
+                        finish_at_eof_paced(conn, &mut stats, &mut pace, conn_idx);
                         request_finished = true;
                         keep_conn = false;
                     } else {
@@ -656,7 +737,7 @@ pub fn run_worker(
                             // a FIN would, and the FIN may not follow until
                             // it has ours
                             Ok(0) if conn.tls.as_ref().is_some_and(|t| t.peer_closed()) => {
-                                finish_at_eof(conn, &mut stats);
+                                finish_at_eof_paced(conn, &mut stats, &mut pace, conn_idx);
                                 request_finished = true;
                                 keep_conn = false;
                             }
@@ -670,7 +751,13 @@ pub fn run_worker(
                             }
                             Ok(_) => {
                                 if conn.active {
-                                    stats.record_success(conn.parser.status(), conn.request_start);
+                                    pace.record(
+                                        &mut stats,
+                                        conn.parser.status(),
+                                        conn.request_start,
+                                        conn_idx,
+                                        0,
+                                    );
                                 }
                                 request_finished = true;
                                 keep_conn = conn.parser.keep_alive() && !target.disable_keepalive;
@@ -689,7 +776,8 @@ pub fn run_worker(
             if request_finished {
                 let conn = &mut conns[conn_idx];
                 conn.end_request();
-                if !stop && budget.may_start(started) {
+                pace.clear(conn_idx);
+                if !P::ENABLED && !stop && budget.may_start(started) {
                     started += 1;
                     conn.begin_request(timeout);
                     // Every path that finishes a request also says whether the
@@ -741,6 +829,7 @@ pub fn run_worker(
         started,
         conns.iter().filter(|conn| conn.active).count() as u64,
     )?;
+    pace.finish(&mut stats);
     for (conn_idx, conn) in conns.iter_mut().enumerate() {
         retire(&submitter, &mut sq, conn_idx, conn)?;
     }

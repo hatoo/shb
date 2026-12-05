@@ -44,6 +44,12 @@ mod h3_relay;
 /// server. A request carrying an `X-Echo` header must send a matching body,
 /// and vice versa, so a single 200/201/... response proves both arrived.
 async fn handler(method: Method, headers: HeaderMap, body: Bytes) -> (StatusCode, &'static str) {
+    if let Some(delay) = headers.get("x-rate-test-delay-ms") {
+        tokio::time::sleep(std::time::Duration::from_millis(
+            delay.to_str().unwrap().parse().unwrap(),
+        ))
+        .await;
+    }
     // A body too large to name in a header says how long it should be, which
     // is what proves a body that had to be split across flow-control windows
     // arrived whole rather than merely started
@@ -1875,3 +1881,6 @@ fn h3_without_kernel_gro_support_preserves_success_and_timeout_accounting() {
         }
     }
 }
+
+#[path = "support/rate.rs"]
+mod rate;

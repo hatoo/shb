@@ -21,6 +21,7 @@ mod http3;
 mod huffman;
 mod inflight;
 mod quic;
+mod rate;
 mod report;
 mod shutdown;
 mod stats;
@@ -88,6 +89,12 @@ pub fn is_informational(status: u16) -> bool {
     (100..200).contains(&status)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum LatencyFrom {
+    Send,
+    Scheduled,
+}
+
 #[derive(Parser)]
 #[command(
     name = "shb",
@@ -112,12 +119,21 @@ pub struct Args {
     #[arg(short = 'z', long, value_parser = humantime::parse_duration)]
     pub duration: Option<Duration>,
 
-    /// After --duration, stop starting requests and allow this long for open
-    /// HTTP/2 responses to finish. Unfinished requests count as errors.
-    /// The reported elapsed time and request rate include the drain.
+    /// Extra time after --duration: with --rate, drain queued and open requests
+    /// (default 5s); otherwise requires --http2 and drains open responses.
+    /// Rate mode reports unfinished work as unresolved; HTTP/2 without --rate
+    /// counts it as errors. Elapsed time includes the drain.
     #[arg(long, value_name = "DURATION", value_parser = humantime::parse_duration,
-        requires_all = ["duration", "http2"])]
+        requires = "duration")]
     pub drain_timeout: Option<Duration>,
+
+    /// Schedule this many requests per second across all workers
+    #[arg(short = 'R', long, value_name = "REQ/S", value_parser = clap::value_parser!(u64).range(1..=1_000_000_000))]
+    pub rate: Option<u64>,
+
+    /// Latency origin; scheduled includes time waiting for a connection/stream
+    #[arg(long, value_enum, default_value_t = LatencyFrom::Send)]
+    pub latency_from: LatencyFrom,
 
     /// HTTP method (defaults to GET, or POST when -d is given, like curl)
     #[arg(short = 'm', long)]
@@ -262,6 +278,13 @@ fn main() -> Result<()> {
         bail!("--http3 requires an https:// URL");
     }
 
+    if args.latency_from == LatencyFrom::Scheduled && args.rate.is_none() {
+        bail!("--latency-from scheduled requires --rate");
+    }
+    if args.drain_timeout.is_some() && !args.http2 && args.rate.is_none() {
+        bail!("--drain-timeout requires --http2 or --rate");
+    }
+
     // Shared TLS configuration for the TCP protocols (https URLs only); the
     // HTTP/3 worker builds its own QUIC TLS configuration
     let tls_setup = if target.tls && !args.http3 {
@@ -304,7 +327,57 @@ fn main() -> Result<()> {
                 let http3 = args.http3;
                 let parallel = args.parallel;
                 let tls = tls_setup.as_ref();
+                let rate_config = args.rate.map(|rate| rate::Config {
+                    rate,
+                    epoch: bench_start,
+                    worker: i,
+                    workers: threads,
+                    budget: match args.duration {
+                        Some(d) => Budget::Duration(d),
+                        None => Budget::Requests(args.requests),
+                    },
+                    drain: drain_timeout.unwrap_or(Duration::from_secs(5)),
+                    latency_from: args.latency_from,
+                });
                 s.spawn(move || {
+                    if let Some(config) = rate_config {
+                        let pace = rate::FixedRate::new(config, connections)?;
+                        if http3 {
+                            return http3::run_worker_paced(
+                                target,
+                                connections,
+                                budget,
+                                connect_timeout,
+                                timeout,
+                                parallel,
+                                pace,
+                            );
+                        } else if http2 {
+                            return http2::run_worker_paced(
+                                target,
+                                tls,
+                                connections,
+                                budget,
+                                http2::Timeouts {
+                                    connect: connect_timeout,
+                                    request: timeout,
+                                    drain: None,
+                                },
+                                parallel,
+                                pace,
+                            );
+                        } else {
+                            return http1::run_worker_paced(
+                                target,
+                                tls,
+                                connections,
+                                budget,
+                                connect_timeout,
+                                timeout,
+                                pace,
+                            );
+                        }
+                    }
                     if http3 {
                         http3::run_worker(
                             target,

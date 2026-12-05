@@ -34,6 +34,7 @@ use crate::budget::Budget;
 use crate::buf_ring::BufRing;
 use crate::inflight::H3Ring;
 use crate::quic::conn::{Connection, Event as QuicEvent, LocalParamsInput};
+use crate::rate::{Pacer, Unlimited};
 use crate::stats::Stats;
 use crate::target::Target;
 use crate::uring::{self, CONN_IDX_BITS, OP_RECV, OP_SEND, TIMEOUT_USER_DATA};
@@ -453,6 +454,8 @@ fn flush_unsent(quic: &mut Connection, streams: &mut H3Ring<InFlight>, has_unsen
 ///
 /// Each request is one QUIC bidirectional stream carrying a HEADERS frame
 /// (and a DATA frame when there is a body), then a FIN.
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 fn fill_streams(
     conn: &mut Conn,
     request: &[u8],
@@ -461,13 +464,36 @@ fn fill_streams(
     budget: Budget,
     stop: bool,
 ) -> Result<()> {
+    fill_streams_paced(
+        conn,
+        request,
+        parallel,
+        started,
+        budget,
+        stop,
+        &mut Unlimited,
+        0,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fill_streams_paced<P: Pacer>(
+    conn: &mut Conn,
+    request: &[u8],
+    parallel: usize,
+    started: &mut u64,
+    budget: Budget,
+    stop: bool,
+    pace: &mut P,
+    conn_idx: usize,
+) -> Result<()> {
     if stop || conn.goaway.is_some() || !conn.h3_ready {
         return Ok(());
     }
     let Some(quic) = conn.quic.as_mut() else {
         return Ok(());
     };
-    while conn.streams.len() < parallel && budget.may_start(*started) {
+    while conn.streams.len() < parallel && budget.may_start(*started) && pace.ready() {
         // None = the server's MAX_STREAMS limit; retry after completions
         let Some((qsid, sent)) = quic.send_oneshot(request) else {
             break;
@@ -475,6 +501,7 @@ fn fill_streams(
         if sent < request.len() {
             conn.has_unsent = true;
         }
+        pace.claim(conn_idx, qsid);
         conn.streams.push(
             qsid,
             InFlight {
@@ -758,6 +785,7 @@ fn check_critical_close(quic: &mut Connection, reader: &UniReader) -> Result<()>
 /// Drive the QUIC and H3 state machines after input (datagrams or timeouts)
 ///
 /// Returns false if the connection is broken.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn drive(
     conn: &mut Conn,
@@ -767,6 +795,31 @@ fn drive(
     started: &mut u64,
     budget: Budget,
     stop: bool,
+) -> bool {
+    drive_paced(
+        conn,
+        stats,
+        request,
+        parallel,
+        started,
+        budget,
+        stop,
+        &mut Unlimited,
+        0,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn drive_paced<P: Pacer>(
+    conn: &mut Conn,
+    stats: &mut Stats,
+    request: &[u8],
+    parallel: usize,
+    started: &mut u64,
+    budget: Budget,
+    stop: bool,
+    pace: &mut P,
+    conn_idx: usize,
 ) -> bool {
     let result = (|| -> Result<bool> {
         let Some(quic) = conn.quic.as_mut() else {
@@ -856,7 +909,14 @@ fn drive(
                 // 4.1.1). It goes back to the budget and out on the next
                 // connection, timed from there: what is measured is a
                 // request the server answered, not one it turned away.
-                conn.give_backs.give_back(parallel, stats, started);
+                // Rate slots settle once; transport retransmission remains
+                // independent, but an HTTP rejection is a failed arrival.
+                if P::ENABLED {
+                    stats.errors += 1;
+                } else {
+                    conn.give_backs.give_back(parallel, stats, started);
+                }
+                pace.discard(conn_idx, id);
             } else if reset.is_some() || !inflight.reader.complete() {
                 // FIN is successful only after a final status, complete
                 // frames and the declared body. A partial response gets no
@@ -866,9 +926,10 @@ fn drive(
                 }
                 stats.errors += 1;
             } else {
-                stats.record_success(status, inflight.start);
+                pace.record(stats, status, inflight.start, conn_idx, id);
                 conn.give_backs.completed += 1;
             }
+            pace.discard(conn_idx, id);
             quic.retire(id, proto::H3_REQUEST_CANCELLED);
         }
 
@@ -893,8 +954,16 @@ fn drive(
             }
             for id in unprocessed {
                 conn.streams.take(id);
+                pace.discard(conn_idx, id);
                 quic.retire(id, proto::H3_REQUEST_CANCELLED);
-                conn.give_backs.give_back(parallel, stats, started);
+                // Rate slots settle once; transport retransmission remains
+                // independent, but an HTTP rejection is a failed arrival.
+                if P::ENABLED {
+                    stats.errors += 1;
+                } else {
+                    conn.give_backs.give_back(parallel, stats, started);
+                }
+                pace.discard(conn_idx, id);
             }
             if conn.streams.is_empty() {
                 quic.close(proto::H3_NO_ERROR, b"");
@@ -917,7 +986,9 @@ fn drive(
         // Back where the next pass will find them, with the capacity they grew
         conn.readable = readable;
         conn.finished = finished;
-        fill_streams(conn, request, parallel, started, budget, stop)?;
+        fill_streams_paced(
+            conn, request, parallel, started, budget, stop, pace, conn_idx,
+        )?;
         Ok(alive)
     })();
 
@@ -941,8 +1012,35 @@ pub fn run_worker(
     timeout: Option<Duration>,
     parallel: usize,
 ) -> Result<Stats> {
+    run_worker_paced(
+        target,
+        connections,
+        budget,
+        connect_timeout,
+        timeout,
+        parallel,
+        Unlimited,
+    )
+}
+
+// Keep both specializations out of the thread-entry dispatcher: the large
+// rate worker must not affect the unrestricted loop's stack/register allocation.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+pub fn run_worker_paced<P: Pacer>(
+    target: &Target,
+    connections: usize,
+    budget: Budget,
+    connect_timeout: Duration,
+    timeout: Option<Duration>,
+    parallel: usize,
+    mut pace: P,
+) -> Result<Stats> {
+    let budget = pace.budget(budget);
     if connections == 0 || budget.is_empty() {
-        return Ok(Stats::default());
+        let mut stats = Stats::default();
+        pace.finish(&mut stats);
+        return Ok(stats);
     }
     if connections > 1 << CONN_IDX_BITS {
         bail!(
@@ -978,12 +1076,19 @@ pub fn run_worker(
 
     let mut stats = Stats::default();
     if let Some(n) = budget.expected_requests() {
-        stats.latencies_ns.reserve(n as usize);
+        // A rate schedule can be much larger than the work a stalled peer
+        // completes. Reserve samples gradually, not storage for its backlog.
+        let reserve = if P::ENABLED { n.min(4096) } else { n };
+        stats.latencies_ns.reserve(reserve as usize);
     }
     let mut started: u64 = 0;
 
     // Held for its lifetime: the SQE points at it until the run is over
-    let _deadline = uring::arm_deadline(&submitter, &mut sq, budget.deadline())?;
+    let _deadline = uring::arm_deadline(
+        &submitter,
+        &mut sq,
+        if P::ENABLED { None } else { budget.deadline() },
+    )?;
 
     // Kick off the initial connections
     let mut transmit_buf: Vec<u8> = Vec::with_capacity(2048);
@@ -1013,10 +1118,14 @@ pub fn run_worker(
     let mut last_dump = Instant::now();
 
     loop {
-        if budget.is_met(stats.completed + stats.errors) {
+        if budget.is_met(stats.completed + stats.errors) && pace.arrivals_finished() {
             break;
         }
         if crate::shutdown::requested() {
+            break;
+        }
+
+        if P::ENABLED && pace.expired() {
             break;
         }
 
@@ -1032,7 +1141,7 @@ pub fn run_worker(
             }
         }
 
-        let mut wait = uring::WAIT_TIMEOUT;
+        let mut wait = pace.wait(uring::WAIT_TIMEOUT);
         for (conn_idx, conn) in conns.iter_mut().enumerate() {
             if let Some(deadline) = conn.closing {
                 // Waiting only for the send of its CONNECTION_CLOSE to come
@@ -1049,7 +1158,7 @@ pub fn run_worker(
                         target,
                         &mut started,
                         budget,
-                        stop,
+                        stop || (P::ENABLED && !pace.ready()),
                         &mut transmit_buf,
                         gso,
                         &mut retired,
@@ -1060,7 +1169,26 @@ pub fn run_worker(
                 }
                 continue;
             }
-            let mut expired = false;
+            if P::ENABLED && conn.fd < 0 && pace.ready() && budget.may_start(started) {
+                finish_close(
+                    &submitter,
+                    &mut sq,
+                    conn_idx,
+                    conn,
+                    &tls_config,
+                    connect_timeout,
+                    timeout,
+                    target,
+                    &mut started,
+                    budget,
+                    stop,
+                    &mut transmit_buf,
+                    gso,
+                    &mut retired,
+                    &recv_msg,
+                )?;
+            }
+            let mut expired = P::ENABLED && pace.ready();
             if let Some(quic) = conn.quic.as_mut() {
                 while let Some(deadline) = quic.poll_timeout() {
                     if deadline <= now {
@@ -1079,7 +1207,7 @@ pub fn run_worker(
                 }
             }
             if expired {
-                let alive = drive(
+                let alive = drive_paced(
                     conn,
                     &mut stats,
                     &request,
@@ -1087,6 +1215,8 @@ pub fn run_worker(
                     &mut started,
                     budget,
                     stop,
+                    &mut pace,
+                    conn_idx,
                 );
                 pump_transmits(
                     &submitter,
@@ -1098,7 +1228,7 @@ pub fn run_worker(
                     gso,
                 )?;
                 if !alive {
-                    begin_close(
+                    begin_close_paced(
                         &submitter,
                         &mut sq,
                         conn_idx,
@@ -1110,12 +1240,13 @@ pub fn run_worker(
                         target,
                         &mut started,
                         budget,
-                        stop,
+                        stop || (P::ENABLED && !pace.ready()),
                         &mut transmit_buf,
                         gso,
                         now,
                         &mut retired,
                         &recv_msg,
+                        &mut pace,
                     )?;
                 }
             }
@@ -1123,7 +1254,7 @@ pub fn run_worker(
 
         // Publish the tail of pushed SQEs before submitting
         sq.sync();
-        uring::submit_and_wait_timeout(&submitter, wait, batch)?;
+        uring::submit_and_wait_timeout(&submitter, pace.wait(wait), batch)?;
 
         cq.sync();
 
@@ -1185,7 +1316,7 @@ pub fn run_worker(
 
             if conn_broken {
                 let conn = &mut conns[conn_idx];
-                begin_close(
+                begin_close_paced(
                     &submitter,
                     &mut sq,
                     conn_idx,
@@ -1203,6 +1334,7 @@ pub fn run_worker(
                     now,
                     &mut retired,
                     &recv_msg,
+                    &mut pace,
                 )?;
             }
         }
@@ -1215,7 +1347,7 @@ pub fn run_worker(
                 continue;
             }
             conn.pending = false;
-            let alive = drive(
+            let alive = drive_paced(
                 conn,
                 &mut stats,
                 &request,
@@ -1223,6 +1355,8 @@ pub fn run_worker(
                 &mut started,
                 budget,
                 stop,
+                &mut pace,
+                conn_idx,
             );
             pump_transmits(
                 &submitter,
@@ -1234,7 +1368,7 @@ pub fn run_worker(
                 gso,
             )?;
             if !alive {
-                begin_close(
+                begin_close_paced(
                     &submitter,
                     &mut sq,
                     conn_idx,
@@ -1252,6 +1386,7 @@ pub fn run_worker(
                     now,
                     &mut retired,
                     &recv_msg,
+                    &mut pace,
                 )?;
             }
         }
@@ -1284,7 +1419,7 @@ pub fn run_worker(
                     &mut transmit_buf,
                     gso,
                 )?;
-                begin_close(
+                begin_close_paced(
                     &submitter,
                     &mut sq,
                     conn_idx,
@@ -1302,6 +1437,7 @@ pub fn run_worker(
                     now,
                     &mut retired,
                     &recv_msg,
+                    &mut pace,
                 )?;
             }
         }
@@ -1318,6 +1454,7 @@ pub fn run_worker(
             .map(|conn| conn.streams.len() as u64 + conn.give_backs.unjudged)
             .sum(),
     )?;
+    pace.finish(&mut stats);
     finish_io(
         &submitter,
         &mut sq,
@@ -1360,6 +1497,7 @@ pub fn run_worker(
 /// to complete on this socket first, and until it does its buffer is in
 /// use. The close and the reconnect happen when its completion arrives, or
 /// at the deadline set here.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn begin_close(
     submitter: &io_uring::Submitter<'_>,
@@ -1380,10 +1518,56 @@ fn begin_close(
     retired: &mut Vec<Retired>,
     recv_msg: &libc::msghdr,
 ) -> Result<()> {
+    begin_close_paced(
+        submitter,
+        sq,
+        conn_idx,
+        conn,
+        stats,
+        tls_config,
+        connect_timeout,
+        timeout,
+        target,
+        started,
+        budget,
+        stop,
+        transmit_buf,
+        gso,
+        now,
+        retired,
+        recv_msg,
+        &mut Unlimited,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn begin_close_paced<P: Pacer>(
+    submitter: &io_uring::Submitter<'_>,
+    sq: &mut io_uring::squeue::SubmissionQueue<'_>,
+    conn_idx: usize,
+    conn: &mut Conn,
+    stats: &mut Stats,
+    tls_config: &Arc<rustls::ClientConfig>,
+    connect_timeout: Duration,
+    timeout: Option<Duration>,
+    target: &Target,
+    started: &mut u64,
+    budget: Budget,
+    stop: bool,
+    transmit_buf: &mut Vec<u8>,
+    gso: bool,
+    now: Instant,
+    retired: &mut Vec<Retired>,
+    recv_msg: &libc::msghdr,
+    pace: &mut P,
+) -> Result<()> {
     if conn.closing.is_none() {
         if conn.h3_ready {
             conn.fail_inflight(stats);
-        } else if budget.may_start(*started) {
+            pace.clear(conn_idx);
+        } else if budget.may_start(*started) && pace.ready() {
+            pace.claim(conn_idx, u64::MAX);
+            pace.discard(conn_idx, u64::MAX);
             // Never got as far as a working HTTP/3 connection: count it like
             // the TCP workers count a failed connect, consuming one unit of
             // budget. Handshakes do not reserve a request, so other
@@ -1408,7 +1592,7 @@ fn begin_close(
         target,
         started,
         budget,
-        stop,
+        stop || (P::ENABLED && !pace.ready()),
         transmit_buf,
         gso,
         retired,

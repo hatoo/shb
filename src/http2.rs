@@ -17,6 +17,7 @@ use self::conn::{Connection, Event};
 use crate::budget::Budget;
 use crate::buf_ring::BufRing;
 use crate::inflight::H2Ring;
+use crate::rate::{Pacer, Unlimited};
 use crate::stats::Stats;
 use crate::target::Target;
 use crate::tls::{TlsSession, TlsSetup};
@@ -282,6 +283,7 @@ impl Drop for Conn {
 /// Stops early when start_stream refuses (e.g. the peer's
 /// SETTINGS_MAX_CONCURRENT_STREAMS limit); filling is retried after
 /// completions.
+#[cfg(test)]
 fn fill_streams(
     conn: &mut Conn,
     header_block: &[u8],
@@ -289,6 +291,29 @@ fn fill_streams(
     parallel: usize,
     started: &mut u64,
     control: &RunControl,
+) {
+    fill_streams_paced(
+        conn,
+        header_block,
+        body,
+        parallel,
+        started,
+        control,
+        &mut Unlimited,
+        0,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fill_streams_paced<P: Pacer>(
+    conn: &mut Conn,
+    header_block: &[u8],
+    body: &[u8],
+    parallel: usize,
+    started: &mut u64,
+    control: &RunControl,
+    pace: &mut P,
+    conn_idx: usize,
 ) {
     let Some(h2) = conn.h2.as_mut() else {
         return;
@@ -309,10 +334,11 @@ fn fill_streams(
     if conn.goaway {
         return;
     }
-    while conn.streams.len() < parallel && control.may_start(*started) {
+    while conn.streams.len() < parallel && control.may_start(*started) && pace.ready() {
         let Some(stream_id) = h2.start_stream(header_block, body) else {
             break;
         };
+        pace.claim(conn_idx, stream_id as u64);
         conn.streams.push(
             stream_id as u64,
             InFlight {
@@ -508,12 +534,26 @@ fn drain_final_completions(
 /// Counting retries per run instead let a server that answers ten streams a
 /// connection run out of retries partway through a long run: nginx with
 /// keepalive_requests 10 failed 761 of 1000 requests at 100 streams.
+#[cfg(test)]
 fn process_events(
     conn: &mut Conn,
     events: &[Event],
     stats: &mut Stats,
     started: &mut u64,
     retry: bool,
+) {
+    process_events_paced(conn, events, stats, started, retry, &mut Unlimited, 0);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn process_events_paced<P: Pacer>(
+    conn: &mut Conn,
+    events: &[Event],
+    stats: &mut Stats,
+    started: &mut u64,
+    retry: bool,
+    pace: &mut P,
+    conn_idx: usize,
 ) {
     for event in events {
         match *event {
@@ -531,7 +571,13 @@ fn process_events(
                         // would report a request that never got an answer
                         stats.errors += 1;
                     } else {
-                        stats.record_success(inflight.status, inflight.start);
+                        pace.record(
+                            stats,
+                            inflight.status,
+                            inflight.start,
+                            conn_idx,
+                            stream_id as u64,
+                        );
                         conn.answered += 1;
                         // The connection does answer, so what it gave back
                         // before this can go and be sent again
@@ -547,7 +593,9 @@ fn process_events(
             }
             Event::Unprocessed { stream_id } => {
                 if conn.streams.take(stream_id as u64).is_some() {
-                    if !retry {
+                    // A rate slot is one attempt. Retrying as a fresh arrival
+                    // would erase its original queue delay and distort load.
+                    if P::ENABLED || !retry {
                         stats.errors += 1;
                     } else if conn.answered > 0 {
                         *started -= 1;
@@ -557,6 +605,12 @@ fn process_events(
                 }
             }
             Event::Goaway => conn.goaway = true,
+        }
+        match *event {
+            Event::End { stream_id }
+            | Event::Reset { stream_id }
+            | Event::Unprocessed { stream_id } => pace.discard(conn_idx, stream_id as u64),
+            _ => {}
         }
     }
 }
@@ -587,8 +641,35 @@ pub fn run_worker(
     timeouts: Timeouts,
     parallel: usize,
 ) -> Result<Stats> {
+    run_worker_paced(
+        target,
+        tls_setup,
+        connections,
+        budget,
+        timeouts,
+        parallel,
+        Unlimited,
+    )
+}
+
+// Keep both specializations out of the thread-entry dispatcher: the large
+// rate worker must not affect the unrestricted loop's stack/register allocation.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+pub fn run_worker_paced<P: Pacer>(
+    target: &Target,
+    tls_setup: Option<&TlsSetup>,
+    connections: usize,
+    budget: Budget,
+    timeouts: Timeouts,
+    parallel: usize,
+    mut pace: P,
+) -> Result<Stats> {
+    let budget = pace.budget(budget);
     if connections == 0 || budget.is_empty() {
-        return Ok(Stats::default());
+        let mut stats = Stats::default();
+        pace.finish(&mut stats);
+        return Ok(stats);
     }
     if connections > 1 << CONN_IDX_BITS {
         bail!(
@@ -627,7 +708,10 @@ pub fn run_worker(
 
     let mut stats = Stats::default();
     if let Some(n) = budget.expected_requests() {
-        stats.latencies_ns.reserve(n as usize);
+        // A rate schedule can be much larger than the work a stalled peer
+        // completes. Reserve samples gradually, not storage for its backlog.
+        let reserve = if P::ENABLED { n.min(4096) } else { n };
+        stats.latencies_ns.reserve(reserve as usize);
     }
     // Number of streams opened (requests actually begun). Failed connect
     // attempts also consume one unit of the request budget so that -n
@@ -635,8 +719,12 @@ pub fn run_worker(
     let mut started: u64 = 0;
 
     // Held for its lifetime: the SQE points at it until the run is over
-    let _deadline = uring::arm_deadline(&submitter, &mut sq, budget.deadline())?;
-    let mut control = RunControl::new(budget, timeouts.drain)?;
+    let _deadline = uring::arm_deadline(
+        &submitter,
+        &mut sq,
+        if P::ENABLED { None } else { budget.deadline() },
+    )?;
+    let mut control = RunControl::new(budget, if P::ENABLED { None } else { timeouts.drain })?;
 
     // Kick off the initial connects (streams are opened on connect completion)
     for (i, conn) in conns.iter_mut().enumerate() {
@@ -661,7 +749,7 @@ pub fn run_worker(
 
     'outer: loop {
         control.refresh(&mut conns, &mut stats);
-        if budget.is_met(stats.completed + stats.errors) {
+        if budget.is_met(stats.completed + stats.errors) && pace.arrivals_finished() {
             break;
         }
         if crate::shutdown::requested() {
@@ -676,9 +764,42 @@ pub fn run_worker(
         {
             break;
         }
+        if P::ENABLED {
+            if pace.expired() {
+                break;
+            }
+            for (conn_idx, conn) in conns.iter_mut().enumerate() {
+                if conn.fd < 0 && pace.ready() && control.may_start(started) {
+                    conn.fd = uring::start_connect(
+                        &submitter,
+                        &mut sq,
+                        conn_idx,
+                        conn.generation,
+                        &target.addr,
+                        &raw_addr,
+                        &connect_timeout,
+                    )?;
+                }
+                let before = started;
+                fill_streams_paced(
+                    conn,
+                    &header_block,
+                    &target.body,
+                    parallel,
+                    &mut started,
+                    &control,
+                    &mut pace,
+                    conn_idx,
+                );
+                if started != before {
+                    pending_flush.mark(conn_idx);
+                }
+            }
+            flush_pending(&submitter, &mut sq, &mut conns, &mut pending_flush)?;
+        }
         // Publish the tail of pushed SQEs before submitting
         sq.sync();
-        uring::submit_and_wait_timeout(&submitter, control.wait_timeout(), batch)?;
+        uring::submit_and_wait_timeout(&submitter, pace.wait(control.wait_timeout()), batch)?;
 
         cq.sync();
         control.refresh(&mut conns, &mut stats);
@@ -688,18 +809,32 @@ pub fn run_worker(
         if let Some(limit) = timeouts.request {
             let now = Instant::now();
             for (conn_idx, conn) in conns.iter_mut().enumerate() {
-                let wedged = conn.timed_out(now, limit, control.may_start(started));
+                // In rate mode, waiting for peer stream capacity is queueing,
+                // not an unanswered request. Only a live stream or a pending
+                // TLS handshake can time out; preserve the old idle timeout
+                // rule verbatim for Unlimited.
+                let awaiting = if P::ENABLED {
+                    conn.tls.as_ref().is_some_and(TlsSession::is_handshaking) && pace.ready()
+                } else {
+                    control.may_start(started)
+                };
+                let wedged = conn.timed_out(now, limit, awaiting);
                 if !wedged {
                     continue;
                 }
                 if conn.streams.is_empty() && conn.held == 0 {
                     // It carried nothing at all: a connect that did not work
                     // out, which is what it costs the budget
-                    control.fail_connect(&mut stats, &mut started);
+                    if !P::ENABLED || (control.may_start(started) && pace.ready()) {
+                        pace.claim(conn_idx, u64::MAX);
+                        pace.discard(conn_idx, u64::MAX);
+                        control.fail_connect(&mut stats, &mut started);
+                    }
                 }
                 conn.fail_inflight(&mut stats);
+                pace.clear(conn_idx);
                 retire(&submitter, &mut sq, conn_idx, conn)?;
-                if control.may_start(started) {
+                if control.may_start(started) && pace.ready() {
                     match uring::start_connect(
                         &submitter,
                         &mut sq,
@@ -751,7 +886,11 @@ pub fn run_worker(
                 OP_CONNECT => {
                     if res < 0 {
                         // e.g. ECONNREFUSED, or ECANCELED when the LinkTimeout fired
-                        control.fail_connect(&mut stats, &mut started);
+                        if !P::ENABLED || (control.may_start(started) && pace.ready()) {
+                            pace.claim(conn_idx, u64::MAX);
+                            pace.discard(conn_idx, u64::MAX);
+                            control.fail_connect(&mut stats, &mut started);
+                        }
                         conn_broken = true;
                     } else {
                         let conn = &mut conns[conn_idx];
@@ -775,13 +914,15 @@ pub fn run_worker(
                             h2.initiate();
                         }
                         conn.h2 = Some(h2);
-                        fill_streams(
+                        fill_streams_paced(
                             conn,
                             &header_block,
                             &target.body,
                             parallel,
                             &mut started,
                             &control,
+                            &mut pace,
+                            conn_idx,
                         );
                         pending_flush.mark(conn_idx);
                     }
@@ -880,7 +1021,13 @@ pub fn run_worker(
                                             h2.initiate();
                                         } else {
                                             warn_once(NO_H2);
-                                            control.fail_connect(&mut stats, &mut started);
+                                            if !P::ENABLED
+                                                || (control.may_start(started) && pace.ready())
+                                            {
+                                                pace.claim(conn_idx, u64::MAX);
+                                                pace.discard(conn_idx, u64::MAX);
+                                                control.fail_connect(&mut stats, &mut started);
+                                            }
                                             conn_broken = true;
                                         }
                                     }
@@ -895,12 +1042,14 @@ pub fn run_worker(
                         // events can refund attempts that can no longer run.
                         control.refresh(&mut conns, &mut stats);
                         let conn = &mut conns[conn_idx];
-                        process_events(
+                        process_events_paced(
                             conn,
                             &events,
                             &mut stats,
                             &mut started,
                             !control.draining(),
+                            &mut pace,
+                            conn_idx,
                         );
                         match fed {
                             Err(e) => {
@@ -923,13 +1072,15 @@ pub fn run_worker(
                             // gained by waiting for it to close
                             Ok(()) if conn.goaway && conn.streams.is_empty() => conn_broken = true,
                             Ok(()) => {
-                                fill_streams(
+                                fill_streams_paced(
                                     conn,
                                     &header_block,
                                     &target.body,
                                     parallel,
                                     &mut started,
                                     &control,
+                                    &mut pace,
+                                    conn_idx,
                                 );
                                 // Window updates / ACKs / new request HEADERS
                                 // go out in the flush pass below
@@ -948,15 +1099,20 @@ pub fn run_worker(
                 // connect that did not work out, and counts as one so a
                 // counted run against such a server ends rather than
                 // connecting again for ever
-                if conn.tls.as_ref().is_some_and(TlsSession::is_handshaking) {
+                if conn.tls.as_ref().is_some_and(TlsSession::is_handshaking)
+                    && (!P::ENABLED || (control.may_start(started) && pace.ready()))
+                {
+                    pace.claim(conn_idx, u64::MAX);
+                    pace.discard(conn_idx, u64::MAX);
                     control.fail_connect(&mut stats, &mut started);
                 }
                 // Whatever was still in flight is lost with the connection.
                 // A connection that drained after a GOAWAY has nothing in
                 // flight, and may still owe for what it gave back.
                 conn.fail_inflight(&mut stats);
+                pace.clear(conn_idx);
                 retire(&submitter, &mut sq, conn_idx, conn)?;
-                if control.may_start(started) {
+                if control.may_start(started) && pace.ready() {
                     match uring::start_connect(
                         &submitter,
                         &mut sq,
@@ -1002,6 +1158,8 @@ pub fn run_worker(
             .map(|conn| conn.streams.len() as u64 + conn.held)
             .sum(),
     )?;
+
+    pace.finish(&mut stats);
 
     // Best-effort GOAWAY before closing so servers do not log our teardown as
     // a connection error. The frame is tiny, so a non-blocking send on the raw

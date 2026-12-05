@@ -119,6 +119,12 @@ pub fn h3_server_addr() -> SocketAddr {
                                 if request.uri().path() == "/slow" {
                                     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                                 }
+                                if let Some(delay) = request.headers().get("x-rate-test-delay-ms") {
+                                    tokio::time::sleep(std::time::Duration::from_millis(
+                                        delay.to_str().unwrap().parse().unwrap(),
+                                    ))
+                                    .await;
+                                }
                                 // Drain the request body for the echo check
                                 let mut req_body = Vec::new();
                                 while let Ok(Some(mut chunk)) = stream.recv_data().await {
