@@ -9,6 +9,18 @@ import statistics
 import subprocess
 
 
+def wrk_timeouts(output, allow_timeouts=False):
+    """Keep completed-response timeout counts visible, never ignore socket failures."""
+    match = re.search(r"Socket errors: connect (\d+), read (\d+), write (\d+), timeout (\d+)", output)
+    if "Socket errors:" in output:
+        assert match, "unrecognized wrk socket error report"
+    counts = tuple(map(int, match.groups())) if match else (0, 0, 0, 0)
+    assert counts[:3] == (0, 0, 0), f"wrk socket failures: {counts}"
+    assert allow_timeouts or counts[3] == 0, f"wrk timeouts: {counts[3]}"
+    assert "Non-2xx or 3xx responses:" not in output, "wrk HTTP errors"
+    return counts[3]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--shb", default="target/release/shb")
@@ -16,6 +28,8 @@ def main():
     parser.add_argument("--wrk", default="wrk")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--seconds", type=int, default=10)
+    parser.add_argument("--allow-wrk-timeouts", action="store_true",
+                        help="retain wrk throughput runs with reported timeouts, recording every count")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.runs < 1 or args.seconds < 1:
@@ -47,6 +61,8 @@ def main():
             command.append(url)
         case = dict(protocol=protocol, threads=threads, connections=connections,
                     streams=streams, commands=commands, runs={tool: [] for tool in commands})
+        if "wrk" in commands:
+            case["wrk_timeouts"] = []
         # Rotate clients between rounds to reduce ordering bias.
         names = list(commands)
         for run in range(args.runs):
@@ -69,8 +85,10 @@ def main():
                     assert re.search(r"status codes: [1-9]\d* 2xx, 0 3xx, 0 4xx, 0 5xx", result.stdout), stem
                     rate = float(re.search(r"finished in .*?, ([\d.]+) req/s", result.stdout)[1])
                 else:
-                    assert "Socket errors:" not in result.stdout, stem
-                    assert "Non-2xx or 3xx responses:" not in result.stdout, stem
+                    timeouts = wrk_timeouts(result.stdout, args.allow_wrk_timeouts)
+                    case["wrk_timeouts"].append(timeouts)
+                    if timeouts:
+                        print(f"{stem}: retaining {timeouts} reported wrk timeouts", flush=True)
                     rate = float(re.search(r"Requests/sec:\s+([\d.]+)", result.stdout)[1])
                 assert rate > 0, stem
                 case["runs"][tool].append(rate)
@@ -78,6 +96,7 @@ def main():
         case["median"] = {tool: statistics.median(rates) for tool, rates in case["runs"].items()}
         results.append(case)
         summary = dict(seconds=args.seconds, repetitions=args.runs,
+                       allow_wrk_timeouts=args.allow_wrk_timeouts,
                        library_path=os.environ.get("LD_LIBRARY_PATH", ""), cases=results)
         (args.output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 

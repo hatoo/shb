@@ -4,15 +4,15 @@
 [![Crates.io](https://img.shields.io/crates/v/shb.svg)](https://crates.io/crates/shb)
 
 An HTTP load generator for Linux built on `io_uring`, speaking HTTP/1.1, HTTP/2
-and HTTP/3 — and faster than the tools it stands beside on all three.
+and HTTP/3, with unrestricted throughput and fixed arrival-rate modes.
 
 Against nginx on one 16-core machine, sixteen threads to every tool:
 
 | Protocol | Config | shb | [wrk] | [h2load] |
 | --- | --- | ---: | ---: | ---: |
-| HTTP/1.1 | 1000 connections | **944,548** | 833,172 | 753,314 |
-| HTTP/2 (h2c) | 100 conns × 100 streams | **1,483,193** | — | 1,176,514 |
-| HTTP/3 | 32 conns × 32 streams | **2,426,211** | — | 1,288,517 |
+| HTTP/1.1 | 1000 connections | **978,400** | 851,647 | 778,593 |
+| HTTP/2 (h2c) | 100 conns × 100 streams | **1,474,408** | — | 1,196,981 |
+| HTTP/3 | 32 conns × 32 streams | **2,547,542** | — | 1,302,750 |
 
 Requests per second, measured on loopback with client and server sharing the
 machine. See [Comparison](#comparison-with-wrk-and-h2load) for the full
@@ -27,10 +27,10 @@ TLS and the QUIC key schedule.
 
 ## Features
 
-- **Ahead of wrk and h2load on all three protocols** — see
-  [Comparison](#comparison-with-wrk-and-h2load)
 - **HTTP/1.1, HTTP/2 and HTTP/3** from a single binary
 - **TLS** via [rustls] — `https://` for HTTP/1.1 and HTTP/2, and QUIC for HTTP/3
+- **Fixed arrival rates** — `-R` schedules requests across all workers;
+  `--latency-from scheduled` includes time waiting for a connection or stream
 - **Multiplexing** — `-p` keeps N concurrent streams per connection on HTTP/2 and HTTP/3
 - **curl-style request flags**: `-m` for the method, repeatable `-H` for
   headers, and `-d` for a body — including `@file` and `@-` (stdin)
@@ -49,24 +49,24 @@ TLS and the QUIC key schedule.
   `io_uring_enter` needs `min_wait_usec` to bound how long the kernel holds out
   for a batch it cannot fill. Without it each wait returns on the first
   completion, which is correct but pays a syscall per completion.
-- A recent stable Rust toolchain (edition 2024).
+- **Rust 1.91 or newer** to build from source (edition 2024).
 
 ## Install
 
 ```console
-$ cargo install shb
+$ cargo install shb --locked
 ```
 
 Or from git, for the latest commit:
 
 ```console
-$ cargo install --git https://github.com/hatoo/shb
+$ cargo install --git https://github.com/hatoo/shb --locked
 ```
 
 Or build from a checkout:
 
 ```console
-$ cargo build --release
+$ cargo build --release --locked
 $ ./target/release/shb --help
 ```
 
@@ -74,7 +74,6 @@ The [releases](https://github.com/hatoo/shb/releases) also carry prebuilt
 `x86_64` and `aarch64` binaries. They are statically linked against musl, so
 one binary runs whatever glibc the machine has rather than refusing to start on
 anything older than the build machine's.
-
 
 Or as a container image, which is that same static binary on `scratch` and
 nothing else:
@@ -89,7 +88,7 @@ profile denies `io_uring_setup`, which is the first thing shb does, and the
 kernel's only way of saying so is `EPERM`; shb prints what to do about it and
 stops.
 
-Every build, released or not, replaces the system allocator with
+By default, both release and development builds use
 [mimalloc](https://github.com/microsoft/mimalloc). That is what makes a musl
 build worth having: musl's own allocator costs HTTP/2 31 % more userspace CPU
 per request and 13 % of its throughput, and HTTP/3 10 % and 2 %. HTTP/1.1 does
@@ -104,12 +103,14 @@ $ shb http://127.0.0.1:8080/                      # 200 requests over 50 connect
 $ shb -z 30s -c 100 http://127.0.0.1:8080/        # run for 30 seconds
 $ shb --http2 -p 32 -c 16 https://example.com/    # HTTP/2, 32 streams per connection
 $ shb --http3 -p 32 -c 16 https://example.com/    # HTTP/3 over QUIC
+$ shb -R 1000 -z 30s --latency-from scheduled http://127.0.0.1:8080/
 $ shb -m POST -H 'Content-Type: application/json' -d @body.json http://127.0.0.1:8080/api
 $ shb --disable-keepalive -c 100 http://127.0.0.1:8080/       # a fresh connection per request
 ```
 
 `-n` and `-z` are mutually exclusive, `-p` only applies to HTTP/2 and HTTP/3,
-and `--disable-keepalive` only applies to HTTP/1.1.
+and `--disable-keepalive` only applies to HTTP/1.1. Omit `--rate` to issue
+requests as fast as the available connections and streams allow.
 
 ### Options
 
@@ -386,38 +387,41 @@ URL:          http://127.0.0.1:3010/
 Protocol:     HTTP/1.1
 Threads:      16
 Connections:  50
-Requests:     1210743 (1210743 ok, 0 errors, of which 0 connect) in 3.045s
-Requests/sec: 397670.6
-Transfer:     recv 61.06 MB/s (194929623 bytes), sent 15.17 MB/s (48430760 bytes)
+Requests:     1217339 (1217339 ok, 0 errors, of which 0 connect) in 3.006s
+Requests/sec: 404967.5
+Budget used:  1217372 (33 unresolved at exit)
+Transfer:     recv 62.18 MB/s (195991579 bytes), sent 15.45 MB/s (48694440 bytes)
 Status codes:
-  [200] 1210743
+  [200] 1217339
 Latency (ms):
-  min 0.016  mean 0.124  max 4.428
+  min 0.016  mean 0.123  max 5.599
 Latency distribution:
-  10% in 0.066 ms
-  25% in 0.089 ms
-  50% in 0.113 ms
+  10% in 0.067 ms
+  25% in 0.090 ms
+  50% in 0.115 ms
   75% in 0.144 ms
-  90% in 0.186 ms
-  95% in 0.223 ms
-  99% in 0.344 ms
-  99.9% in 0.643 ms
-  99.99% in 1.452 ms
+  90% in 0.182 ms
+  95% in 0.213 ms
+  99% in 0.313 ms
+  99.9% in 0.579 ms
+  99.99% in 1.423 ms
 ```
 
 A request counts as an error when its stream is reset, its connection is
-lost, or its response never comes. One that the server turns away
-unprocessed — on a stream above the last one a GOAWAY says it acted on, or
-reset with `REFUSED_STREAM` on HTTP/2 or `H3_REQUEST_REJECTED` on HTTP/3 —
-is sent again and counted once, when it is answered, with its latency
-measured from the resend. That is a server declining requests, however
-many; a connection that closes without having answered anything is a server
-declining the connection, and what it turned away on it counts as errors, so
-that a server turning everything away ends a run rather than being asked
-for ever.
+lost, or its response never comes. Without `--rate`, a request the server
+refuses to process is retried: this includes streams above a GOAWAY's last
+accepted stream, `REFUSED_STREAM` on HTTP/2, and `H3_REQUEST_REJECTED` on
+HTTP/3. It is counted once, when answered, with latency measured from the
+resend. Rate mode counts these refusals as errors; see
+[Fixed arrival rate](#fixed-arrival-rate).
 
-`-j` prints the same run as JSON, with every latency in seconds. The top-level
-`version` field records the shb crate version, also printed by `shb --version`:
+A connection that closes without answering any requests counts its outstanding
+work as errors. This prevents a server that rejects every connection from
+causing endless retries.
+
+`-j` prints JSON, with every latency in seconds. The top-level `version` field
+records the shb crate version, also printed by `shb --version`. This example
+is from `shb -j --http2 -z 2s -t 8 -c 8 http://127.0.0.1:3010/`:
 
 ```json
 {
@@ -426,23 +430,40 @@ for ever.
   "protocol": "HTTP/2",
   "threads": 8,
   "connections": 8,
-  "durationSeconds": 2.002848834,
-  "requests": { "total": 722541, "ok": 722541, "errors": 0, "connectErrors": 0 },
-  "requestsPerSec": 360757.1,
-  "bytesReceived": 57803854,
-  "bytesReceivedPerSec": 28860817.16140141,
-  "bytesSent": 20233272,
-  "bytesSentPerSec": 10102246.188790502,
-  "statusCodes": { "200": 722541 },
-  "latencySamples": 722541,
+  "durationSeconds": 2.003167757,
+  "requests": {
+    "connectErrors": 0,
+    "errors": 0,
+    "ok": 139343,
+    "total": 139343
+  },
+  "requestBudget": {
+    "unresolved": 8,
+    "used": 139351
+  },
+  "requestsPerSec": 69561.32331556892,
+  "bytesReceived": 11147888,
+  "bytesReceivedPerSec": 5565129.511017784,
+  "bytesSent": 3902412,
+  "bytesSentPerSec": 1948120.4139609162,
+  "statusCodes": {
+    "200": 139343
+  },
+  "latencySamples": 139343,
   "latencySeconds": {
-    "min": 0.000030961,
-    "mean": 0.0001767384621343287,
-    "max": 0.004210834,
+    "max": 0.000460225,
+    "mean": 0.00011439249088221152,
+    "min": 3.0272e-05,
     "percentiles": {
-      "p10": 0.000103381, "p25": 0.000118051, "p50": 0.000152571,
-      "p75": 0.000211807, "p90": 0.000294087, "p95": 0.000340413,
-      "p99": 0.000424934, "p99.9": 0.000617066, "p99.99": 0.000876762
+      "p10": 9.3947e-05,
+      "p25": 0.000103098,
+      "p50": 0.000115948,
+      "p75": 0.000121438,
+      "p90": 0.00012886,
+      "p95": 0.000135559,
+      "p99": 0.000169394,
+      "p99.9": 0.000280831,
+      "p99.99": 0.000376359
     }
   }
 }
@@ -456,19 +477,33 @@ run; it does not expose individual samples or change timestamp collection.
 
 ## Comparison with wrk and h2load
 
-Measured on 2026-10-26 against nginx 1.31.8 returning a 13-byte body, with
+Measured on 2026-12-05 against nginx 1.31.8 returning a 13-byte body, with
 10 s per run, median of 3 runs, and 16 threads for every tool. Clients run
 sequentially, with their order rotated between rounds. Numbers are
 requests/sec; higher is better. Per-run rates and commands are recorded in
-[the measurement data](benchmarks/2026-10-26.json).
+[the measurement data](benchmarks/2026-12-05.json), with
+[raw stdout/stderr](benchmarks/2026-12-05-raw.json) for every run. These are
+unrestricted throughput runs: shb uses no `--rate`, no drain timeout and
+default completion batching. They do not compare fixed-rate latency.
+Each tool's reported rate is used: h2load divides successful responses by the
+requested duration; shb includes setup and final accounting in elapsed time.
+
+All 54 runs from the final suite are included. shb and h2load reported no
+request errors; wrk's reported timeouts are noted below. Duration cutoffs
+leave outstanding work: shb's raw reports record 24–9,464 unresolved requests
+per run, excluded from completed-response rates and latency samples.
+Two earlier attempts stopped on wrk timeout reports (425 and 386); their
+partial results are excluded and their logs preserved in the raw data. The
+final suite used `--allow-wrk-timeouts` to record every run without filtering
+by its timeout count.
 
 | Protocol | Config | shb | [wrk] | [h2load] |
 | --- | --- | ---: | ---: | ---: |
-| HTTP/1.1 | 1000 connections | **944,548** | 833,172 | 753,314 |
-| HTTP/2 (h2c) | 32 conns × 32 streams | **1,086,738** | — | 847,809 |
-| HTTP/2 (h2c) | 100 conns × 100 streams | **1,483,193** | — | 1,176,514 |
-| HTTP/3 | 32 conns × 32 streams | **2,426,211** | — | 1,288,517 |
-| HTTP/3 | 16 conns × 128 streams | **1,743,759** | — | 1,041,457 |
+| HTTP/1.1 | 1000 connections | **978,400** | 851,647 | 778,593 |
+| HTTP/2 (h2c) | 32 conns × 32 streams | **1,001,568** | — | 854,517 |
+| HTTP/2 (h2c) | 100 conns × 100 streams | **1,474,408** | — | 1,196,981 |
+| HTTP/3 | 32 conns × 32 streams | **2,547,542** | — | 1,302,750 |
+| HTTP/3 | 16 conns × 128 streams | **1,969,680** | — | 1,071,759 |
 
 [wrk]: https://github.com/wg/wrk
 [h2load]: https://nghttp2.org/documentation/h2load-howto.html
@@ -481,8 +516,11 @@ $ h2load --h1 -D 10 -c 1000 -t 16 http://127.0.0.1:3010/
 
 Client and server share the same CPU budget. These figures measure the
 combined system on this host; they do not isolate the client's maximum
-throughput or CPU cost. The server configuration and TLS library also affect
-the result, so comparisons need the same server for every client.
+throughput or CPU cost. Connection counts are the CLI settings; wrk 4.1.0
+[divides connections evenly across threads](https://github.com/wg/wrk/blob/4.1.0/src/wrk.c),
+so `-c 1000 -t 16` opens 992 connections. The server configuration and TLS
+library also affect the result, so comparisons need the same server for every
+client.
 
 ### Single-thread comparison
 
@@ -491,9 +529,14 @@ runs per tool:
 
 | Protocol | Config | shb | [wrk] | [h2load] |
 | --- | --- | ---: | ---: | ---: |
-| HTTP/1.1 | 64 connections | **40,835** | 30,953 | 28,073 |
-| HTTP/2 (h2c) | 4 conns × 32 streams | **329,972** | — | 248,924 |
-| HTTP/3 | 4 conns × 32 streams | **594,683** | — | 218,918 |
+| HTTP/1.1 | 64 connections | **42,687** | 30,533† | 29,819 |
+| HTTP/2 (h2c) | 4 conns × 32 streams | **338,307** | — | 237,316 |
+| HTTP/3 | 4 conns × 32 streams | **579,980** | — | 220,777 |
+
+† wrk reported 0, 0 and 24 timeouts in these three single-thread HTTP/1.1 runs;
+the sixteen-thread runs reported none. All rates are retained unchanged.
+In wrk 4.1.0, the [timeout counter is updated on response completion](https://github.com/wg/wrk/blob/4.1.0/src/wrk.c),
+and those responses remain in its throughput total.
 
 The lower client thread count leaves more CPU available to nginx. This is a
 separate workload, with fewer connections, rather than a scaling ratio for
@@ -510,17 +553,24 @@ per-run rates for the spread within each configuration.
 | CPU | AMD Ryzen 9 3950X — 16 cores / 32 threads |
 | Memory | 31 GiB |
 | OS | Ubuntu 24.04.5 LTS on **WSL2** |
-| Kernel | 6.18.54.1-microsoft-standard-WSL2 |
-| Rust | 1.99.1 |
+| Kernel | 6.18.58.1-microsoft-standard-WSL2 |
+| Rust | 1.100.0 |
 
 **Tools**
 
-- shb at `f5451ae`, built with `cargo build --release --locked` (full LTO, one
-  codegen unit). The `dist` profile additionally strips symbols. Released
-  binaries add profile-guided optimisation; these measurements do not use PGO.
+- shb at [`7ae8fc2`](https://github.com/hatoo/shb/commit/7ae8fc2a79f8205ea55f4ee8030aea296e8985bd)
+  (the dependency refresh for 0.7.0, still reporting 0.6.0), built with
+  `cargo build --release --locked` (full LTO, one codegen unit). The `dist`
+  profile additionally strips symbols. Released binaries add profile-guided
+  optimisation; these measurements do not use PGO.
 - wrk 4.1.0 (Ubuntu package).
 - h2load from nghttp2 1.71.0-DEV, built against ngtcp2 1.25.90,
   nghttp3 1.18.90 and BoringSSL — the distro build of h2load has no HTTP/3 support.
+
+The server and comparison-tool binaries are unchanged from the October
+measurement. shb, its dependencies, the Rust compiler and the WSL2 kernel
+have changed, so differences from that table cannot be attributed to shb
+code changes alone.
 
 **Server** — nginx 1.31.8 (mainline) built from source with
 `--with-http_v3_module` against BoringSSL, on the same host, serving HTTP/1.1
@@ -592,7 +642,7 @@ cp benchmarks/nginx.conf ../nginx-h3/benchmark.conf
 ../nginx-h3/sbin/nginx -p "$(realpath ../nginx-h3)/" -c benchmark.conf
 
 python3 scripts/benchmark.py --h2load /path/to/http3-enabled/h2load \
-  --output ../nginx-h3/results
+  --allow-wrk-timeouts --output ../nginx-h3/results-2026-12-05
 
 # Stop only this benchmark server after measuring.
 ../nginx-h3/sbin/nginx -p "$(realpath ../nginx-h3)/" -c benchmark.conf -s quit
@@ -603,10 +653,13 @@ free before starting it. If h2load uses shared ngtcp2/nghttp3 libraries outside
 the system library path, set `LD_LIBRARY_PATH` to their directory.
 
 The script runs all eight table configurations, rotates client order between
-rounds, checks for request errors, and saves each command's stdout/stderr plus
-per-run rates and medians in `summary.json`. It requires a new output directory
-to preserve previous measurements. The defaults are three 10-second runs per
-client and configuration; allow roughly ten minutes on an otherwise idle host.
+rounds, and saves each command's stdout/stderr plus per-run rates and medians
+in `summary.json`. By default any reported request error stops the run.
+`--allow-wrk-timeouts` retains wrk runs with reported timeouts and records their
+counts in `wrk_timeouts`; connect/read/write errors and HTTP errors still stop
+the run. The script requires a new output directory to preserve previous
+measurements. The defaults are three 10-second runs per client and
+configuration; allow roughly ten minutes on an otherwise idle host.
 
 ## How it works
 

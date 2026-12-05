@@ -1,0 +1,516 @@
+{
+  "seconds": 10,
+  "repetitions": 3,
+  "allow_wrk_timeouts": true,
+  "library_path": "/home/hatoo/h3build/prefix/lib",
+  "cases": [
+    {
+      "protocol": "h1",
+      "threads": 16,
+      "connections": 1000,
+      "streams": 1,
+      "commands": {
+        "shb": [
+          "target/release/shb",
+          "-j",
+          "-z",
+          "10s",
+          "-c",
+          "1000",
+          "-t",
+          "16",
+          "http://127.0.0.1:3010/"
+        ],
+        "h2load": [
+          "/home/hatoo/nghttp2/src/h2load",
+          "-D",
+          "10",
+          "-c",
+          "1000",
+          "-t",
+          "16",
+          "--h1",
+          "http://127.0.0.1:3010/"
+        ],
+        "wrk": [
+          "wrk",
+          "-d",
+          "10s",
+          "-c",
+          "1000",
+          "-t",
+          "16",
+          "http://127.0.0.1:3010/"
+        ]
+      },
+      "runs": {
+        "shb": [
+          1086407.3182353647,
+          978400.0975074202,
+          976569.6072181637
+        ],
+        "h2load": [
+          790255.5,
+          778593.0,
+          771782.7
+        ],
+        "wrk": [
+          863463.47,
+          851646.58,
+          848533.26
+        ]
+      },
+      "wrk_timeouts": [
+        0,
+        0,
+        0
+      ],
+      "median": {
+        "shb": 978400.0975074202,
+        "h2load": 778593.0,
+        "wrk": 851646.58
+      }
+    },
+    {
+      "protocol": "h2",
+      "threads": 16,
+      "connections": 32,
+      "streams": 32,
+      "commands": {
+        "shb": [
+          "target/release/shb",
+          "-j",
+          "-z",
+          "10s",
+          "-c",
+          "32",
+          "-t",
+          "16",
+          "--http2",
+          "-p",
+          "32",
+          "http://127.0.0.1:3010/"
+        ],
+        "h2load": [
+          "/home/hatoo/nghttp2/src/h2load",
+          "-D",
+          "10",
+          "-c",
+          "32",
+          "-t",
+          "16",
+          "-m",
+          "32",
+          "http://127.0.0.1:3010/"
+        ]
+      },
+      "runs": {
+        "shb": [
+          1045880.8870493205,
+          1001568.1972451474,
+          976857.4959098286
+        ],
+        "h2load": [
+          854516.7,
+          832893.9,
+          881967.6
+        ]
+      },
+      "median": {
+        "shb": 1001568.1972451474,
+        "h2load": 854516.7
+      }
+    },
+    {
+      "protocol": "h2",
+      "threads": 16,
+      "connections": 100,
+      "streams": 100,
+      "commands": {
+        "shb": [
+          "target/release/shb",
+          "-j",
+          "-z",
+          "10s",
+          "-c",
+          "100",
+          "-t",
+          "16",
+          "--http2",
+          "-p",
+          "100",
+          "http://127.0.0.1:3010/"
+        ],
+        "h2load": [
+          "/home/hatoo/nghttp2/src/h2load",
+          "-D",
+          "10",
+          "-c",
+          "100",
+          "-t",
+          "16",
+          "-m",
+          "100",
+          "http://127.0.0.1:3010/"
+        ]
+      },
+      "runs": {
+        "shb": [
+          1474407.8989444957,
+          1402275.9848181296,
+          1474990.8066094907
+        ],
+        "h2load": [
+          1205147.6,
+          1186848.0,
+          1196980.7
+        ]
+      },
+      "median": {
+        "shb": 1474407.8989444957,
+        "h2load": 1196980.7
+      }
+    },
+    {
+      "protocol": "h3",
+      "threads": 16,
+      "connections": 32,
+      "streams": 32,
+      "commands": {
+        "shb": [
+          "target/release/shb",
+          "-j",
+          "-z",
+          "10s",
+          "-c",
+          "32",
+          "-t",
+          "16",
+          "--http3",
+          "-p",
+          "32",
+          "https://127.0.0.1:3453/"
+        ],
+        "h2load": [
+          "/home/hatoo/nghttp2/src/h2load",
+          "-D",
+          "10",
+          "-c",
+          "32",
+          "-t",
+          "16",
+          "-m",
+          "32",
+          "--h3",
+          "https://127.0.0.1:3453/"
+        ]
+      },
+      "runs": {
+        "shb": [
+          2547541.52203768,
+          2603386.79205028,
+          2537283.6972232703
+        ],
+        "h2load": [
+          1297056.1,
+          1350376.7,
+          1302749.9
+        ]
+      },
+      "median": {
+        "shb": 2547541.52203768,
+        "h2load": 1302749.9
+      }
+    },
+    {
+      "protocol": "h3",
+      "threads": 16,
+      "connections": 16,
+      "streams": 128,
+      "commands": {
+        "shb": [
+          "target/release/shb",
+          "-j",
+          "-z",
+          "10s",
+          "-c",
+          "16",
+          "-t",
+          "16",
+          "--http3",
+          "-p",
+          "128",
+          "https://127.0.0.1:3453/"
+        ],
+        "h2load": [
+          "/home/hatoo/nghttp2/src/h2load",
+          "-D",
+          "10",
+          "-c",
+          "16",
+          "-t",
+          "16",
+          "-m",
+          "128",
+          "--h3",
+          "https://127.0.0.1:3453/"
+        ]
+      },
+      "runs": {
+        "shb": [
+          2027582.354035317,
+          1969680.102918982,
+          1879892.9256992342
+        ],
+        "h2load": [
+          1012262.1,
+          1150909.5,
+          1071759.3
+        ]
+      },
+      "median": {
+        "shb": 1969680.102918982,
+        "h2load": 1071759.3
+      }
+    },
+    {
+      "protocol": "h1",
+      "threads": 1,
+      "connections": 64,
+      "streams": 1,
+      "commands": {
+        "shb": [
+          "target/release/shb",
+          "-j",
+          "-z",
+          "10s",
+          "-c",
+          "64",
+          "-t",
+          "1",
+          "http://127.0.0.1:3010/"
+        ],
+        "h2load": [
+          "/home/hatoo/nghttp2/src/h2load",
+          "-D",
+          "10",
+          "-c",
+          "64",
+          "-t",
+          "1",
+          "--h1",
+          "http://127.0.0.1:3010/"
+        ],
+        "wrk": [
+          "wrk",
+          "-d",
+          "10s",
+          "-c",
+          "64",
+          "-t",
+          "1",
+          "http://127.0.0.1:3010/"
+        ]
+      },
+      "runs": {
+        "shb": [
+          42686.57557709226,
+          40230.4663641191,
+          42991.85146194658
+        ],
+        "h2load": [
+          29818.7,
+          29560.2,
+          30038.5
+        ],
+        "wrk": [
+          30533.44,
+          30032.76,
+          31288.54
+        ]
+      },
+      "wrk_timeouts": [
+        0,
+        0,
+        24
+      ],
+      "median": {
+        "shb": 42686.57557709226,
+        "h2load": 29818.7,
+        "wrk": 30533.44
+      }
+    },
+    {
+      "protocol": "h2",
+      "threads": 1,
+      "connections": 4,
+      "streams": 32,
+      "commands": {
+        "shb": [
+          "target/release/shb",
+          "-j",
+          "-z",
+          "10s",
+          "-c",
+          "4",
+          "-t",
+          "1",
+          "--http2",
+          "-p",
+          "32",
+          "http://127.0.0.1:3010/"
+        ],
+        "h2load": [
+          "/home/hatoo/nghttp2/src/h2load",
+          "-D",
+          "10",
+          "-c",
+          "4",
+          "-t",
+          "1",
+          "-m",
+          "32",
+          "http://127.0.0.1:3010/"
+        ]
+      },
+      "runs": {
+        "shb": [
+          338306.737940931,
+          340297.65767469653,
+          337792.3387673485
+        ],
+        "h2load": [
+          228702.4,
+          237316.0,
+          256919.9
+        ]
+      },
+      "median": {
+        "shb": 338306.737940931,
+        "h2load": 237316.0
+      }
+    },
+    {
+      "protocol": "h3",
+      "threads": 1,
+      "connections": 4,
+      "streams": 32,
+      "commands": {
+        "shb": [
+          "target/release/shb",
+          "-j",
+          "-z",
+          "10s",
+          "-c",
+          "4",
+          "-t",
+          "1",
+          "--http3",
+          "-p",
+          "32",
+          "https://127.0.0.1:3453/"
+        ],
+        "h2load": [
+          "/home/hatoo/nghttp2/src/h2load",
+          "-D",
+          "10",
+          "-c",
+          "4",
+          "-t",
+          "1",
+          "-m",
+          "32",
+          "--h3",
+          "https://127.0.0.1:3453/"
+        ]
+      },
+      "runs": {
+        "shb": [
+          572505.9341855509,
+          587745.7016983402,
+          579979.9220707355
+        ],
+        "h2load": [
+          220776.8,
+          221104.0,
+          219555.2
+        ]
+      },
+      "median": {
+        "shb": 579979.9220707355,
+        "h2load": 220776.8
+      }
+    }
+  ],
+  "environment": {
+    "date": "2026-12-05",
+    "shb_commit": "7ae8fc2a79f8205ea55f4ee8030aea296e8985bd",
+    "shb_build": "cargo build --release --locked",
+    "rust": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+    "kernel": "6.18.58.1-microsoft-standard-WSL2",
+    "cpu": "AMD Ryzen 9 3950X, 16 cores / 32 threads",
+    "os": "Ubuntu 24.04.5 LTS on WSL2",
+    "nginx": "nginx version: nginx/1.31.8\nbuilt by gcc 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.1) \nbuilt with OpenSSL 1.1.1 (compatible; BoringSSL) (running with BoringSSL)\nTLS SNI support enabled\nconfigure arguments: --prefix=/home/hatoo/workspace/nginx-h3 --with-http_ssl_module --with-http_v2_module --with-http_v3_module --with-cc-opt='-O2 -I../boringssl/include' --with-ld-opt='-L../boringssl/build -Wl,--no-as-needed -lstdc++'",
+    "nginx_workers": 32,
+    "boringssl_commit": "533902fb2e8fd0586db7d58879d697721726605a",
+    "h2load_commit": "b6729c46cf134a59940a20de534b7f44fdb0e877",
+    "h2load_version": "nghttp2/1.71.0-DEV",
+    "wrk_version": "4.1.0 (Ubuntu 4.1.0-4build2)",
+    "affinity": "OS scheduler defaults; no CPU pinning",
+    "warmup": "No separate warmup; tool-reported throughput, including shb connection setup and final accounting",
+    "shb_sha256": "4acd468d28959cf829b25bd7a9d30104e45c3eb5cc58635e14b2cb61503c8b6f",
+    "nginx_sha256": "cf8a29d26fea1080f2d11b4d895751f1821c29a59c3a0f89eb1e72772dfe461a",
+    "h2load_ngtcp2_version": "1.25.90",
+    "h2load_nghttp3_version": "1.18.90",
+    "shb_version": "shb 0.6.0",
+    "h2load_sha256": "a8abd432ca5ddd0b04c7ceb9599f183057c61fc9c43cf47664ebcffbf856c60b",
+    "wrk_sha256": "b10e53769443c2bf3be2cdedec8ef6571aa5bfd1494796b247f3f9296e3af71d",
+    "nginx_config_sha256": "afc5ed4614358b1851e2c889d4e20b15b3554a1b2b97dea34eb408adbaf15b1c",
+    "cargo_lock_sha256": "c63f9cb22dfe54b13986855cbc4d73df86b658316210db11d8dd2f6c75ca1d75",
+    "benchmark_script_sha256": "4795a0ac04fc133507eb1a629776303d7314b2f568980c85107a37e577c0ad69",
+    "cpu_affinity": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31
+    ],
+    "workload": "GET /, 13-byte response; no arrival-rate limit or drain timeout; default batching",
+    "notes": "Same nginx, wrk and HTTP/3 h2load binaries as the previous comparison; current shb dependencies and compiler. No separate warmup or PGO.",
+    "source_tree": "7fda34663dc34750ff3d0d53e4bd6284ca7c8653",
+    "merged_as": "e8e5109a921244981fbe1eb33d12f0172a88fc18"
+  },
+  "raw_output": "2026-12-05-raw.json",
+  "aborted_attempts": "Two incomplete attempts stopped on wrk reported timeouts (425 and 386). Their raw output is preserved separately. The final suite explicitly retains and reports every wrk timeout count; no final-suite samples are discarded.",
+  "shb_unresolved_at_cutoff": {
+    "min": 24,
+    "max": 9464
+  }
+}
