@@ -879,22 +879,16 @@ fn drive(
             // finish, and once they have the connection is of no further
             // use: it is closed here rather than left for the server to
             // close, so the replacement is not waiting on it.
-            let unprocessed: Vec<u64> = conn
-                .streams
-                .iter()
-                .map(|s| s.stream_id)
-                .filter(|&id| id >= goaway)
-                .collect();
-            if narrate() && !unprocessed.is_empty() {
-                eprintln!(
-                    "[goaway] {} requests from stream {goaway} sent again",
-                    unprocessed.len()
-                );
-            }
-            for id in unprocessed {
-                conn.streams.take(id);
+            let before = conn.streams.len();
+            conn.streams.retire_from(goaway, |inflight| {
+                let id = inflight.stream_id;
+                drop(inflight);
                 quic.retire(id, proto::H3_REQUEST_CANCELLED);
                 conn.give_backs.give_back(parallel, stats, started);
+            });
+            let unprocessed = before - conn.streams.len();
+            if narrate() && unprocessed != 0 {
+                eprintln!("[goaway] {unprocessed} requests from stream {goaway} sent again");
             }
             if conn.streams.is_empty() {
                 quic.close(proto::H3_NO_ERROR, b"");

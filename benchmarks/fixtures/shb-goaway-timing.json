@@ -1,0 +1,104 @@
+{
+  "source": "C505 native io_uring pilot; fixed count, one half-rejected window and one full retry window",
+  "binary_sha256": {
+    "/home/hatoo/workspace/shb/optimization-results/c505-goaway-native-20261205/shb-candidate": "f06957c586370399e4f448b84e8041ece6fb3192e72706b27209b04d74eedcf4",
+    "/home/hatoo/workspace/shb/optimization-results/c505-goaway-native-20261205/quinn-peer": "bae7f877fa920d02e81ec78c28acfc0f9614048e7582d4c94a3374ca9a60e2cf"
+  },
+  "report": {
+    "bytesReceived": 24981,
+    "bytesReceivedPerSec": 2192212.673676318,
+    "bytesSent": 31605,
+    "bytesSentPerSec": 2773503.1244361727,
+    "connections": 1,
+    "durationSeconds": 0.011395336,
+    "latencySamples": 768,
+    "latencySeconds": {
+      "max": 0.00356293,
+      "mean": 0.0031658026236979163,
+      "min": 0.002130687,
+      "percentiles": {
+        "p10": 0.002135068,
+        "p25": 0.003226973,
+        "p50": 0.003235174,
+        "p75": 0.003407658,
+        "p90": 0.003409918,
+        "p95": 0.003411938,
+        "p99": 0.003537228,
+        "p99.9": 0.00356293,
+        "p99.99": 0.00356293
+      }
+    },
+    "protocol": "HTTP/3",
+    "requestBudget": {
+      "unresolved": 0,
+      "used": 768
+    },
+    "requests": {
+      "connectErrors": 0,
+      "errors": 0,
+      "ok": 768,
+      "total": 768
+    },
+    "requestsPerSec": 67395.99429099765,
+    "statusCodes": {
+      "200": 768
+    },
+    "threads": 1,
+    "url": "https://127.0.0.1:53260/",
+    "version": "0.6.0"
+  },
+  "events": [
+    {
+      "event": "config",
+      "streams": 512,
+      "max_live": 256,
+      "response_bytes": 24,
+      "mode": "half"
+    },
+    {
+      "event": "admitted",
+      "id": 0
+    },
+    {
+      "event": "batch",
+      "id": 0,
+      "requests": 512,
+      "accepted": 256,
+      "cancelled": 256,
+      "cutoff": 1024,
+      "response_bytes": 6144
+    },
+    {
+      "event": "retired",
+      "id": 0,
+      "idle": false,
+      "application_close": 256
+    },
+    {
+      "event": "admitted",
+      "id": 1
+    },
+    {
+      "event": "batch",
+      "id": 1,
+      "requests": 512,
+      "accepted": 512,
+      "cancelled": 0,
+      "cutoff": 2048,
+      "response_bytes": 12288
+    },
+    {
+      "event": "retired",
+      "id": 1,
+      "idle": false,
+      "application_close": 256
+    },
+    {
+      "event": "summary",
+      "admitted": 2,
+      "refused": 0,
+      "failed": 0,
+      "peak_live": 1
+    }
+  ]
+}

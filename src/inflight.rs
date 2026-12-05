@@ -43,9 +43,26 @@ impl<T> H2Ring<T> {
     /// The boundary can be even (or zero), although our stream ids are odd.
     /// Keep the suffix's empty slots while a prefix survives: subsequent ids
     /// must still land at their original positions.
-    pub fn retire_after(&mut self, last: u32, mut retire: impl FnMut(T)) {
-        let first = u64::from(last).div_ceil(2);
-        let offset = first.saturating_sub(self.base).min(self.live() as u64) as usize;
+    pub fn retire_after(&mut self, last: u32, retire: impl FnMut(T)) {
+        self.retire_suffix(u64::from(last).div_ceil(2), retire);
+    }
+}
+
+impl<T> H3Ring<T> {
+    /// Retire streams at or above a GOAWAY's first unprocessed stream id.
+    /// Round up to preserve the numeric boundary even for a non-request id.
+    pub fn retire_from(&mut self, first: u64, retire: impl FnMut(T)) {
+        self.retire_suffix(first.div_ceil(4), retire);
+    }
+}
+
+impl<T, const SHIFT: u32, const OFFSET: u64> Ring<T, SHIFT, OFFSET> {
+    /// Visit only the rejected suffix, keeping empty slots while a prefix
+    /// survives so future stream ids retain their positions.
+    fn retire_suffix(&mut self, first_number: u64, mut retire: impl FnMut(T)) {
+        let offset = first_number
+            .saturating_sub(self.base)
+            .min(self.live() as u64) as usize;
         if offset == 0 {
             // Clear the storage even if a callback unwinds, keeping the
             // allocation for reuse. Only visit the live suffix: an almost
@@ -78,9 +95,6 @@ impl<T> H2Ring<T> {
             }
         }
     }
-}
-
-impl<T, const SHIFT: u32, const OFFSET: u64> Ring<T, SHIFT, OFFSET> {
     /// An id that leaves anything but `OFFSET` below the shift has no slot: it
     /// belongs to the peer or to the connection, and shifting it would land it
     /// on a request of ours.
@@ -214,6 +228,7 @@ impl<T, const SHIFT: u32, const OFFSET: u64> Ring<T, SHIFT, OFFSET> {
         self.slots.len()
     }
 
+    #[cfg(test)]
     pub fn iter(&self) -> impl Iterator<Item = &T> {
         self.slots[self.head..].iter().flatten()
     }
@@ -243,6 +258,10 @@ impl<T, const SHIFT: u32, const OFFSET: u64> Ring<T, SHIFT, OFFSET> {
 #[cfg(test)]
 #[path = "inflight_goaway_tests.rs"]
 mod goaway_tests;
+
+#[cfg(test)]
+#[path = "inflight_h3_goaway_tests.rs"]
+mod h3_goaway_tests;
 
 #[cfg(test)]
 mod tests {
