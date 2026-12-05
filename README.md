@@ -381,6 +381,9 @@ nothing is going to fill. Raise them together or not at all.
 
 ## Output
 
+These examples were captured from the dependency-updated build before the
+0.7.0 version bump; its JSON therefore records version 0.6.0.
+
 ```console
 $ shb -z 3s -c 50 http://127.0.0.1:3010/
 URL:          http://127.0.0.1:3010/
