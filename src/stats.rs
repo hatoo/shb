@@ -1,6 +1,30 @@
 use crate::clock::Instant;
 
+#[derive(Default)]
+pub struct RateReport {
+    pub target: u64,
+    pub latency_from: &'static str,
+    pub scheduled: u64,
+    pub issued: u64,
+    pub late: u64,
+    pub queue_delay_ns: u128,
+    pub max_queue_delay_ns: u64,
+}
+
+impl RateReport {
+    pub fn merge(&mut self, other: &Self) {
+        self.target = other.target;
+        self.latency_from = other.latency_from;
+        self.scheduled += other.scheduled;
+        self.issued += other.issued;
+        self.late += other.late;
+        self.queue_delay_ns += other.queue_delay_ns;
+        self.max_queue_delay_ns = self.max_queue_delay_ns.max(other.max_queue_delay_ns);
+    }
+}
+
 pub struct Stats {
+    pub rate: Option<Box<RateReport>>,
     pub completed: u64,
     pub errors: u64,
     pub connect_errors: u64,
@@ -24,6 +48,7 @@ pub struct Stats {
 impl Default for Stats {
     fn default() -> Self {
         Stats {
+            rate: None,
             completed: 0,
             errors: 0,
             connect_errors: 0,
@@ -71,6 +96,9 @@ impl Stats {
     }
 
     pub fn merge(&mut self, other: Stats) {
+        if let Some(report) = &other.rate {
+            self.rate.get_or_insert_with(Default::default).merge(report);
+        }
         self.completed += other.completed;
         self.errors += other.errors;
         self.connect_errors += other.connect_errors;

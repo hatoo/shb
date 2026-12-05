@@ -25,6 +25,22 @@ fn protocol_name(args: &Args) -> &'static str {
 pub fn print_report(args: &Args, threads: usize, stats: &mut Stats, elapsed: Duration) {
     let secs = elapsed.as_secs_f64();
     let total = stats.completed + stats.errors;
+    if let Some(rate) = &stats.rate {
+        println!("Target rate:  {} requests/sec", rate.target);
+        println!("Latency from: {}", rate.latency_from);
+        println!(
+            "Scheduled:    {} ({} issued, {} queued at exit, {} issued late)",
+            rate.scheduled,
+            rate.issued,
+            rate.scheduled - rate.issued,
+            rate.late
+        );
+        println!(
+            "Queue delay:  mean {:.3} ms, max {:.3} ms",
+            rate.queue_delay_ns as f64 / rate.issued.max(1) as f64 / 1e6,
+            rate.max_queue_delay_ns as f64 / 1e6
+        );
+    }
     println!("URL:          {}", args.url);
     println!("Protocol:     {}", protocol_name(args));
     println!("Threads:      {threads}");
@@ -105,7 +121,7 @@ pub fn print_json_report(
         );
         serde_json::Value::Object(obj)
     });
-    let report = serde_json::json!({
+    let mut report = serde_json::json!({
         "version": env!("CARGO_PKG_VERSION"),
         "url": args.url,
         "protocol": protocol_name(args),
@@ -131,6 +147,20 @@ pub fn print_json_report(
         "latencySamples": stats.latencies_ns.len(),
         "latencySeconds": latency,
     });
+    if let Some(rate) = &stats.rate {
+        report["rate"] = serde_json::json!({
+            "requestsPerSec": rate.target,
+            "latencyFrom": rate.latency_from,
+            "scheduled": rate.scheduled,
+            "issued": rate.issued,
+            "queuedAtExit": rate.scheduled - rate.issued,
+            "late": rate.late,
+            "queueDelaySeconds": {
+                "mean": rate.queue_delay_ns as f64 / rate.issued.max(1) as f64 / 1e9,
+                "max": rate.max_queue_delay_ns as f64 / 1e9,
+            },
+        });
+    }
     println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(())
 }

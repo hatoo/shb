@@ -118,7 +118,9 @@ and `--disable-keepalive` only applies to HTTP/1.1.
 | `-c, --connections` | `50` | Concurrent connections |
 | `-n, --requests` | `200` | Total requests to send |
 | `-z, --duration` | — | Run for a duration instead (`10s`, `1m30s`) |
-| `--drain-timeout` | off | With `--http2 -z`, stop issuing at the duration deadline and allow this much extra time for open requests to finish; unfinished requests count as errors |
+| `--drain-timeout` | off; `5s` with `--rate` | Extra time after `-z` to finish work; see the rate and HTTP/2 drain descriptions below |
+| `-R, --rate` | off | Schedule this many requests/sec across all workers and connections |
+| `--latency-from` | `send` | `send` preserves the existing latency origin; `scheduled` includes queueing and requires `--rate` |
 | `-p, --parallel` | `1` | Concurrent streams per connection (HTTP/2 and HTTP/3) |
 | `-t, --threads` | physical cores | Worker threads, capped at `--connections` |
 | `--batch-size` | worked out | How many completions a worker holds out for; see below |
@@ -137,7 +139,7 @@ and `--disable-keepalive` only applies to HTTP/1.1.
 On `http://` URLs `--http2` uses prior knowledge (no `Upgrade` dance); on
 `https://` the protocol is negotiated with ALPN.
 
-By default, `-z` stops at its deadline and reports responses completed so far.
+Without `--rate`, `-z` stops at its deadline and reports responses completed so far.
 The report also shows the net request budget used and how much remains
 unresolved at exit. JSON adds `requestBudget: {"used": ..., "unresolved": ...}`;
 the existing `requests` fields keep their meanings. `used` always equals
@@ -149,7 +151,7 @@ It contributes no success, error or latency sample until resolved. H1 reserves
 its first request before connecting; H2/H3 reserve streams once ready, charging
 failed connection attempts separately. Cutoff counts reflect that distinction.
 
-For an HTTP/2 run that accounts for all outstanding requests, use
+For an HTTP/2 run without `--rate` that accounts for all outstanding requests, use
 `--http2 -z 10s --drain-timeout 2s`. Each worker stops opening streams and
 reconnecting at its issuing deadline, then finishes existing uploads and
 responses for at most two additional seconds. Requests still unfinished at
@@ -167,51 +169,99 @@ settings when comparing binaries. This option requires both `--http2` and
 <summary><code>shb -h</code></summary>
 
 ```console
-$ shb -h
+$ shb --help
 io_uring HTTP/1.1 / HTTP/2 / HTTP/3 benchmarker
 
 Usage: shb [OPTIONS] <URL>
 
 Arguments:
-  <URL>  Target URL, e.g. http://127.0.0.1:8080/ or https://example.com/ (TLS trusts every certificate: this is a benchmarker)
+  <URL>
+          Target URL, e.g. http://127.0.0.1:8080/ or https://example.com/ (TLS trusts every certificate: this is a benchmarker)
 
 Options:
   -c, --connections <CONNECTIONS>
-          Number of concurrent connections [default: 50]
+          Number of concurrent connections
+
+          [default: 50]
+
   -n, --requests <REQUESTS>
-          Total number of requests [default: 200]
+          Total number of requests
+
+          [default: 200]
+
   -z, --duration <DURATION>
           Run for this long instead of a fixed request count (e.g. 10s, 1m30s)
+
       --drain-timeout <DURATION>
-          After --duration, stop starting requests and allow this long for open HTTP/2 responses to finish. Unfinished requests count as errors. The reported elapsed time and request rate include the drain
+          Extra time after --duration: with --rate, drain queued and open requests (default 5s); otherwise requires --http2 and drains open responses. Rate mode reports unfinished work as unresolved; HTTP/2 without --rate counts it as errors. Elapsed time includes the drain
+
+  -R, --rate <REQ/S>
+          Schedule this many requests per second across all workers
+
+      --latency-from <LATENCY_FROM>
+          Latency origin; scheduled includes time waiting for a connection/stream
+
+          [default: send]
+          [possible values: send, scheduled]
+
   -m, --method <METHOD>
           HTTP method (defaults to GET, or POST when -d is given, like curl)
+
   -H, --header <HEADER>
           Custom HTTP header (repeatable). Example: -H "Accept: application/json"
+
   -d, --data <BODY>
           HTTP request body. @file reads the file, @- reads stdin (like curl; carriage returns and newlines are stripped from file/stdin data)
+
       --connect-timeout <CONNECT_TIMEOUT>
-          Connection establishment timeout (e.g. 5s, 500ms) [default: 5s]
+          Connection establishment timeout (e.g. 5s, 500ms)
+
+          [default: 5s]
+
       --timeout <DURATION>
           How long to wait for a response before giving up on it (e.g. 30s). The request is counted as an error and its connection is replaced. Off by default, so a run against a server that stops answering waits rather than reporting
+
       --batch-size <COMPLETIONS>
-          How many completions a worker holds out for, or 0 to work it out [default: 0]
+          How many completions a worker holds out for, or 0 to work it out
+
+          The other half of --batch-linger: the wait is when the kernel gives up filling this, so a batch that fills at once never reaches it. Worked out from the run otherwise - half of -p for HTTP/2, capped at 32, and a quarter of the connections a worker has for HTTP/1.1 and HTTP/3, capped at 8. Raising it is how HTTP/3 reaches --batch-linger at all, and is also how to make it much slower: at one connection a worker, holding out for 16 instead of 1 cost three quarters of the throughput.
+
+          [default: 0]
+
       --batch-linger <MICROSECONDS>
-          How long a worker may wait collecting completions, in microseconds [default: 500]
+          How long a worker may wait collecting completions, in microseconds
+
+          A floor on one pass of the event loop, so a run's throughput is at most what it has in flight divided by this. The default suits a server that is itself the bottleneck, where the wait fits inside the server's own latency and costs nothing. Lower it when the server answers faster than shb can ask - it buys throughput and truer latencies for a few percent more CPU per request.
+
+          Only bites where a worker holds out for more completions than arrive at once, which is --batch-size: left to itself that is HTTP/2 at more than a few streams, and nothing else. Setting the two together is what reaches the rest.
+
+          [default: 500]
+
   -t, --threads <THREADS>
-          Number of worker threads [default: 16]
+          Number of worker threads
+
+          [default: 16]
+
   -j, --json
           Print the report as JSON
+
       --http2
           Use HTTP/2 (prior knowledge on http://, ALPN "h2" on https://)
+
       --http3
           Use HTTP/3 over QUIC (https:// URLs only)
+
       --disable-keepalive
           Close the connection after every response instead of reusing it (sends "Connection: close"; HTTP/1.1 only)
+
   -p, --parallel <PARALLEL>
-          Number of concurrent streams per connection (HTTP/2 and HTTP/3) [default: 1]
+          Number of concurrent streams per connection (HTTP/2 and HTTP/3)
+
+          [default: 1]
+
   -h, --help
-          Print help (see more with '--help')
+          Print help (see a summary with '-h')
+
   -V, --version
           Print version
 ```
@@ -228,6 +278,64 @@ The default for `-t` is the number of physical cores on the machine running
 Every connection does a full TLS handshake: session resumption is off, so a
 `--disable-keepalive` run, or one that reconnects after a GOAWAY, costs the
 server what a fresh client would — the same thing wrk and h2load measure.
+
+### Fixed arrival rate
+
+Use `--rate` (`-R`) with HTTP/1.1, HTTP/2 or HTTP/3 to schedule a fixed number
+of arrivals per second. The rate is for the whole run, not per connection or
+worker. It is a positive integer, up to 1,000,000,000. Schedules longer than
+one year are rejected.
+
+```sh
+shb --http3 -R 20000 -z 30s --latency-from scheduled https://localhost:443/
+shb --http2 -R 1000 -n 5000 --latency-from send http://localhost:8080/
+```
+
+`--latency-from send` (the default) preserves the existing per-protocol request
+start timestamp. `--latency-from scheduled` measures from the original planned
+arrival to completion, including connection setup and waiting for a free
+connection/stream. For example, 100 ms waiting plus a 5 ms response is a 105 ms
+scheduled latency. Response timeouts keep their existing origin; waiting in
+this arrival queue does not by itself expire `--timeout`. Neither mode invents
+latency samples for requests that never completed.
+
+Arrivals start at the shared benchmark epoch, before worker/connection setup.
+Worker `i` handles slots `i, i + workers, ...`, whose deadlines are `epoch +
+slot / rate`. Occupied connections, peer stream limits and flow control do not
+move those deadlines. Overdue arrivals wait in an implicit queue and are issued
+as capacity becomes available. Recovery can therefore temporarily exceed the
+target rate; this is an arrival schedule, not a strict cap on wire traffic.
+Connection/stream limits still apply. Worker-local queues do not steal work
+from other workers. OS wakeup delays and completion batching can also make
+arrivals late; this is not a real-time sender.
+
+With `-n`, exactly that many arrivals are planned. With `-z`, arrivals are
+planned strictly before the duration deadline. The worker continues issuing
+that queued work and receiving responses for up to `--drain-timeout` (default
+5 seconds with `--rate`), finishing early if all work settles. At the bound or
+on Ctrl-C, unissued arrivals remain queued and open requests remain unresolved.
+They are reported separately from completed latencies. Rate mode treats a
+refused/GOAWAY-excluded request as an error rather than silently scheduling a
+replacement arrival. Transport retransmissions and continued body uploads do
+not consume new arrival slots. Failed connections can consume an available
+arrival slot, as in the existing budget accounting.
+
+Text and JSON reports identify the selected latency origin and target rate.
+JSON adds a `rate` object with `scheduled`, `issued`, `queuedAtExit`, `late`, and
+`queueDelaySeconds` (mean/max). `issued` counts admitted requests/charged connect
+failures, not packets or confirmed wire sends; it equals `requestBudget.used`.
+`scheduled = issued + queuedAtExit`, and `issued = requests.ok + requests.errors
++ requestBudget.unresolved`. `late` means any positive admission delay, including
+normal scheduler jitter; use the delay mean/max to assess its
+size. These queue delays end at admission, so TLS/transport delays after
+admission are included in scheduled latency but not in `queueDelaySeconds`.
+Do not interpret completed-only p99 as the whole workload when queued or
+unresolved work remains.
+
+The unlimited mode is compiled separately using a zero-sized admission policy.
+It does not allocate rate queues, read a rate clock, or add timestamps to
+connection/stream objects. See [the validation notes](benchmarks/RATE.md) for
+correctness coverage and unrestricted-mode measurements.
 
 ### Batching
 
