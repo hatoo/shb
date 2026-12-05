@@ -160,6 +160,36 @@ jobs:
         run: |
           "$RUNNER_TEMP/h3-status-venv/bin/python" benchmarks/check-quic-receive-limits.py --shb ./target/release/shb
 
+      - name: Persistent large Huffman responses and exact final drain (Quinn)
+        timeout-minutes: 3
+        run: |
+          cargo build --locked --release --example h3-header-peer
+          "$RUNNER_TEMP/h3-status-venv/bin/python" -m unittest discover -s benchmarks -p 'test_h3_header_native.py' -v
+          header_test_cpus=$(python3 -c 'import os; print(",".join(map(str, sorted(os.sched_getaffinity(0)))))')
+          for header_case in static short h4k h16k raw16k; do
+            "$RUNNER_TEMP/h3-status-venv/bin/python" benchmarks/h3_header_native.py \
+              --peer "$GITHUB_WORKSPACE/target/release/examples/h3-header-peer" \
+              --oracle --count 19 --streams 8 --case "$header_case" \
+              --peer-cpus "$header_test_cpus" \
+              --output "$RUNNER_TEMP/h3-header-native/oracle-$header_case"
+            for header_workers in 1 2; do
+              "$RUNNER_TEMP/h3-status-venv/bin/python" benchmarks/h3_header_native.py \
+                --peer "$GITHUB_WORKSPACE/target/release/examples/h3-header-peer" \
+                --shb "$GITHUB_WORKSPACE/target/release/shb" --case "$header_case" \
+                --workers "$header_workers" --peer-cpus "$header_test_cpus" \
+                --client-cpus "$header_test_cpus" \
+                --output "$RUNNER_TEMP/h3-header-native/w$header_workers-$header_case"
+            done
+          done
+
+      - name: Retain native Huffman wire and accounting ledgers
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: h3-header-native
+          path: ${{ runner.temp }}/h3-header-native
+          if-no-files-found: ignore
+
       - name: HTTP/3 critical peer-stream closure and exact accounting (aioquic)
         timeout-minutes: 3
         run: |
