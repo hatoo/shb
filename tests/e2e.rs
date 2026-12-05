@@ -198,6 +198,7 @@ fn shb_fail(args: &[&str]) -> String {
 }
 
 fn assert_all_ok(report: &serde_json::Value, n: u64, status: &str) {
+    assert_eq!(report["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(
         report["requestBudget"],
         serde_json::json!({"used": n, "unresolved": 0})
@@ -237,6 +238,22 @@ fn assert_every_method_arrives(protocol: &[&str], url: &str) {
 //
 // Rejected before anything is sent, so these need no server.
 // ------------------------------------------------------------------------
+
+#[test]
+fn version_flags_work_without_a_url() {
+    for flag in ["-V", "--version"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_shb"))
+            .arg(flag)
+            .output()
+            .expect("run shb");
+        assert!(output.status.success(), "{flag}: {output:?}");
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            concat!("shb ", env!("CARGO_PKG_VERSION"), "\n")
+        );
+        assert!(output.stderr.is_empty(), "{flag}: {:?}", output.stderr);
+    }
+}
 
 #[test]
 fn invalid_scheme_is_rejected() {

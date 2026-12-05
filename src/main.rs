@@ -91,6 +91,7 @@ pub fn is_informational(status: u16) -> bool {
 #[derive(Parser)]
 #[command(
     name = "shb",
+    version,
     about = "io_uring HTTP/1.1 / HTTP/2 / HTTP/3 benchmarker"
 )]
 #[command(group = clap::ArgGroup::new("proto").args(["http2", "http3"]).multiple(false))]
