@@ -1,0 +1,380 @@
+[
+  {
+    "protocol": "h3",
+    "mode": "baseline",
+    "label": "h3-baseline-1",
+    "command": [
+      "/home/hatoo/workspace/shb-deps-0.7/target/release/shb",
+      "-j",
+      "--http3",
+      "-t",
+      "1",
+      "-c",
+      "4",
+      "-p",
+      "32",
+      "-z",
+      "10s",
+      "https://127.0.0.1:3454/"
+    ],
+    "rps": 566310.6446317241,
+    "p99_99_ms": 1.395452,
+    "max_ms": 14.686558
+  },
+  {
+    "protocol": "h3",
+    "mode": "chunked",
+    "label": "h3-chunked-1",
+    "command": [
+      "/home/hatoo/workspace/shb-latency-fix/target/release/shb",
+      "-j",
+      "--http3",
+      "-t",
+      "1",
+      "-c",
+      "4",
+      "-p",
+      "32",
+      "-z",
+      "10s",
+      "https://127.0.0.1:3454/"
+    ],
+    "rps": 562636.2537829628,
+    "p99_99_ms": 1.309974,
+    "max_ms": 1.551423
+  },
+  {
+    "protocol": "h3",
+    "mode": "chunked",
+    "label": "h3-chunked-2",
+    "command": [
+      "/home/hatoo/workspace/shb-latency-fix/target/release/shb",
+      "-j",
+      "--http3",
+      "-t",
+      "1",
+      "-c",
+      "4",
+      "-p",
+      "32",
+      "-z",
+      "10s",
+      "https://127.0.0.1:3454/"
+    ],
+    "rps": 558823.2852223214,
+    "p99_99_ms": 1.343893,
+    "max_ms": 1.545879
+  },
+  {
+    "protocol": "h3",
+    "mode": "baseline",
+    "label": "h3-baseline-2",
+    "command": [
+      "/home/hatoo/workspace/shb-deps-0.7/target/release/shb",
+      "-j",
+      "--http3",
+      "-t",
+      "1",
+      "-c",
+      "4",
+      "-p",
+      "32",
+      "-z",
+      "10s",
+      "https://127.0.0.1:3454/"
+    ],
+    "rps": 570977.156793462,
+    "p99_99_ms": 1.3524120000000002,
+    "max_ms": 16.095913
+  },
+  {
+    "protocol": "h3",
+    "mode": "baseline",
+    "label": "h3-baseline-3",
+    "command": [
+      "/home/hatoo/workspace/shb-deps-0.7/target/release/shb",
+      "-j",
+      "--http3",
+      "-t",
+      "1",
+      "-c",
+      "4",
+      "-p",
+      "32",
+      "-z",
+      "10s",
+      "https://127.0.0.1:3454/"
+    ],
+    "rps": 562523.1072538752,
+    "p99_99_ms": 1.7559719999999999,
+    "max_ms": 15.412602
+  },
+  {
+    "protocol": "h3",
+    "mode": "chunked",
+    "label": "h3-chunked-3",
+    "command": [
+      "/home/hatoo/workspace/shb-latency-fix/target/release/shb",
+      "-j",
+      "--http3",
+      "-t",
+      "1",
+      "-c",
+      "4",
+      "-p",
+      "32",
+      "-z",
+      "10s",
+      "https://127.0.0.1:3454/"
+    ],
+    "rps": 569296.4008350272,
+    "p99_99_ms": 1.274021,
+    "max_ms": 1.632767
+  },
+  {
+    "protocol": "h2",
+    "mode": "baseline",
+    "label": "h2-baseline-1",
+    "command": [
+      "/home/hatoo/workspace/shb-deps-0.7/target/release/shb",
+      "-j",
+      "--http2",
+      "-t",
+      "1",
+      "-c",
+      "4",
+      "-p",
+      "32",
+      "-z",
+      "10s",
+      "http://127.0.0.1:3011/"
+    ],
+    "rps": 317839.5686532466,
+    "p99_99_ms": 3.651323,
+    "max_ms": 7.726967
+  },
+  {
+    "protocol": "h2",
+    "mode": "chunked",
+    "label": "h2-chunked-1",
+    "command": [
+      "/home/hatoo/workspace/shb-latency-fix/target/release/shb",
+      "-j",
+      "--http2",
+      "-t",
+      "1",
+      "-c",
+      "4",
+      "-p",
+      "32",
+      "-z",
+      "10s",
+      "http://127.0.0.1:3011/"
+    ],
+    "rps": 325356.97867630085,
+    "p99_99_ms": 1.696293,
+    "max_ms": 4.224348
+  },
+  {
+    "protocol": "h2",
+    "mode": "chunked",
+    "label": "h2-chunked-2",
+    "command": [
+      "/home/hatoo/workspace/shb-latency-fix/target/release/shb",
+      "-j",
+      "--http2",
+      "-t",
+      "1",
+      "-c",
+      "4",
+      "-p",
+      "32",
+      "-z",
+      "10s",
+      "http://127.0.0.1:3011/"
+    ],
+    "rps": 317700.9378591964,
+    "p99_99_ms": 1.6460279999999998,
+    "max_ms": 4.671003
+  },
+  {
+    "protocol": "h2",
+    "mode": "baseline",
+    "label": "h2-baseline-2",
+    "command": [
+      "/home/hatoo/workspace/shb-deps-0.7/target/release/shb",
+      "-j",
+      "--http2",
+      "-t",
+      "1",
+      "-c",
+      "4",
+      "-p",
+      "32",
+      "-z",
+      "10s",
+      "http://127.0.0.1:3011/"
+    ],
+    "rps": 321853.2761903286,
+    "p99_99_ms": 3.402069,
+    "max_ms": 7.475364
+  },
+  {
+    "protocol": "h2",
+    "mode": "baseline",
+    "label": "h2-baseline-3",
+    "command": [
+      "/home/hatoo/workspace/shb-deps-0.7/target/release/shb",
+      "-j",
+      "--http2",
+      "-t",
+      "1",
+      "-c",
+      "4",
+      "-p",
+      "32",
+      "-z",
+      "10s",
+      "http://127.0.0.1:3011/"
+    ],
+    "rps": 324807.44125448255,
+    "p99_99_ms": 3.556133,
+    "max_ms": 7.771223
+  },
+  {
+    "protocol": "h2",
+    "mode": "chunked",
+    "label": "h2-chunked-3",
+    "command": [
+      "/home/hatoo/workspace/shb-latency-fix/target/release/shb",
+      "-j",
+      "--http2",
+      "-t",
+      "1",
+      "-c",
+      "4",
+      "-p",
+      "32",
+      "-z",
+      "10s",
+      "http://127.0.0.1:3011/"
+    ],
+    "rps": 225842.59021630755,
+    "p99_99_ms": 2.0596859999999997,
+    "max_ms": 2.5160690000000003
+  },
+  {
+    "protocol": "h1",
+    "mode": "baseline",
+    "label": "h1-baseline-1",
+    "command": [
+      "/home/hatoo/workspace/shb-deps-0.7/target/release/shb",
+      "-j",
+      "-t",
+      "1",
+      "-c",
+      "4",
+      "-z",
+      "10s",
+      "http://127.0.0.1:3011/"
+    ],
+    "rps": 30406.260378241823,
+    "p99_99_ms": 0.5984389999999999,
+    "max_ms": 2.6199169999999996
+  },
+  {
+    "protocol": "h1",
+    "mode": "chunked",
+    "label": "h1-chunked-1",
+    "command": [
+      "/home/hatoo/workspace/shb-latency-fix/target/release/shb",
+      "-j",
+      "-t",
+      "1",
+      "-c",
+      "4",
+      "-z",
+      "10s",
+      "http://127.0.0.1:3011/"
+    ],
+    "rps": 29898.128101848983,
+    "p99_99_ms": 0.62777,
+    "max_ms": 1.384897
+  },
+  {
+    "protocol": "h1",
+    "mode": "chunked",
+    "label": "h1-chunked-2",
+    "command": [
+      "/home/hatoo/workspace/shb-latency-fix/target/release/shb",
+      "-j",
+      "-t",
+      "1",
+      "-c",
+      "4",
+      "-z",
+      "10s",
+      "http://127.0.0.1:3011/"
+    ],
+    "rps": 29035.444398004984,
+    "p99_99_ms": 0.726105,
+    "max_ms": 4.227905
+  },
+  {
+    "protocol": "h1",
+    "mode": "baseline",
+    "label": "h1-baseline-2",
+    "command": [
+      "/home/hatoo/workspace/shb-deps-0.7/target/release/shb",
+      "-j",
+      "-t",
+      "1",
+      "-c",
+      "4",
+      "-z",
+      "10s",
+      "http://127.0.0.1:3011/"
+    ],
+    "rps": 31028.173757755445,
+    "p99_99_ms": 0.537423,
+    "max_ms": 2.17219
+  },
+  {
+    "protocol": "h1",
+    "mode": "baseline",
+    "label": "h1-baseline-3",
+    "command": [
+      "/home/hatoo/workspace/shb-deps-0.7/target/release/shb",
+      "-j",
+      "-t",
+      "1",
+      "-c",
+      "4",
+      "-z",
+      "10s",
+      "http://127.0.0.1:3011/"
+    ],
+    "rps": 31055.59469351695,
+    "p99_99_ms": 0.589799,
+    "max_ms": 1.394498
+  },
+  {
+    "protocol": "h1",
+    "mode": "chunked",
+    "label": "h1-chunked-3",
+    "command": [
+      "/home/hatoo/workspace/shb-latency-fix/target/release/shb",
+      "-j",
+      "-t",
+      "1",
+      "-c",
+      "4",
+      "-z",
+      "10s",
+      "http://127.0.0.1:3011/"
+    ],
+    "rps": 31696.949385583284,
+    "p99_99_ms": 0.560821,
+    "max_ms": 1.199436
+  }
+]

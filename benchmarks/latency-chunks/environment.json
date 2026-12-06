@@ -1,0 +1,14 @@
+{
+  "base": "1c3414921301cb3ad1cfe583609fbf09158763a8",
+  "build": "cargo build --release --locked (default features, no PGO)",
+  "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "kernel": "6.18.58.1-microsoft-standard-WSL2",
+  "duration_seconds": 10,
+  "trials": 3,
+  "warmup_seconds": 2,
+  "server": "nginx 1.31.8, auto workers, loopback, 13-byte response",
+  "clients": "1 thread, 4 connections, pipeline/streams 32",
+  "order": "alternating baseline/chunked",
+  "baseline_sha256": "357b0fc137e82e5a340d3b9e76cd87673001cf005f0a8730efa1ddd762ecde16",
+  "chunked_sha256": "bd9c57fe32066a3b285ed939bd243159c6ddafa6890db11485c17a887bf7c8f7"
+}

@@ -157,7 +157,7 @@ fn final_send_completions_count_only_the_completed_bytes_once() {
         completed: 2,
         errors: 3,
         connect_errors: 1,
-        latencies_ns: vec![17, 29],
+        latencies_ns: vec![17, 29].into(),
         ..Stats::default()
     };
     stats.status_counts[200] = 2;

@@ -1079,7 +1079,7 @@ pub fn run_worker_paced<P: Pacer>(
         // A rate schedule can be much larger than the work a stalled peer
         // completes. Reserve samples gradually, not storage for its backlog.
         let reserve = if P::ENABLED { n.min(4096) } else { n };
-        stats.latencies_ns.reserve(reserve as usize);
+        stats.latencies_ns.reserve_first_chunk(reserve as usize);
     }
     let mut started: u64 = 0;
 

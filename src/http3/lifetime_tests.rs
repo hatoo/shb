@@ -467,7 +467,7 @@ fn replacement_completes_quinn_request_without_stale_receive_consumption() {
     assert_eq!(f.stats.status_counts[200], 1);
     assert_eq!(f.stats.status_counts.iter().sum::<u64>(), 1);
     assert_eq!(f.stats.latencies_ns.len(), 1);
-    assert!(f.stats.latencies_ns[0] > 0);
+    assert!(*f.stats.latencies_ns.iter().next().unwrap() > 0);
     assert!(f.stats.bytes_received > 0);
     assert!(f.received.iter().all(|(generation, _)| *generation == 1));
     assert_eq!(f.selected, f.returned);

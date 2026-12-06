@@ -180,7 +180,7 @@ fn check(tls: bool, ping: bool) {
     assert_eq!(stats.status_counts[200], 1);
     assert_eq!(stats.status_counts.iter().sum::<u64>(), 1);
     assert_eq!(stats.latencies_ns.len(), 1);
-    assert!(stats.latencies_ns[0] > 0);
+    assert!(*stats.latencies_ns.iter().next().unwrap() > 0);
     assert_eq!(stats.bytes_received, received);
     assert_eq!(stats.bytes_sent, sent, "tls={tls}, final ping={ping}");
 }

@@ -1,0 +1,43 @@
+{
+  "bytesReceived": 257513642,
+  "bytesReceivedPerSec": 25748290.291860085,
+  "bytesSent": 90132684,
+  "bytesSentPerSec": 9012192.49742308,
+  "connections": 4,
+  "durationSeconds": 10.00119383,
+  "latencySamples": 3218917,
+  "latencySeconds": {
+    "max": 0.007475364,
+    "mean": 0.0003975174871368227,
+    "min": 0.000070863,
+    "percentiles": {
+      "p10": 0.00023279,
+      "p25": 0.000295063,
+      "p50": 0.000407939,
+      "p75": 0.000465061,
+      "p90": 0.000538525,
+      "p95": 0.000596357,
+      "p99": 0.000729904,
+      "p99.9": 0.000957134,
+      "p99.99": 0.003402069
+    }
+  },
+  "protocol": "HTTP/2",
+  "requestBudget": {
+    "unresolved": 97,
+    "used": 3219014
+  },
+  "requests": {
+    "connectErrors": 0,
+    "errors": 0,
+    "ok": 3218917,
+    "total": 3218917
+  },
+  "requestsPerSec": 321853.2761903286,
+  "statusCodes": {
+    "200": 3218917
+  },
+  "threads": 1,
+  "url": "http://127.0.0.1:3011/",
+  "version": "0.7.0"
+}

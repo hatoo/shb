@@ -69,7 +69,7 @@ fn invalid_fin_counts_once_without_a_sample_or_harming_other_streams() {
         assert_eq!((started, stats.completed, stats.errors), (4, 1, 3));
         assert_eq!(stats.status_counts.iter().sum::<u64>(), 1);
         assert_eq!(stats.latencies_ns.len(), 1);
-        assert!(stats.latencies_ns[0] <= start.elapsed().as_nanos() as u64);
+        assert!(*stats.latencies_ns.iter().next().unwrap() <= start.elapsed().as_nanos() as u64);
         assert!(step(&mut conn, &mut stats, &mut started));
         conn.fail_inflight(&mut stats);
         assert_eq!(

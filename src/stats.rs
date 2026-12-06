@@ -1,5 +1,9 @@
 use crate::clock::Instant;
 
+#[path = "stats/latencies.rs"]
+mod latencies;
+use latencies::LatencySamples;
+
 #[derive(Default)]
 pub struct RateReport {
     pub target: u64,
@@ -30,7 +34,7 @@ pub struct Stats {
     pub connect_errors: u64,
     pub bytes_received: u64,
     pub bytes_sent: u64,
-    pub latencies_ns: Vec<u64>,
+    pub latencies_ns: LatencySamples,
     /// One slot per three-digit status. The valid ones are 100 to 599 (RFC
     /// 9110 Section 15), but every decoder accepts any three digits - a
     /// CDN's 999 is a real answer a run gets - and a response that counts as
@@ -54,7 +58,7 @@ impl Default for Stats {
             connect_errors: 0,
             bytes_received: 0,
             bytes_sent: 0,
-            latencies_ns: Vec::new(),
+            latencies_ns: LatencySamples::default(),
             status_counts: Box::new([0u64; 1000]),
             budget_used: 0,
             unresolved: 0,
@@ -106,7 +110,7 @@ impl Stats {
         self.unresolved += other.unresolved;
         self.bytes_received += other.bytes_received;
         self.bytes_sent += other.bytes_sent;
-        self.latencies_ns.extend(other.latencies_ns);
+        self.latencies_ns.append(other.latencies_ns);
         for (a, b) in self
             .status_counts
             .iter_mut()
@@ -117,26 +121,14 @@ impl Stats {
     }
 }
 
-/// Combine worker results after the benchmark's elapsed time is captured.
-/// A sole worker already owns the complete report; retaining it avoids copying
-/// its samples and status table. For multiple workers, reserve all samples at
-/// once so appending later workers never copies the already merged prefix.
+/// Transfer worker samples after the benchmark's elapsed time is captured.
+/// Sample buffers remain intact until reporting materializes the percentile
+/// input. A sole worker also retains its original status table.
 pub fn merge_workers<E>(mut results: Vec<Result<Stats, E>>) -> Result<Stats, E> {
     if results.len() == 1 {
         return results.pop().unwrap();
     }
-    // On a worker error, keep the ordinary merge/error path without reserving
-    // space for results that will not be reported.
-    let samples = results
-        .iter()
-        .try_fold(0usize, |total, result| {
-            total.checked_add(result.as_ref().ok()?.latencies_ns.len())
-        })
-        .unwrap_or(0);
-    let mut stats = Stats {
-        latencies_ns: Vec::with_capacity(samples),
-        ..Stats::default()
-    };
+    let mut stats = Stats::default();
     for result in results {
         stats.merge(result?);
     }
@@ -551,7 +543,7 @@ mod tests {
         stats.errors = 2;
         stats.connect_errors = 1;
         let samples = stats.latencies_ns.clone();
-        let pointer = stats.latencies_ns.as_ptr();
+        let pointer = stats.latencies_ns.iter().next().map(std::ptr::from_ref);
         stats.finish_requests(7, 4).unwrap();
         for (used, unresolved) in [(2, 0), (8, 4), (7, 0), (2, u64::MAX)] {
             let error = stats.finish_requests(used, unresolved).unwrap_err();
@@ -559,7 +551,10 @@ mod tests {
             assert_eq!((stats.budget_used, stats.unresolved), (7, 4));
         }
         assert_eq!(stats.latencies_ns, samples);
-        assert_eq!(stats.latencies_ns.as_ptr(), pointer);
+        assert_eq!(
+            stats.latencies_ns.iter().next().map(std::ptr::from_ref),
+            pointer
+        );
         assert_eq!(stats.status_counts[200], 1);
         assert_eq!(
             (stats.completed, stats.errors, stats.connect_errors),
@@ -591,13 +586,18 @@ mod tests {
         for id in 0..4 {
             let mut input = worker(id);
             // Include an empty but reserved buffer and spare sample capacity.
-            input.latencies_ns.reserve(4096);
-            let samples_pointer = input.latencies_ns.as_ptr();
+            if input.latencies_ns.is_empty() {
+                input.latencies_ns.reserve_first_chunk(4096);
+            }
+            let samples_pointer = input.latencies_ns.iter().next().map(std::ptr::from_ref);
             let capacity = input.latencies_ns.capacity();
             let status_pointer = input.status_counts.as_ptr();
             let result = merge_workers(vec![Ok::<_, ()>(input)]).unwrap();
             assert_same_stats(&result, &worker(id));
-            assert_eq!(result.latencies_ns.as_ptr(), samples_pointer);
+            assert_eq!(
+                result.latencies_ns.iter().next().map(std::ptr::from_ref),
+                samples_pointer
+            );
             assert_eq!(result.latencies_ns.capacity(), capacity);
             assert_eq!(result.status_counts.as_ptr(), status_pointer);
         }
@@ -620,12 +620,11 @@ mod tests {
                     expected.merge(worker(id));
                     inputs.push(Ok::<_, ()>(worker(id)));
                 }
-                let actual = merge_workers(inputs).unwrap();
+                let mut actual = merge_workers(inputs).unwrap();
                 assert_same_stats(&actual, &expected);
                 assert_eq!(
-                    actual.latencies_ns.capacity(),
-                    expected.latencies_ns.len(),
-                    "reserve exactly the final length, independent of worker spare capacity"
+                    actual.latencies_ns.make_contiguous().len(),
+                    expected.latencies_ns.len()
                 );
             }
         }
@@ -638,8 +637,8 @@ mod tests {
             let mut inputs = Vec::new();
             for (id, len) in lengths.into_iter().enumerate() {
                 let mut input = worker(id);
-                input.latencies_ns.clear();
-                input.latencies_ns.reserve(len + 4096);
+                input.latencies_ns = LatencySamples::default();
+                input.latencies_ns.reserve_first_chunk(len + 4096);
                 input.completed = len as u64;
                 input
                     .finish_requests(input.completed + input.errors + id as u64, id as u64)
@@ -656,7 +655,9 @@ mod tests {
                 expected.unresolved += input.unresolved;
                 expected.bytes_received += input.bytes_received;
                 expected.bytes_sent += input.bytes_sent;
-                expected.latencies_ns.extend_from_slice(&input.latencies_ns);
+                for &sample in input.latencies_ns.iter() {
+                    expected.latencies_ns.push(sample);
+                }
                 for (a, b) in expected
                     .status_counts
                     .iter_mut()
@@ -666,9 +667,12 @@ mod tests {
                 }
                 inputs.push(Ok::<_, ()>(input));
             }
-            let actual = merge_workers(inputs).unwrap();
+            let mut actual = merge_workers(inputs).unwrap();
             assert_same_stats(&actual, &expected);
-            assert_eq!(actual.latencies_ns.capacity(), expected.latencies_ns.len());
+            assert_eq!(
+                actual.latencies_ns.make_contiguous().capacity(),
+                expected.latencies_ns.len()
+            );
         }
     }
 

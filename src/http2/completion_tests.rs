@@ -192,7 +192,7 @@ fn run_schedule_with_ids(frames: &[Frame], cuts: &[usize], ids: &[u32]) {
         for (index, &(id, _)) in model.successes.iter().enumerate().skip(samples_before) {
             let low = before.duration_since(starts[&id]).as_nanos() as u64;
             let high = after.duration_since(starts[&id]).as_nanos() as u64;
-            assert!((low..=high).contains(&stats.latencies_ns[index]));
+            assert!((low..=high).contains(stats.latencies_ns.iter().nth(index).unwrap()));
         }
         if failed {
             break;

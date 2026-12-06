@@ -83,6 +83,7 @@ class LatencySummary(unittest.TestCase):
         (folder / "benchmarks").mkdir(parents=True)
         (folder / "src").mkdir()
         shutil.copyfile(ROOT / "src/stats.rs", folder / "src/stats.rs")
+        shutil.copytree(ROOT / "src/stats", folder / "src/stats")
         harness = folder / "benchmarks/latency-summary.rs"
         harness.write_text(source)
         binaries = {}

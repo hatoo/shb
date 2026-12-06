@@ -1,7 +1,7 @@
 //! Measures production aggregation, optionally including the complete report.
 //! cargo run --release --example stats-merge -- merge 1000000 4 5 85 grown random
 //! Arguments: merge|json|text, total samples, workers, repeats, seed,
-//! grown|exact (worker Vec capacities), random|sorted (sample distribution).
+//! grown|exact (chunked recording or preallocated worker samples), random|sorted (sample distribution).
 //! Reports go to stdout; timing/count JSON lines go to stderr. Generation,
 //! validation, and destruction of the aggregate are outside the interval.
 //! STATS_COUNT=1 enables requested allocation counts (run separately from time).
@@ -96,12 +96,20 @@ fn cpu_ns() -> u64 {
 #[unsafe(no_mangle)]
 fn measured_merge(workers: Vec<anyhow::Result<stats::Stats>>) -> (stats::Stats, bool) {
     let sole_pointer = if workers.len() == 1 {
-        Some(workers[0].as_ref().unwrap().latencies_ns.as_ptr())
+        Some(
+            workers[0]
+                .as_ref()
+                .unwrap()
+                .latencies_ns
+                .iter()
+                .next()
+                .map(std::ptr::from_ref),
+        )
     } else {
         None
     };
     let result = stats::merge_workers(black_box(workers)).unwrap();
-    let reused = sole_pointer == Some(result.latencies_ns.as_ptr());
+    let reused = sole_pointer == Some(result.latencies_ns.iter().next().map(std::ptr::from_ref));
     (black_box(result), reused)
 }
 
@@ -119,7 +127,7 @@ fn make_workers(samples: &[u64], count: usize, grown: bool) -> Vec<stats::Stats>
                 ..Default::default()
             };
             if !grown {
-                worker.latencies_ns.reserve_exact(len);
+                worker.latencies_ns = Vec::with_capacity(len).into();
             }
             for (offset, &value) in samples[start..start + len].iter().enumerate() {
                 worker.latencies_ns.push(value);
@@ -229,7 +237,7 @@ fn main() {
         if mode == "merge" {
             assert_eq!(result.latencies_ns, original);
         } else {
-            result.latencies_ns.sort_unstable();
+            result.latencies_ns.make_contiguous().sort_unstable();
             assert_eq!(result.latencies_ns, sorted);
         }
         if iteration >= warmups {
