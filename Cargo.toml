@@ -92,3 +92,7 @@ path = "benchmarks/quic-timer-peer.rs"
 [[example]]
 name = "h2-goaway-peer"
 path = "benchmarks/h2-goaway-peer.rs"
+
+[[example]]
+name = "h3-header-peer"
+path = "benchmarks/h3-header-peer.rs"
