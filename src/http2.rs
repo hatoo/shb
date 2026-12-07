@@ -347,10 +347,12 @@ fn fill_streams_paced<P: Pacer>(
             break;
         };
         pace.claim(conn_idx, stream_id as u64);
+        let request_start = Instant::now();
+        pace.trace_start(conn_idx, stream_id as u64, request_start, conn.generation);
         conn.streams.push(
             stream_id as u64,
             InFlight {
-                start: Instant::now(),
+                start: request_start,
                 status: 0,
             },
         );
@@ -568,6 +570,7 @@ fn process_events_paced<P: Pacer>(
             Event::Status { stream_id, status } => {
                 if let Some(inflight) = conn.streams.get_mut(stream_id as u64) {
                     inflight.status = status;
+                    pace.trace_status(conn_idx, stream_id as u64, status);
                 }
             }
             Event::End { stream_id } => {
@@ -595,11 +598,13 @@ fn process_events_paced<P: Pacer>(
                 }
             }
             Event::Reset { stream_id } => {
+                pace.trace_failure(conn_idx, stream_id as u64, crate::trace::Outcome::Reset);
                 if conn.streams.take(stream_id as u64).is_some() {
                     stats.errors += 1;
                 }
             }
             Event::Unprocessed { stream_id } => {
+                pace.trace_failure(conn_idx, stream_id as u64, crate::trace::Outcome::Rejected);
                 if conn.streams.take(stream_id as u64).is_some() {
                     // A rate slot is one attempt. Retrying as a fresh arrival
                     // would erase its original queue delay and distort load.
@@ -873,11 +878,17 @@ pub fn run_worker_paced<P: Pacer>(
                     // It carried nothing at all: a connect that did not work
                     // out, which is what it costs the budget
                     if !P::ENABLED || (control.may_start(started) && pace.ready()) {
-                        pace.claim(conn_idx, u64::MAX);
-                        pace.discard(conn_idx, u64::MAX);
+                        if !P::TRACE
+                            || ((control.drain.is_none() || control.may_start(started))
+                                && control.budget.may_start(started))
+                        {
+                            pace.claim(conn_idx, u64::MAX);
+                            pace.discard(conn_idx, u64::MAX);
+                        }
                         control.fail_connect(&mut stats, &mut started);
                     }
                 }
+                pace.trace_clear(conn_idx, crate::trace::Outcome::Timeout);
                 conn.fail_inflight(&mut stats);
                 pace.clear(conn_idx);
                 retire(&submitter, &mut sq, conn_idx, conn)?;
@@ -938,8 +949,13 @@ pub fn run_worker_paced<P: Pacer>(
                     if res < 0 {
                         // e.g. ECONNREFUSED, or ECANCELED when the LinkTimeout fired
                         if !P::ENABLED || (control.may_start(started) && pace.ready()) {
-                            pace.claim(conn_idx, u64::MAX);
-                            pace.discard(conn_idx, u64::MAX);
+                            if !P::TRACE
+                                || ((control.drain.is_none() || control.may_start(started))
+                                    && control.budget.may_start(started))
+                            {
+                                pace.claim(conn_idx, u64::MAX);
+                                pace.discard(conn_idx, u64::MAX);
+                            }
                             control.fail_connect(&mut stats, &mut started);
                         }
                         conn_broken = true;
@@ -1075,8 +1091,14 @@ pub fn run_worker_paced<P: Pacer>(
                                             if !P::ENABLED
                                                 || (control.may_start(started) && pace.ready())
                                             {
-                                                pace.claim(conn_idx, u64::MAX);
-                                                pace.discard(conn_idx, u64::MAX);
+                                                if !P::TRACE
+                                                    || ((control.drain.is_none()
+                                                        || control.may_start(started))
+                                                        && control.budget.may_start(started))
+                                                {
+                                                    pace.claim(conn_idx, u64::MAX);
+                                                    pace.discard(conn_idx, u64::MAX);
+                                                }
                                                 control.fail_connect(&mut stats, &mut started);
                                             }
                                             conn_broken = true;
@@ -1153,8 +1175,13 @@ pub fn run_worker_paced<P: Pacer>(
                 if conn.tls.as_ref().is_some_and(TlsSession::is_handshaking)
                     && (!P::ENABLED || (control.may_start(started) && pace.ready()))
                 {
-                    pace.claim(conn_idx, u64::MAX);
-                    pace.discard(conn_idx, u64::MAX);
+                    if !P::TRACE
+                        || ((control.drain.is_none() || control.may_start(started))
+                            && control.budget.may_start(started))
+                    {
+                        pace.claim(conn_idx, u64::MAX);
+                        pace.discard(conn_idx, u64::MAX);
+                    }
                     control.fail_connect(&mut stats, &mut started);
                 }
                 // Whatever was still in flight is lost with the connection.
@@ -1196,7 +1223,15 @@ pub fn run_worker_paced<P: Pacer>(
     if control.drain.is_some() {
         // At the bound (or interruption), every still-owned request is an
         // error, exactly once. Retirement below retains the kernel I/O barrier.
-        for conn in &mut conns {
+        for (conn_idx, conn) in conns.iter_mut().enumerate() {
+            pace.trace_clear(
+                conn_idx,
+                if crate::shutdown::requested() {
+                    crate::trace::Outcome::Cancelled
+                } else {
+                    crate::trace::Outcome::Timeout
+                },
+            );
             conn.fail_inflight(&mut stats);
         }
         debug_assert_eq!(started, stats.completed + stats.errors);

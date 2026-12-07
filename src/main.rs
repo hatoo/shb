@@ -28,6 +28,7 @@ mod stats;
 mod status;
 mod target;
 mod tls;
+mod trace;
 
 #[cfg(test)]
 #[path = "../tests/support/body_normalization.rs"]
@@ -191,6 +192,10 @@ pub struct Args {
     #[arg(short = 't', long, default_value_t = default_threads(), value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..))]
     pub threads: usize,
 
+    /// Save every request attempt to Parquet after the run (kept in memory during measurement)
+    #[arg(long, value_name = "FILE")]
+    pub request_trace: Option<std::path::PathBuf>,
+
     /// Print the report as JSON
     #[arg(short = 'j', long)]
     pub json: bool,
@@ -313,6 +318,12 @@ fn main() -> Result<()> {
     // outside the measured run. Failure leaves ordinary startup unchanged.
     let _ = fd_table::reserve(args.connections, threads);
 
+    let trace = args
+        .request_trace
+        .as_deref()
+        .map(|path| trace::Output::new(path, threads))
+        .transpose()?;
+    let trace_wall = trace.as_ref().map(|_| std::time::SystemTime::now());
     let bench_start = Instant::now();
     let results: Vec<Result<Stats>> = std::thread::scope(|s| {
         let handles: Vec<_> = (0..threads)
@@ -339,44 +350,66 @@ fn main() -> Result<()> {
                     drain: drain_timeout.unwrap_or(Duration::from_secs(5)),
                     latency_from: args.latency_from,
                 });
+                let trace_slot = trace.as_ref().map(|output| output.slots[i].clone());
                 s.spawn(move || {
+                    macro_rules! run_paced {
+                        ($pace:expr) => {{
+                            let pace = $pace;
+                            if http3 {
+                                return http3::run_worker_paced(
+                                    target,
+                                    connections,
+                                    budget,
+                                    connect_timeout,
+                                    timeout,
+                                    parallel,
+                                    pace,
+                                );
+                            } else if http2 {
+                                return http2::run_worker_paced(
+                                    target,
+                                    tls,
+                                    connections,
+                                    budget,
+                                    http2::Timeouts {
+                                        connect: connect_timeout,
+                                        request: timeout,
+                                        drain: if rate_config.is_some() {
+                                            None
+                                        } else {
+                                            drain_timeout
+                                        },
+                                    },
+                                    parallel,
+                                    pace,
+                                );
+                            } else {
+                                return http1::run_worker_paced(
+                                    target,
+                                    tls,
+                                    connections,
+                                    budget,
+                                    connect_timeout,
+                                    timeout,
+                                    pace,
+                                );
+                            }
+                        }};
+                    }
                     if let Some(config) = rate_config {
                         let pace = rate::FixedRate::new(config, connections)?;
-                        if http3 {
-                            return http3::run_worker_paced(
-                                target,
-                                connections,
-                                budget,
-                                connect_timeout,
-                                timeout,
-                                parallel,
-                                pace,
-                            );
-                        } else if http2 {
-                            return http2::run_worker_paced(
-                                target,
-                                tls,
-                                connections,
-                                budget,
-                                http2::Timeouts {
-                                    connect: connect_timeout,
-                                    request: timeout,
-                                    drain: None,
-                                },
-                                parallel,
-                                pace,
-                            );
-                        } else {
-                            return http1::run_worker_paced(
-                                target,
-                                tls,
-                                connections,
-                                budget,
-                                connect_timeout,
-                                timeout,
-                                pace,
-                            );
+                        if let Some(slot) = trace_slot {
+                            run_paced!(trace::Traced::new(pace, bench_start, slot, connections));
                         }
+                        run_paced!(pace);
+                    }
+                    if let Some(slot) = trace_slot {
+                        run_paced!(trace::Traced::new(
+                            rate::Unlimited,
+                            bench_start,
+                            slot,
+                            connections
+                        ));
                     }
                     if http3 {
                         http3::run_worker(
@@ -423,6 +456,16 @@ fn main() -> Result<()> {
     });
     let elapsed = bench_start.elapsed();
 
+    if let Some(trace) = trace {
+        trace
+            .write(
+                &args,
+                trace_wall.unwrap(),
+                elapsed,
+                results.iter().all(Result::is_ok),
+            )
+            .context("write request trace")?;
+    }
     let mut stats = stats::merge_workers(results)?;
 
     if args.json {

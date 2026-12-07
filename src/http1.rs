@@ -211,6 +211,14 @@ impl Drop for Conn {
     }
 }
 
+#[inline(always)]
+fn observe_trace<P: Pacer>(pace: &mut P, conn_idx: usize, conn: &Conn) {
+    if P::TRACE && conn.active && !conn.unsent {
+        pace.trace_start(conn_idx, 0, conn.request_start, conn.generation);
+        pace.trace_status(conn_idx, 0, conn.parser.pending_status());
+    }
+}
+
 /// Finish kernel access to this socket and its send storage before reusing the
 /// connection. Closing the raw fd or replacing the fixed slot alone does neither.
 fn retire(
@@ -491,6 +499,7 @@ pub fn run_worker_paced<P: Pacer>(
             break;
         }
         started += 1;
+        pace.claim(i, 0);
         conn.begin_request(timeout);
         conn.fd = uring::start_connect(
             &submitter,
@@ -581,6 +590,8 @@ pub fn run_worker_paced<P: Pacer>(
             let now = Instant::now();
             for (conn_idx, conn) in conns.iter_mut().enumerate() {
                 if conn.deadline.is_some_and(|d| now >= d) {
+                    observe_trace(&mut pace, conn_idx, conn);
+                    pace.trace_clear(conn_idx, crate::trace::Outcome::Timeout);
                     conn.fail_request(&mut stats);
                     pace.clear(conn_idx);
                     retire(&submitter, &mut sq, conn_idx, conn)?;
@@ -591,6 +602,7 @@ pub fn run_worker_paced<P: Pacer>(
                     started += 1;
                     // The replacement is owed while connecting; the response
                     // timeout is re-armed by OP_CONNECT as before.
+                    pace.claim(conn_idx, 0);
                     conn.begin_request(None);
                     match uring::start_connect(
                         &submitter,
@@ -633,6 +645,7 @@ pub fn run_worker_paced<P: Pacer>(
                 continue;
             }
 
+            observe_trace(&mut pace, conn_idx, &conns[conn_idx]);
             let mut request_finished = false;
             let mut keep_conn = true;
 
@@ -643,6 +656,7 @@ pub fn run_worker_paced<P: Pacer>(
                         // e.g. ECONNREFUSED, or ECANCELED when the LinkTimeout fired
                         stats.errors += 1;
                         stats.connect_errors += 1;
+                        pace.trace_failure(conn_idx, 0, crate::trace::Outcome::ConnectError);
                         request_finished = true;
                         keep_conn = false;
                     } else {
@@ -799,12 +813,16 @@ pub fn run_worker_paced<P: Pacer>(
                 _ => unreachable!(),
             }
 
+            if P::TRACE {
+                pace.trace_status(conn_idx, 0, conns[conn_idx].parser.pending_status());
+            }
             if request_finished {
                 let conn = &mut conns[conn_idx];
                 conn.end_request();
                 pace.clear(conn_idx);
                 if !P::ENABLED && !stop && budget.may_start(started) {
                     started += 1;
+                    pace.claim(conn_idx, 0);
                     conn.begin_request(timeout);
                     // Every path that finishes a request also says whether the
                     // connection survives it, and none of them keeps one that
@@ -851,6 +869,11 @@ pub fn run_worker_paced<P: Pacer>(
         }
     }
 
+    if P::TRACE {
+        for (conn_idx, conn) in conns.iter().enumerate() {
+            observe_trace(&mut pace, conn_idx, conn);
+        }
+    }
     stats.finish_requests(
         started,
         conns.iter().filter(|conn| conn.active).count() as u64,

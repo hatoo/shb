@@ -1,0 +1,21 @@
+{
+  "baseline_commit": "15b7e56 (built from identical tree 813b41a)",
+  "compiler": "rustc 1.100.0 (0ef1bc386 2026-11-09)\nbinary: rustc\ncommit-hash: 0ef1bc386059596dada8fb65b50425aab2ea637a\ncommit-date: 2026-11-09\nhost: x86_64-unknown-linux-gnu\nrelease: 1.100.0\nLLVM version: 23.1.5\n",
+  "build": "cargo build --release --locked; separate production targets; default mimalloc; fat LTO; no PGO",
+  "source_sha256": {
+    "Cargo.toml": "adf3c4c0728f7d9d9b9401be834b63f620fa428f8ce42c7ae426cb4a25e89126",
+    "Cargo.lock": "629438158db21ad9546ec063b76653c24de9ec0d515fa69797f970788ce6100d",
+    "src/trace.rs": "7d691b14debbb444740378770a6465afe2a8fd4f22aea0ab97fdbb6afb64d694",
+    "src/main.rs": "36c9f1122b64720b4c6ba608f757702f7c65d7e1e30db36d703cd8d3c73d3a10",
+    "src/rate.rs": "f5f436ca54fcb67ab3f62d1cb5edcc469726059a73d996cd031b57e9be1fdfd5",
+    "src/stats.rs": "362c82a039a5e147e3cbb7333f5623d111cc1b4ee980816a736d4b362cacfa47",
+    "src/http1.rs": "baac5999e3b17642dea147f7409294b0d939e6d42c0572f941e780208ae8a928",
+    "src/http1/parse.rs": "1517ae5899a8fdb93ec0b78364331eab0e6cbbcaeef5f9eecfab58c77f785f03",
+    "src/http2.rs": "4d47aa6370001a2e13f06063f4f12b2f46c7c8d5435417adffdb90d7af72e22c",
+    "src/http3.rs": "6e6c20014e5f1651520ce9d274a826f0eb708a87a9d3b9c9b5a02d4a2a561859"
+  },
+  "binary_sha256": {
+    "candidate": "4fafedae211e77389d8edbb01b4215297f193e98cc43e2dabd69232422a82891",
+    "baseline": "11feb064d987e019ffe3a620fa2ea715029d1e81ce486652f50571b96bb2a3cb"
+  }
+}

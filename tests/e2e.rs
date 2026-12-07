@@ -21,6 +21,9 @@ use axum::routing::any;
 #[path = "support/wakeup.rs"]
 mod wakeup;
 
+#[path = "support/request_trace.rs"]
+mod request_trace;
+
 #[path = "support/body_sources.rs"]
 mod body_sources;
 

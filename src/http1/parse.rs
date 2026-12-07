@@ -100,6 +100,16 @@ impl Parser {
         self.status
     }
 
+    /// Status of a response whose headers arrived but whose body is pending.
+    /// Unlike `status`, this never returns the preceding keep-alive response.
+    pub fn pending_status(&self) -> u16 {
+        if matches!(self.state, State::Body(_)) {
+            self.status
+        } else {
+            0
+        }
+    }
+
     /// Whether the connection may carry another request after the most
     /// recently completed response. Read under the same rule as
     /// [`Parser::status`].
