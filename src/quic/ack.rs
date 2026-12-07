@@ -103,7 +103,6 @@ impl AckState {
 }
 
 #[cfg(test)]
-#[path = "ack/bounded_tests.rs"]
 mod bounded_tests;
 
 #[cfg(test)]

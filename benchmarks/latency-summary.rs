@@ -19,9 +19,13 @@ use std::time::Instant;
 mod clock {
     pub use std::time::Instant;
 }
+// Load stats through its normal module path so its children resolve normally.
 #[allow(dead_code)]
-#[path = "../src/stats.rs"]
-mod stats;
+#[path = "../src"]
+mod production {
+    pub mod stats;
+}
+use production::stats;
 
 struct Allocator;
 static COUNT: AtomicBool = AtomicBool::new(false);

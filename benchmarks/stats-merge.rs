@@ -17,9 +17,13 @@ use std::time::{Duration, Instant};
 mod clock;
 #[path = "../src/report.rs"]
 mod report;
+// Load stats through its normal module path so its children resolve normally.
 #[allow(dead_code)]
-#[path = "../src/stats.rs"]
-mod stats;
+#[path = "../src"]
+mod production {
+    pub mod stats;
+}
+use production::stats;
 
 struct Args {
     url: String,

@@ -1750,35 +1750,27 @@ fn finish_close(
 }
 
 #[cfg(test)]
-#[path = "http3/critical_tests.rs"]
 mod critical_tests;
 
 #[cfg(test)]
-#[path = "http3/finalization_tests.rs"]
 mod finalization_tests;
 
 #[cfg(test)]
-#[path = "http3/budget_tests.rs"]
 mod budget_tests;
 
 #[cfg(test)]
-#[path = "http3/init_tests.rs"]
 mod init_tests;
 
 #[cfg(test)]
-#[path = "http3/timeout_tests.rs"]
 mod timeout_tests;
 
 #[cfg(test)]
-#[path = "http3/unsent_tests.rs"]
 mod unsent_tests;
 
 #[cfg(test)]
-#[path = "http3/gso_tests.rs"]
 mod gso_tests;
 
 #[cfg(test)]
-#[path = "http3/send_accounting_tests.rs"]
 mod send_accounting_tests;
 
 #[cfg(test)]
@@ -1912,5 +1904,4 @@ mod tests {
 }
 
 #[cfg(test)]
-#[path = "http3/lifetime_tests.rs"]
 mod lifetime_tests;
