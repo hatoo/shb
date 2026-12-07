@@ -7,6 +7,21 @@ use crate::{budget::Budget, clock::Instant, stats::Stats};
 
 pub trait Pacer {
     const ENABLED: bool;
+    const TRACE: bool = false;
+    #[inline(always)]
+    fn trace_start(&mut self, _conn: usize, _stream: u64, _start: Instant, _generation: u64) {}
+    #[inline(always)]
+    fn trace_status(&mut self, _conn: usize, _stream: u64, _status: u16) {}
+    #[inline(always)]
+    fn trace_failure(&mut self, _conn: usize, _stream: u64, _outcome: crate::trace::Outcome) {}
+    #[inline(always)]
+    fn trace_clear(&mut self, _conn: usize, _outcome: crate::trace::Outcome) {}
+    fn trace_scheduled(&self, _conn: usize, _stream: u64) -> Option<Instant> {
+        None
+    }
+    fn trace_schedule(&self) -> Option<(Config, u64)> {
+        None
+    }
     #[inline(always)]
     fn budget(&self, original: Budget) -> Budget {
         original
@@ -45,6 +60,17 @@ pub trait Pacer {
         _stream: u64,
     ) {
         stats.record_success(status, actual);
+    }
+    fn record_at(
+        &mut self,
+        stats: &mut Stats,
+        status: u16,
+        actual: Instant,
+        _conn: usize,
+        _stream: u64,
+        end: Instant,
+    ) {
+        stats.record_success_at(status, actual, end);
     }
     #[inline(always)]
     fn finish(&self, _stats: &mut Stats) {}
@@ -151,6 +177,12 @@ impl FixedRate {
 
 impl Pacer for FixedRate {
     const ENABLED: bool = true;
+    fn trace_scheduled(&self, conn: usize, stream: u64) -> Option<Instant> {
+        self.starts[conn].get(&stream).copied()
+    }
+    fn trace_schedule(&self) -> Option<(Config, u64)> {
+        Some((self.config, self.next))
+    }
     fn budget(&self, _: Budget) -> Budget {
         Budget::Requests(self.total)
     }
@@ -224,6 +256,28 @@ impl Pacer for FixedRate {
             } else {
                 actual
             },
+        );
+    }
+    fn record_at(
+        &mut self,
+        stats: &mut Stats,
+        status: u16,
+        actual: Instant,
+        conn: usize,
+        stream: u64,
+        end: Instant,
+    ) {
+        let scheduled = self.starts[conn]
+            .remove(&stream)
+            .expect("scheduled request");
+        stats.record_success_at(
+            status,
+            if self.config.latency_from == crate::LatencyFrom::Scheduled {
+                scheduled
+            } else {
+                actual
+            },
+            end,
         );
     }
     fn finish(&self, stats: &mut Stats) {

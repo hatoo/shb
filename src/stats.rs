@@ -99,6 +99,14 @@ impl Stats {
             .push(request_start.elapsed().as_nanos() as u64);
     }
 
+    /// Tracing supplies the completion clock it also writes to the trace.
+    pub fn record_success_at(&mut self, status_code: u16, request_start: Instant, end: Instant) {
+        self.completed += 1;
+        self.status_counts[usize::from(status_code)] += 1;
+        self.latencies_ns
+            .push(end.saturating_duration_since(request_start).as_nanos() as u64);
+    }
+
     pub fn merge(&mut self, other: Stats) {
         if let Some(report) = &other.rate {
             self.rate.get_or_insert_with(Default::default).merge(report);

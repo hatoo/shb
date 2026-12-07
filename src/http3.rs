@@ -502,11 +502,13 @@ fn fill_streams_paced<P: Pacer>(
             conn.has_unsent = true;
         }
         pace.claim(conn_idx, qsid);
+        let request_start = Instant::now();
+        pace.trace_start(conn_idx, qsid, request_start, conn.generation);
         conn.streams.push(
             qsid,
             InFlight {
                 stream_id: qsid,
-                start: Instant::now(),
+                start: request_start,
                 reader: ResponseReader::new(conn.is_head),
                 unsent: request[sent..].to_vec(),
             },
@@ -880,6 +882,9 @@ fn drive_paced<P: Pacer>(
             if let Some(inflight) = conn.streams.get_mut(id) {
                 let reader = &mut inflight.reader;
                 quic.consume(id, |data| reader.feed(data))?;
+                if P::TRACE {
+                    pace.trace_status(conn_idx, id, reader.status());
+                }
                 continue;
             }
             // A peer-opened stream: its control stream, or one of its QPACK
@@ -897,6 +902,7 @@ fn drive_paced<P: Pacer>(
                 continue;
             };
             let status = inflight.reader.status();
+            pace.trace_status(conn_idx, id, status);
             // A GOAWAY says nothing at or above its stream id was processed
             // (RFC 9114 Section 5.2), whatever code a reset there carries:
             // nginx past twice keepalive_requests ends the connection and
@@ -904,6 +910,7 @@ fn drive_paced<P: Pacer>(
             // in the GOAWAY it queued first
             let unprocessed = status == 0 && conn.goaway.is_some_and(|goaway| id >= goaway);
             if reset == Some(proto::H3_REQUEST_REJECTED) || (reset.is_some() && unprocessed) {
+                pace.trace_failure(conn_idx, id, crate::trace::Outcome::Rejected);
                 // The server never started on it, so it can be sent again
                 // without anything happening twice (RFC 9114 Section
                 // 4.1.1). It goes back to the budget and out on the next
@@ -918,6 +925,15 @@ fn drive_paced<P: Pacer>(
                 }
                 pace.discard(conn_idx, id);
             } else if reset.is_some() || !inflight.reader.complete() {
+                pace.trace_failure(
+                    conn_idx,
+                    id,
+                    if reset.is_some() {
+                        crate::trace::Outcome::Reset
+                    } else {
+                        crate::trace::Outcome::Error
+                    },
+                );
                 // FIN is successful only after a final status, complete
                 // frames and the declared body. A partial response gets no
                 // success/status count or latency sample.
@@ -953,6 +969,7 @@ fn drive_paced<P: Pacer>(
                 );
             }
             for id in unprocessed {
+                pace.trace_failure(conn_idx, id, crate::trace::Outcome::Rejected);
                 conn.streams.take(id);
                 pace.discard(conn_idx, id);
                 quic.retire(id, proto::H3_REQUEST_CANCELLED);
@@ -1462,6 +1479,7 @@ pub fn run_worker_paced<P: Pacer>(
                 if !conn.timed_out(now, limit) {
                     continue;
                 }
+                pace.trace_clear(conn_idx, crate::trace::Outcome::Timeout);
                 if let Some(quic) = conn.quic.as_mut() {
                     // What the code means (RFC 9114 Section 8.1): the
                     // connection goes because shb has cancelled what it was

@@ -1,0 +1,110 @@
+{
+  "duckdb_version": "2.0.1",
+  "checks": [
+    {
+      "file": "h1-unlimited-on-1.parquet",
+      "outcomes": {
+        "unresolved": 2,
+        "success": 330446
+      },
+      "invalid_derived_values": 0,
+      "elapsed_metadata_matches_report": true
+    },
+    {
+      "file": "h1-unlimited-on-2.parquet",
+      "outcomes": {
+        "unresolved": 2,
+        "success": 333684
+      },
+      "invalid_derived_values": 0,
+      "elapsed_metadata_matches_report": true
+    },
+    {
+      "file": "h1-unlimited-on-3.parquet",
+      "outcomes": {
+        "unresolved": 2,
+        "success": 326114
+      },
+      "invalid_derived_values": 0,
+      "elapsed_metadata_matches_report": true
+    },
+    {
+      "file": "h1-paced-on-1.parquet",
+      "outcomes": {
+        "success": 30000
+      },
+      "invalid_derived_values": 0,
+      "elapsed_metadata_matches_report": true
+    },
+    {
+      "file": "h2-unlimited-on-1.parquet",
+      "outcomes": {
+        "unresolved": 128,
+        "success": 271977
+      },
+      "invalid_derived_values": 0,
+      "elapsed_metadata_matches_report": true
+    },
+    {
+      "file": "h2-unlimited-on-2.parquet",
+      "outcomes": {
+        "unresolved": 128,
+        "success": 269185
+      },
+      "invalid_derived_values": 0,
+      "elapsed_metadata_matches_report": true
+    },
+    {
+      "file": "h2-unlimited-on-3.parquet",
+      "outcomes": {
+        "unresolved": 128,
+        "success": 269480
+      },
+      "invalid_derived_values": 0,
+      "elapsed_metadata_matches_report": true
+    },
+    {
+      "file": "h2-paced-on-1.parquet",
+      "outcomes": {
+        "success": 30000
+      },
+      "invalid_derived_values": 0,
+      "elapsed_metadata_matches_report": true
+    },
+    {
+      "file": "h3-unlimited-on-1.parquet",
+      "outcomes": {
+        "unresolved": 121,
+        "success": 635006
+      },
+      "invalid_derived_values": 0,
+      "elapsed_metadata_matches_report": true
+    },
+    {
+      "file": "h3-unlimited-on-2.parquet",
+      "outcomes": {
+        "unresolved": 128,
+        "success": 612231
+      },
+      "invalid_derived_values": 0,
+      "elapsed_metadata_matches_report": true
+    },
+    {
+      "file": "h3-unlimited-on-3.parquet",
+      "outcomes": {
+        "success": 564116,
+        "unresolved": 128
+      },
+      "invalid_derived_values": 0,
+      "elapsed_metadata_matches_report": true
+    },
+    {
+      "file": "h3-paced-on-1.parquet",
+      "outcomes": {
+        "success": 30000
+      },
+      "invalid_derived_values": 0,
+      "elapsed_metadata_matches_report": true
+    }
+  ]
+}

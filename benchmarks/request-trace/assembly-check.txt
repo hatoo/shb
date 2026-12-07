@@ -1,0 +1,11 @@
+http1 Unlimited: no trace policy calls; 1 compiler-shared helpers carry traced instantiation names.
+   dc84c:	e8 3f 56 fe ff       	call   c1e90 <<shb::tls::TlsSession>::feed_into::<shb::http1::run_worker_paced<shb::trace::Traced<shb::rate::Unlimited>>::{closure#2}>>
+http1 FixedRate: no trace policy calls; 1 compiler-shared helpers carry traced instantiation names.
+   da4ad:	e8 3e c5 03 00       	call   1169f0 <<shb::tls::TlsSession>::feed_into::<shb::http1::run_worker_paced<shb::trace::Traced<shb::rate::FixedRate>>::{closure#2}>::{closure#0}>
+http2 Unlimited: no trace policy calls; 1 compiler-shared helpers carry traced instantiation names.
+   eada5:	e8 76 74 fd ff       	call   c2220 <<shb::tls::TlsSession>::feed_into::<shb::http2::run_worker_paced<shb::trace::Traced<shb::rate::FixedRate>>::{closure#2}>>
+http2 FixedRate: no trace policy calls; 1 compiler-shared helpers carry traced instantiation names.
+   e73de:	e8 3d ae fd ff       	call   c2220 <<shb::tls::TlsSession>::feed_into::<shb::http2::run_worker_paced<shb::trace::Traced<shb::rate::FixedRate>>::{closure#2}>>
+http3 Unlimited: no trace policy calls; 0 compiler-shared helpers carry traced instantiation names.
+http3 FixedRate: no trace policy calls; 1 compiler-shared helpers carry traced instantiation names.
+   fe737:	e8 c4 74 01 00       	call   115c00 <<core::iter::adapters::filter_map::FilterMap<core::slice::iter::Iter<shb::http3::Conn>, shb::http3::run_worker_paced<shb::trace::Traced<shb::rate::FixedRate>>::{closure#1}> as core::iter::traits::iterator::Iterator>::reduce::<<minstant::instant::Instant as core::cmp::Ord>::min>>

@@ -1,0 +1,534 @@
+//! Opt-in request history. Workers only append to private memory; Parquet is
+//! written by the main thread after the benchmark's elapsed time is captured.
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::fs::{File, OpenOptions};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use anyhow::{Context, Result};
+use parquet::basic::Compression;
+use parquet::data_type::{ByteArray, ByteArrayType, Int64Type};
+use parquet::file::metadata::KeyValue;
+use parquet::file::properties::WriterProperties;
+use parquet::file::writer::SerializedFileWriter;
+use parquet::schema::parser::parse_message_type;
+
+use crate::{Args, budget::Budget, clock::Instant, rate, rate::Pacer, stats::Stats};
+
+const CHUNK: usize = 8192;
+const MISSING: u64 = u64::MAX;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Outcome {
+    Success,
+    Error,
+    Timeout,
+    ConnectError,
+    Reset,
+    Rejected,
+    Unresolved,
+    Cancelled,
+    Aborted,
+    Queued,
+}
+
+impl Outcome {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Success => "success",
+            Self::Error => "error",
+            Self::Timeout => "timeout",
+            Self::ConnectError => "connect_error",
+            Self::Reset => "reset",
+            Self::Rejected => "rejected",
+            Self::Unresolved => "unresolved",
+            Self::Cancelled => "cancelled",
+            Self::Aborted => "aborted",
+            Self::Queued => "queued",
+        }
+    }
+}
+
+/// 80 bytes per attempt, before chunk slack and the live-request index.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+struct Record {
+    id: u64,
+    connection: u64,
+    stream: u64,
+    generation: u64,
+    scheduled: u64,
+    admitted: u64,
+    start: u64,
+    end: u64,
+    observed: u64,
+    status: u16,
+    outcome: Outcome,
+}
+
+const _: () = assert!(std::mem::size_of::<Record>() == 80);
+
+#[derive(Default)]
+pub struct Data {
+    chunks: Vec<Vec<Record>>,
+}
+
+impl Data {
+    fn push(&mut self, record: Record) {
+        if self.chunks.last().is_none_or(|c| c.len() == CHUNK) {
+            self.chunks.push(Vec::with_capacity(CHUNK));
+        }
+        self.chunks.last_mut().unwrap().push(record);
+    }
+}
+
+pub type Slot = Arc<Mutex<Option<Data>>>;
+
+pub struct Output {
+    file: File,
+    pub slots: Vec<Slot>,
+}
+
+impl Output {
+    pub fn new(path: &Path, workers: usize) -> Result<Self> {
+        // Reserve the destination before sending traffic; never truncate an
+        // existing trace. There is no file I/O in any request callback.
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .with_context(|| format!("create request trace {}", path.display()))?;
+        Ok(Self {
+            file,
+            slots: (0..workers).map(|_| Arc::new(Mutex::new(None))).collect(),
+        })
+    }
+
+    pub fn write(self, args: &Args, wall: SystemTime, elapsed: Duration, ok: bool) -> Result<()> {
+        let metadata = vec![
+            KeyValue::new::<String>("shb.trace.version".into(), "1".into()),
+            KeyValue::new::<String>("shb.version".into(), env!("CARGO_PKG_VERSION").into()),
+            KeyValue::new::<String>("shb.clock".into(), "elapsed_monotonic_nanoseconds".into()),
+            KeyValue::new::<String>(
+                "shb.epoch_unix_ns".into(),
+                wall.duration_since(UNIX_EPOCH)?.as_nanos().to_string(),
+            ),
+            KeyValue::new::<String>("shb.elapsed_ns".into(), elapsed.as_nanos().to_string()),
+            KeyValue::new::<String>("shb.workers_ok".into(), ok.to_string()),
+            KeyValue::new::<String>("shb.workers".into(), self.slots.len().to_string()),
+            KeyValue::new::<String>(
+                "shb.protocol".into(),
+                if args.http3 {
+                    "h3"
+                } else if args.http2 {
+                    "h2"
+                } else {
+                    "h1"
+                }
+                .into(),
+            ),
+            KeyValue::new::<String>(
+                "shb.rate".into(),
+                args.rate.map(|n| n.to_string()).unwrap_or_default(),
+            ),
+            KeyValue::new::<String>(
+                "shb.latency_from".into(),
+                format!("{:?}", args.latency_from).to_lowercase(),
+            ),
+        ];
+        let schema = Arc::new(parse_message_type(SCHEMA)?);
+        let properties = Arc::new(
+            WriterProperties::builder()
+                .set_compression(Compression::SNAPPY)
+                .set_key_value_metadata(Some(metadata))
+                .build(),
+        );
+        let mut writer = SerializedFileWriter::new(self.file, schema, properties)?;
+        for (worker, slot) in self.slots.into_iter().enumerate() {
+            let data = slot.lock().unwrap_or_else(|p| p.into_inner()).take();
+            if let Some(data) = data {
+                for chunk in data.chunks {
+                    write_chunk(&mut writer, worker as u64, &chunk)?;
+                }
+            }
+        }
+        writer
+            .close()
+            .context("finish request trace Parquet file")?;
+        Ok(())
+    }
+}
+
+const SCHEMA: &str = "message shb_request_trace {
+    REQUIRED INT64 worker_id (INTEGER(64,false));
+    REQUIRED INT64 request_id (INTEGER(64,false));
+    OPTIONAL INT64 connection_slot (INTEGER(64,false));
+    OPTIONAL INT64 connection_generation (INTEGER(64,false));
+    OPTIONAL INT64 stream_id (INTEGER(64,false));
+    OPTIONAL INT64 scheduled_ns (INTEGER(64,false));
+    OPTIONAL INT64 admitted_ns (INTEGER(64,false));
+    OPTIONAL INT64 start_ns (INTEGER(64,false));
+    OPTIONAL INT64 end_ns (INTEGER(64,false));
+    REQUIRED INT64 observed_ns (INTEGER(64,false));
+    OPTIONAL INT64 latency_ns (INTEGER(64,false));
+    OPTIONAL INT64 scheduled_latency_ns (INTEGER(64,false));
+    OPTIONAL INT64 queue_ns (INTEGER(64,false));
+    OPTIONAL INT64 status (INTEGER(64,false));
+    REQUIRED BYTE_ARRAY outcome (UTF8);
+}";
+
+fn difference(end: u64, start: u64) -> u64 {
+    if end == MISSING || start == MISSING {
+        MISSING
+    } else {
+        end.saturating_sub(start)
+    }
+}
+
+fn write_chunk(
+    writer: &mut SerializedFileWriter<File>,
+    worker: u64,
+    records: &[Record],
+) -> Result<()> {
+    let mut group = writer.next_row_group()?;
+    for index in 0..14 {
+        let optional = !matches!(index, 0 | 1 | 9);
+        let mut values = Vec::with_capacity(records.len());
+        let mut levels = Vec::with_capacity(records.len());
+        for r in records {
+            let value = match index {
+                0 => worker,
+                1 => r.id,
+                2 => r.connection,
+                3 => r.generation,
+                4 => r.stream,
+                5 => r.scheduled,
+                6 => r.admitted,
+                7 => r.start,
+                8 => r.end,
+                9 => r.observed,
+                10 => difference(r.end, r.start),
+                11 => difference(r.end, r.scheduled),
+                12 => difference(r.start, r.scheduled),
+                13 => {
+                    if r.status == 0 {
+                        MISSING
+                    } else {
+                        u64::from(r.status)
+                    }
+                }
+                _ => unreachable!(),
+            };
+            if optional {
+                levels.push(i16::from(value != MISSING));
+            }
+            if !optional || value != MISSING {
+                values.push(value as i64);
+            }
+        }
+        let mut column = group.next_column()?.unwrap();
+        column.typed::<Int64Type>().write_batch(
+            &values,
+            optional.then_some(levels.as_slice()),
+            None,
+        )?;
+        column.close()?;
+    }
+    let outcomes: Vec<ByteArray> = records.iter().map(|r| r.outcome.name().into()).collect();
+    let mut column = group.next_column()?.unwrap();
+    column
+        .typed::<ByteArrayType>()
+        .write_batch(&outcomes, None, None)?;
+    column.close()?;
+    group.close()?;
+    Ok(())
+}
+
+/// Wrap the existing admission policy only when tracing was requested. The
+/// ordinary Unlimited/FixedRate instantiations contain no history or callbacks.
+pub struct Traced<P> {
+    inner: P,
+    epoch: Instant,
+    slot: Slot,
+    active: Vec<HashMap<u64, Record>>,
+    data: Data,
+    next: u64,
+    finished: Cell<Option<Instant>>,
+    queued: Cell<Option<(rate::Config, u64, u64)>>,
+}
+
+impl<P: Pacer> Traced<P> {
+    pub fn new(inner: P, epoch: Instant, slot: Slot, connections: usize) -> Self {
+        Self {
+            inner,
+            epoch,
+            slot,
+            active: (0..connections).map(|_| HashMap::new()).collect(),
+            data: Data::default(),
+            next: 0,
+            finished: Cell::new(None),
+            queued: Cell::new(None),
+        }
+    }
+
+    fn ns(&self, time: Instant) -> u64 {
+        time.saturating_duration_since(self.epoch)
+            .as_nanos()
+            .min(u128::from(MISSING - 1)) as u64
+    }
+
+    fn end(&mut self, conn: usize, stream: u64, outcome: Outcome, status: u16, now: Instant) {
+        if let Some(mut record) = self.active[conn].remove(&stream) {
+            record.observed = self.ns(now);
+            record.end = record.observed;
+            if status != 0 {
+                record.status = status;
+            }
+            record.outcome = outcome;
+            self.data.push(record);
+        }
+    }
+}
+
+impl<P: Pacer> Pacer for Traced<P> {
+    const ENABLED: bool = P::ENABLED;
+    const TRACE: bool = true;
+    fn budget(&self, original: Budget) -> Budget {
+        self.inner.budget(original)
+    }
+    fn ready(&self) -> bool {
+        self.inner.ready()
+    }
+    fn expired(&self) -> bool {
+        self.inner.expired()
+    }
+    fn arrivals_finished(&self) -> bool {
+        self.inner.arrivals_finished()
+    }
+    fn begin_turn(&mut self) {
+        self.inner.begin_turn();
+    }
+    fn deadline(&self) -> Option<Instant> {
+        self.inner.deadline()
+    }
+    fn claim(&mut self, conn: usize, stream: u64) {
+        self.inner.claim(conn, stream);
+        let scheduled = self
+            .inner
+            .trace_scheduled(conn, stream)
+            .map(|t| self.ns(t))
+            .unwrap_or(MISSING);
+        let record = Record {
+            id: self.next,
+            connection: conn as u64,
+            stream,
+            generation: MISSING,
+            scheduled,
+            admitted: self.ns(Instant::now()),
+            start: MISSING,
+            end: MISSING,
+            observed: MISSING,
+            status: 0,
+            outcome: Outcome::Unresolved,
+        };
+        self.next += 1;
+        assert!(
+            self.active[conn].insert(stream, record).is_none(),
+            "duplicate traced attempt"
+        );
+    }
+    fn trace_start(&mut self, conn: usize, stream: u64, start: Instant, generation: u64) {
+        let start = self.ns(start);
+        if let Some(record) = self.active[conn].get_mut(&stream) {
+            record.start = start;
+            record.generation = generation;
+        }
+    }
+    fn trace_status(&mut self, conn: usize, stream: u64, status: u16) {
+        if let Some(record) = self.active[conn].get_mut(&stream)
+            && status != 0
+        {
+            record.status = status;
+        }
+    }
+    fn trace_failure(&mut self, conn: usize, stream: u64, outcome: Outcome) {
+        self.end(conn, stream, outcome, 0, Instant::now());
+    }
+    fn trace_clear(&mut self, conn: usize, outcome: Outcome) {
+        let now = self.ns(Instant::now());
+        for (_, mut record) in self.active[conn].drain() {
+            record.observed = now;
+            record.end = if matches!(
+                outcome,
+                Outcome::Cancelled | Outcome::Unresolved | Outcome::Aborted
+            ) {
+                MISSING
+            } else {
+                now
+            };
+            record.outcome = outcome;
+            self.data.push(record);
+        }
+    }
+    fn discard(&mut self, conn: usize, stream: u64) {
+        self.inner.discard(conn, stream);
+        self.trace_failure(
+            conn,
+            stream,
+            if stream == MISSING {
+                Outcome::ConnectError
+            } else {
+                Outcome::Error
+            },
+        );
+    }
+    fn clear(&mut self, conn: usize) {
+        self.inner.clear(conn);
+        self.trace_clear(conn, Outcome::Error);
+    }
+    fn record(
+        &mut self,
+        stats: &mut Stats,
+        status: u16,
+        actual: Instant,
+        conn: usize,
+        stream: u64,
+    ) {
+        // Use the existing start, including H1's post-handshake start. A
+        // completion clock is shared by the trace and aggregate statistics.
+        if let Some(record) = self.active[conn].get_mut(&stream) {
+            record.start = actual.saturating_duration_since(self.epoch).as_nanos() as u64;
+        }
+        let end = Instant::now();
+        self.end(conn, stream, Outcome::Success, status, end);
+        self.inner
+            .record_at(stats, status, actual, conn, stream, end);
+    }
+    fn finish(&self, stats: &mut Stats) {
+        self.inner.finish(stats);
+        self.finished.set(Some(Instant::now()));
+        if let (Some((config, next)), Some(report)) = (self.inner.trace_schedule(), &stats.rate) {
+            self.queued.set(Some((config, next, report.scheduled)));
+        }
+    }
+}
+
+impl<P> Drop for Traced<P> {
+    fn drop(&mut self) {
+        let at = self.finished.get().unwrap_or_else(Instant::now);
+        let observed = at.saturating_duration_since(self.epoch).as_nanos() as u64;
+        let outcome = if self.finished.get().is_none() {
+            Outcome::Aborted
+        } else if crate::shutdown::requested() {
+            Outcome::Cancelled
+        } else {
+            Outcome::Unresolved
+        };
+        for active in &mut self.active {
+            for (_, mut record) in active.drain() {
+                record.observed = observed;
+                record.outcome = outcome;
+                // No completion took place: leave end/latency null.
+                self.data.push(record);
+            }
+        }
+        if let Some((config, next, due)) = self.queued.get() {
+            for index in next..due {
+                let slot = u128::from(index) * config.workers as u128 + config.worker as u128;
+                let scheduled = (slot * 1_000_000_000 / u128::from(config.rate)) as u64;
+                self.data.push(Record {
+                    id: self.next,
+                    connection: MISSING,
+                    stream: MISSING,
+                    generation: MISSING,
+                    scheduled,
+                    admitted: MISSING,
+                    start: MISSING,
+                    end: MISSING,
+                    observed,
+                    status: 0,
+                    outcome: Outcome::Queued,
+                });
+                self.next += 1;
+            }
+        }
+        *self.slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(std::mem::take(&mut self.data));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    #[test]
+    fn unwinding_or_early_error_retains_pending_attempts_without_fabricating_completion() {
+        let slot = Arc::new(Mutex::new(None));
+        let epoch = Instant::now();
+        {
+            let mut pace = Traced::new(rate::Unlimited, epoch, slot.clone(), 1);
+            pace.claim(0, 7);
+            pace.trace_start(0, 7, Instant::now(), 2);
+            pace.trace_status(0, 7, 200);
+            // No finish(): the same Drop path runs on worker errors/unwind.
+        }
+        let data = slot.lock().unwrap().take().unwrap();
+        let r = &data.chunks[0][0];
+        assert_eq!(r.outcome, Outcome::Aborted);
+        assert_eq!(r.end, MISSING);
+        assert_ne!(r.start, MISSING);
+        assert!(r.observed >= r.start);
+        assert_eq!(r.generation, 2);
+        assert_eq!(r.status, 200);
+    }
+
+    #[test]
+    fn rejected_attempt_can_reuse_a_stream_id_without_reusing_request_identity() {
+        let slot = Arc::new(Mutex::new(None));
+        let epoch = Instant::now();
+        let mut stats = Stats::default();
+        {
+            let mut pace = Traced::new(rate::Unlimited, epoch, slot.clone(), 1);
+            pace.claim(0, 1);
+            pace.trace_start(0, 1, Instant::now(), 0);
+            pace.trace_failure(0, 1, Outcome::Rejected);
+            pace.discard(0, 1); // Repeated retirement must not duplicate a row.
+            pace.claim(0, 1);
+            pace.trace_start(0, 1, Instant::now(), 1);
+            pace.record(&mut stats, 200, Instant::now(), 0, 1);
+            pace.discard(0, 1);
+            pace.finish(&mut stats);
+        }
+        let data = slot.lock().unwrap().take().unwrap();
+        let rows = &data.chunks[0];
+        assert_eq!(rows.len(), 2);
+        assert_eq!((rows[0].id, rows[1].id), (0, 1));
+        assert_eq!(rows[0].outcome, Outcome::Rejected);
+        assert_eq!(rows[1].outcome, Outcome::Success);
+    }
+
+    #[test]
+    fn parquet_write_errors_are_returned() {
+        let path = std::env::temp_dir().join(format!("shb-trace-readonly-{}", std::process::id()));
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .unwrap();
+        drop(file);
+        let output = Output {
+            file: File::open(&path).unwrap(),
+            slots: vec![],
+        };
+        let args = Args::parse_from(["shb", "http://127.0.0.1/"]);
+        assert!(
+            output
+                .write(&args, SystemTime::now(), Duration::ZERO, true)
+                .is_err()
+        );
+        std::fs::remove_file(path).unwrap();
+    }
+}

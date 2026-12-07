@@ -338,6 +338,74 @@ It does not allocate rate queues, read a rate clock, or add timestamps to
 connection/stream objects. See [the validation notes](benchmarks/RATE.md) for
 correctness coverage and unrestricted-mode measurements.
 
+### Request traces
+
+Use `--request-trace FILE` to save individual request attempts directly to
+Parquet for debugging:
+
+```sh
+shb -n 100000 -c 50 --request-trace requests.parquet http://localhost:8080/
+shb --http2 -R 10000 -z 10s --latency-from scheduled \
+  --request-trace scheduled.parquet http://localhost:8080/
+```
+
+Each worker stores records in memory in chunks of 8,192 records. There is no
+writer thread, compression, file writing, or cross-worker record transfer in
+the request loop. After all workers stop, shb writes Snappy-compressed Parquet;
+this writing time is excluded from the reported benchmark duration. The
+in-memory recording overhead is part of the measurement. Without this option,
+separate worker instantiations compile the trace callbacks away: there is no
+trace allocation, index lookup, or extra trace clock read per request.
+
+Records use **80 bytes per attempt**, plus chunk slack and the live-request
+index, in addition to ordinary benchmark statistics. One million records take
+about 80 MB before those additions. Memory grows with the entire run, including
+queued rate arrivals at exit. The output path must not already exist. Normal
+Ctrl-C also writes a trace; an abrupt kill or memory exhaustion cannot preserve
+an in-memory history. File-writing errors fail the command.
+
+| Column | Meaning |
+|---|---|
+| `worker_id`, `request_id` | Together identify one attempt; retries get new IDs |
+| `connection_slot`, `connection_generation`, `stream_id` | Worker-local socket slot, its generation when the request starts, and HTTP/2/3 stream ID (0 for HTTP/1) |
+| `scheduled_ns` | Planned arrival, or null without `--rate` |
+| `admitted_ns` | When shb assigns the attempt to a connection/stream |
+| `start_ns` | The existing latency start: H1 request bytes prepared for socket submission after TLS; H2/H3 stream request queued after handshake |
+| `end_ns` | Completion or terminal failure decision; null for unfinished work |
+| `observed_ns` | When completion/failure was recorded, or when unfinished work was observed at shutdown |
+| `latency_ns` | `end_ns - start_ns`, when both exist |
+| `scheduled_latency_ns` | `end_ns - scheduled_ns`, when both exist |
+| `queue_ns` | `start_ns - scheduled_ns`, when both exist |
+| `status` | HTTP status if observed |
+| `outcome` | `success`, `error`, `timeout`, `connect_error`, `reset`, `rejected`, `unresolved`, `cancelled`, `aborted`, or `queued` |
+
+Times are unsigned integer nanoseconds relative to the shared monotonic
+benchmark epoch. Parquet metadata stores the format version, an approximate
+Unix-time anchor for that epoch, elapsed time, protocol, rate and worker count.
+The start timestamp is an application event, **not a hardware packet-send
+timestamp**. `queue_ns` includes delays between admission and that start, so
+it can exceed the aggregate report's admission-only `queueDelaySeconds`.
+Both latency origins are saved regardless of `--latency-from`.
+
+A connection failure before a request starts has null `start_ns`/`latency_ns`.
+Queued arrivals have no connection, start or end; future arrivals not yet due
+at shutdown are not emitted. Unfinished requests have null end/latency, so
+they cannot accidentally look like completed responses. Rejected attempts
+that the unlimited mode retries remain separate rows, even though the summary
+counts the eventual budget outcome. Records are grouped by worker and completion
+order, not globally sorted; sort by timestamps when comparing workers.
+
+For example, inspect slow successful requests with DuckDB:
+
+```sql
+SELECT worker_id, request_id, start_ns, end_ns,
+       latency_ns / 1e6 AS latency_ms, queue_ns / 1e6 AS queue_ms
+FROM read_parquet('requests.parquet')
+WHERE outcome = 'success'
+ORDER BY latency_ns DESC
+LIMIT 20;
+```
+
 ### Batching
 
 A worker waits for several completions at a time rather than one, so that one
