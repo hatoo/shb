@@ -1,6 +1,5 @@
 use crate::clock::Instant;
 
-#[path = "stats/latencies.rs"]
 mod latencies;
 use latencies::LatencySamples;
 

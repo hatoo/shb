@@ -7,18 +7,15 @@ use std::os::fd::{FromRawFd, RawFd};
 use std::time::Duration;
 
 #[cfg(test)]
-#[path = "http1/header_tests.rs"]
 mod header_tests;
 
 #[cfg(test)]
 mod trailer_tests;
 
 #[cfg(test)]
-#[path = "http1/idle_tests.rs"]
 mod idle_tests;
 
 #[cfg(test)]
-#[path = "http1/lifetime_tests.rs"]
 mod lifetime_tests;
 
 use crate::clock::Instant;
