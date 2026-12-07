@@ -27,7 +27,7 @@ use anyhow::{Context, Result, bail};
 use io_uring::{Submitter, cqueue, squeue, types};
 
 use self::parse::Parser;
-use crate::budget::Budget;
+use crate::budget::{Budget, Counted, RunBudget, Timed};
 use crate::buf_ring::BufRing;
 use crate::rate::{Pacer, Unlimited};
 use crate::stats::Stats;
@@ -419,8 +419,8 @@ pub fn run_worker(
     )
 }
 
-// Keep both specializations out of the thread-entry dispatcher: the large
-// rate worker must not affect the unrestricted loop's stack/register allocation.
+// Resolve pacing first: even duration-based rate schedules have an exact
+// arrival count. Select the concrete budget once, before entering the worker.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub fn run_worker_paced<P: Pacer>(
@@ -430,9 +430,43 @@ pub fn run_worker_paced<P: Pacer>(
     budget: Budget,
     connect_timeout: Duration,
     timeout: Option<Duration>,
+    pace: P,
+) -> Result<Stats> {
+    match pace.budget(budget) {
+        Budget::Requests(n) => run_worker_with_budget(
+            target,
+            tls_setup,
+            connections,
+            Counted(n),
+            connect_timeout,
+            timeout,
+            pace,
+        ),
+        Budget::Duration(d) => run_worker_with_budget(
+            target,
+            tls_setup,
+            connections,
+            Timed(d),
+            connect_timeout,
+            timeout,
+            pace,
+        ),
+    }
+}
+
+// Keep each budget/pacer specialization out of the dispatcher so their
+// event loops have independent stack/register allocation.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn run_worker_with_budget<P: Pacer, B: RunBudget>(
+    target: &Target,
+    tls_setup: Option<&TlsSetup>,
+    connections: usize,
+    budget: B,
+    connect_timeout: Duration,
+    timeout: Option<Duration>,
     mut pace: P,
 ) -> Result<Stats> {
-    let budget = pace.budget(budget);
     if connections == 0 || budget.is_empty() {
         let mut stats = Stats::default();
         pace.finish(&mut stats);
