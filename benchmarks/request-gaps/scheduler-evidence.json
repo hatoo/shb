@@ -1,0 +1,146 @@
+{
+  "sampled": [
+    {
+      "file": "diagnostics/perf-full/h1-perf-baseline-10000.parquet",
+      "worker_tid": 1749670,
+      "clock_offset_ns": 1796168237937182081,
+      "epoch_unix_ns": 1796626192141281910,
+      "gaps": [
+        {
+          "from_ns": 3043830259,
+          "to_ns": 3049016980,
+          "gap_ns": 5186721,
+          "switches": [
+            [
+              3043866021,
+              3048998568,
+              false
+            ]
+          ],
+          "samples": []
+        }
+      ]
+    },
+    {
+      "file": "diagnostics/perf-full/h1-perf-candidate-10000.parquet",
+      "worker_tid": 1749738,
+      "clock_offset_ns": 1796168237937183123,
+      "epoch_unix_ns": 1796626202580601219,
+      "gaps": []
+    },
+    {
+      "file": "diagnostics/perf-full/h1-perf-candidate-None.parquet",
+      "worker_tid": 1749779,
+      "clock_offset_ns": 1796168237937182853,
+      "epoch_unix_ns": 1796626207683184080,
+      "gaps": []
+    },
+    {
+      "file": "diagnostics/perf-full/h1-perf-baseline-None.parquet",
+      "worker_tid": 1749679,
+      "clock_offset_ns": 1796168237937182996,
+      "epoch_unix_ns": 1796626197259884929,
+      "gaps": [
+        {
+          "from_ns": 4327446551,
+          "to_ns": 4328495682,
+          "gap_ns": 1049131,
+          "switches": [],
+          "samples": []
+        },
+        {
+          "from_ns": 4212377580,
+          "to_ns": 4213414260,
+          "gap_ns": 1036680,
+          "switches": [],
+          "samples": []
+        },
+        {
+          "from_ns": 3457991951,
+          "to_ns": 3459026250,
+          "gap_ns": 1034299,
+          "switches": [],
+          "samples": []
+        },
+        {
+          "from_ns": 3893223485,
+          "to_ns": 3894252464,
+          "gap_ns": 1028979,
+          "switches": [],
+          "samples": []
+        }
+      ]
+    }
+  ],
+  "context_only": [
+    {
+      "file": "diagnostics/perf-context/h1-context-candidate-None-0.parquet",
+      "worker_tid": 1750399,
+      "clock_offset_ns": 1796168237930647908,
+      "epoch_unix_ns": 1796626342052283704,
+      "gaps": []
+    },
+    {
+      "file": "diagnostics/perf-context/h1-context-candidate-10000-0.parquet",
+      "worker_tid": 1750389,
+      "clock_offset_ns": 1796168237930647166,
+      "epoch_unix_ns": 1796626336944324239,
+      "gaps": [
+        {
+          "from_ns": 1914307696,
+          "to_ns": 1917451042,
+          "gap_ns": 3143346,
+          "switches": [
+            [
+              1914361548,
+              1917442059,
+              false
+            ]
+          ],
+          "samples": []
+        }
+      ]
+    },
+    {
+      "file": "diagnostics/perf-context/h1-context-candidate-10000-1.parquet",
+      "worker_tid": 1750402,
+      "clock_offset_ns": 1796168237930647682,
+      "epoch_unix_ns": 1796626347428793468,
+      "gaps": [
+        {
+          "from_ns": 2918226552,
+          "to_ns": 2922427590,
+          "gap_ns": 4201038,
+          "switches": [
+            [
+              2918327793,
+              2922415120,
+              false
+            ]
+          ],
+          "samples": []
+        },
+        {
+          "from_ns": 678128746,
+          "to_ns": 681003716,
+          "gap_ns": 2874970,
+          "switches": [
+            [
+              678231978,
+              680993210,
+              false
+            ]
+          ],
+          "samples": []
+        }
+      ]
+    },
+    {
+      "file": "diagnostics/perf-context/h1-context-candidate-None-1.parquet",
+      "worker_tid": 1750405,
+      "clock_offset_ns": 1796168237930647832,
+      "epoch_unix_ns": 1796626352528469787,
+      "gaps": []
+    }
+  ]
+}

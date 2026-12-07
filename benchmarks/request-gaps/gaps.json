@@ -1,0 +1,812 @@
+[
+  {
+    "file": "diagnostics/comparison/h1-paced-baseline-0.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 100000.0,
+    "gaps_count": 44999,
+    "max_gap_ns": 1990339,
+    "gap_quantiles_ns": [
+      96156.0,
+      216125.19999999995,
+      333565.36000000045
+    ],
+    "over_1ms": 3,
+    "over_10ms": 0,
+    "over_50ms": 0,
+    "max_queue_ns": 1914384,
+    "queue_quantiles_ns": [
+      146402.9600000006,
+      305523.3049999818
+    ],
+    "max_admit_to_start_ns": 224166,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 3,
+    "long_gaps_at_chunk_boundary": 1
+  },
+  {
+    "file": "diagnostics/comparison/h1-paced-baseline-1.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 100000.0,
+    "gaps_count": 44999,
+    "max_gap_ns": 1265880,
+    "gap_quantiles_ns": [
+      97487.0,
+      187154.37999999995,
+      377921.22000000085
+    ],
+    "over_1ms": 3,
+    "over_10ms": 0,
+    "over_50ms": 0,
+    "max_queue_ns": 2079584,
+    "queue_quantiles_ns": [
+      158356.06,
+      829162.6689999633
+    ],
+    "max_admit_to_start_ns": 328823,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 3,
+    "long_gaps_at_chunk_boundary": 1
+  },
+  {
+    "file": "diagnostics/comparison/h1-paced-baseline-2.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 100000.0,
+    "gaps_count": 44999,
+    "max_gap_ns": 3882153,
+    "gap_quantiles_ns": [
+      97397.0,
+      153411.79999999987,
+      312357.858000001
+    ],
+    "over_1ms": 3,
+    "over_10ms": 0,
+    "over_50ms": 0,
+    "max_queue_ns": 3806701,
+    "queue_quantiles_ns": [
+      97202.14000000023,
+      685313.0919999928
+    ],
+    "max_admit_to_start_ns": 40733,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 3,
+    "long_gaps_at_chunk_boundary": 1
+  },
+  {
+    "file": "diagnostics/comparison/h1-paced-candidate-0.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 100000.0,
+    "gaps_count": 44999,
+    "max_gap_ns": 6447544,
+    "gap_quantiles_ns": [
+      97777.0,
+      146241.97999999984,
+      238828.78200000056
+    ],
+    "over_1ms": 1,
+    "over_10ms": 0,
+    "over_50ms": 0,
+    "max_queue_ns": 6348261,
+    "queue_quantiles_ns": [
+      76377.08000000002,
+      2379480.568999682
+    ],
+    "max_admit_to_start_ns": 106387,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 1,
+    "long_gaps_at_chunk_boundary": 0
+  },
+  {
+    "file": "diagnostics/comparison/h1-paced-candidate-1.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 100000.0,
+    "gaps_count": 44999,
+    "max_gap_ns": 4162405,
+    "gap_quantiles_ns": [
+      96067.0,
+      148191.61999999973,
+      249009.71800000034
+    ],
+    "over_1ms": 1,
+    "over_10ms": 0,
+    "over_50ms": 0,
+    "max_queue_ns": 4094190,
+    "queue_quantiles_ns": [
+      74552.33000000028,
+      581793.60999973
+    ],
+    "max_admit_to_start_ns": 62084,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 1,
+    "long_gaps_at_chunk_boundary": 0
+  },
+  {
+    "file": "diagnostics/comparison/h1-paced-candidate-2.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 100000.0,
+    "gaps_count": 44999,
+    "max_gap_ns": 7575768,
+    "gap_quantiles_ns": [
+      99617.0,
+      144150.19999999995,
+      237869.8580000004
+    ],
+    "over_1ms": 1,
+    "over_10ms": 0,
+    "over_50ms": 0,
+    "max_queue_ns": 7501513,
+    "queue_quantiles_ns": [
+      81804.83000000016,
+      3631409.308999683
+    ],
+    "max_admit_to_start_ns": 68805,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 1,
+    "long_gaps_at_chunk_boundary": 0
+  },
+  {
+    "file": "diagnostics/comparison/h1-unlimited-baseline-0.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 0,
+    "gaps_count": 467925,
+    "max_gap_ns": 1296687,
+    "gap_quantiles_ns": [
+      6550.0,
+      63751.60000000009,
+      182281.88000000012
+    ],
+    "over_1ms": 16,
+    "over_10ms": 0,
+    "over_50ms": 0,
+    "max_queue_ns": null,
+    "queue_quantiles_ns": null,
+    "max_admit_to_start_ns": 233566,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 16,
+    "long_gaps_at_chunk_boundary": 8
+  },
+  {
+    "file": "diagnostics/comparison/h1-unlimited-baseline-1.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 0,
+    "gaps_count": 452321,
+    "max_gap_ns": 1381809,
+    "gap_quantiles_ns": [
+      6520.0,
+      68514.79999999999,
+      231798.9999999979
+    ],
+    "over_1ms": 14,
+    "over_10ms": 0,
+    "over_50ms": 0,
+    "max_queue_ns": null,
+    "queue_quantiles_ns": null,
+    "max_admit_to_start_ns": 139519,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 14,
+    "long_gaps_at_chunk_boundary": 8
+  },
+  {
+    "file": "diagnostics/comparison/h1-unlimited-baseline-2.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 0,
+    "gaps_count": 481298,
+    "max_gap_ns": 1745569,
+    "gap_quantiles_ns": [
+      6320.0,
+      58484.2999999997,
+      217444.89699999592
+    ],
+    "over_1ms": 24,
+    "over_10ms": 0,
+    "over_50ms": 0,
+    "max_queue_ns": null,
+    "queue_quantiles_ns": null,
+    "max_admit_to_start_ns": 195583,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 24,
+    "long_gaps_at_chunk_boundary": 12
+  },
+  {
+    "file": "diagnostics/comparison/h1-unlimited-candidate-0.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 0,
+    "gaps_count": 481796,
+    "max_gap_ns": 14689821,
+    "gap_quantiles_ns": [
+      6250.0,
+      64004.49999999988,
+      126970.84500000015
+    ],
+    "over_1ms": 1,
+    "over_10ms": 1,
+    "over_50ms": 0,
+    "max_queue_ns": null,
+    "queue_quantiles_ns": null,
+    "max_admit_to_start_ns": 61465,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 1,
+    "long_gaps_at_chunk_boundary": 0
+  },
+  {
+    "file": "diagnostics/comparison/h1-unlimited-candidate-1.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 0,
+    "gaps_count": 479407,
+    "max_gap_ns": 386808,
+    "gap_quantiles_ns": [
+      6480.0,
+      63831.00000000012,
+      111508.29399999912
+    ],
+    "over_1ms": 0,
+    "over_10ms": 0,
+    "over_50ms": 0,
+    "max_queue_ns": null,
+    "queue_quantiles_ns": null,
+    "max_admit_to_start_ns": 55704,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 0,
+    "long_gaps_at_chunk_boundary": 0
+  },
+  {
+    "file": "diagnostics/comparison/h1-unlimited-candidate-2.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 0,
+    "gaps_count": 467935,
+    "max_gap_ns": 19879248,
+    "gap_quantiles_ns": [
+      6711.0,
+      67430.93999999977,
+      125890.91399999976
+    ],
+    "over_1ms": 1,
+    "over_10ms": 1,
+    "over_50ms": 0,
+    "max_queue_ns": null,
+    "queue_quantiles_ns": null,
+    "max_admit_to_start_ns": 82755,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 1,
+    "long_gaps_at_chunk_boundary": 0
+  },
+  {
+    "file": "diagnostics/comparison/h2-paced-baseline-0.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 100000.0,
+    "gaps_count": 44999,
+    "max_gap_ns": 4140048,
+    "gap_quantiles_ns": [
+      98576.0,
+      618293.22,
+      769375.9600000004
+    ],
+    "over_1ms": 6,
+    "over_10ms": 0,
+    "over_50ms": 0,
+    "max_queue_ns": 4100135,
+    "queue_quantiles_ns": [
+      595452.6700000002,
+      871108.9139999831
+    ],
+    "max_admit_to_start_ns": 55093,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 6,
+    "long_gaps_at_chunk_boundary": 1
+  },
+  {
+    "file": "diagnostics/comparison/h2-paced-baseline-1.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 100000.0,
+    "gaps_count": 45000,
+    "max_gap_ns": 1057423,
+    "gap_quantiles_ns": [
+      99837.0,
+      592061.2000000001,
+      727741.6299999944
+    ],
+    "over_1ms": 2,
+    "over_10ms": 0,
+    "over_50ms": 0,
+    "max_queue_ns": 995700,
+    "queue_quantiles_ns": [
+      571080.0,
+      693855.0
+    ],
+    "max_admit_to_start_ns": 121408,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 2,
+    "long_gaps_at_chunk_boundary": 1
+  },
+  {
+    "file": "diagnostics/comparison/h2-paced-baseline-2.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 100000.0,
+    "gaps_count": 45000,
+    "max_gap_ns": 4126438,
+    "gap_quantiles_ns": [
+      99727.0,
+      604974.5900000003,
+      767999.250999982
+    ],
+    "over_1ms": 2,
+    "over_10ms": 0,
+    "over_50ms": 0,
+    "max_queue_ns": 4062659,
+    "queue_quantiles_ns": [
+      585016.0,
+      1141226.0
+    ],
+    "max_admit_to_start_ns": 27831,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 2,
+    "long_gaps_at_chunk_boundary": 0
+  },
+  {
+    "file": "diagnostics/comparison/h2-paced-candidate-0.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 100000.0,
+    "gaps_count": 45004,
+    "max_gap_ns": 8354740,
+    "gap_quantiles_ns": [
+      99617.0,
+      612819.6700000002,
+      818465.7770000022
+    ],
+    "over_1ms": 2,
+    "over_10ms": 0,
+    "over_50ms": 0,
+    "max_queue_ns": 8269907,
+    "queue_quantiles_ns": [
+      613207.0799999998,
+      3811132.2399999187
+    ],
+    "max_admit_to_start_ns": 74046,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 2,
+    "long_gaps_at_chunk_boundary": 0
+  },
+  {
+    "file": "diagnostics/comparison/h2-paced-candidate-1.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 100000.0,
+    "gaps_count": 44999,
+    "max_gap_ns": 923516,
+    "gap_quantiles_ns": [
+      99637.0,
+      601764.7599999998,
+      708332.2000000004
+    ],
+    "over_1ms": 0,
+    "over_10ms": 0,
+    "over_50ms": 0,
+    "max_queue_ns": 879670,
+    "queue_quantiles_ns": [
+      575836.01,
+      673507.9879999966
+    ],
+    "max_admit_to_start_ns": 14381,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 0,
+    "long_gaps_at_chunk_boundary": 0
+  },
+  {
+    "file": "diagnostics/comparison/h2-paced-candidate-2.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 100000.0,
+    "gaps_count": 44999,
+    "max_gap_ns": 8775869,
+    "gap_quantiles_ns": [
+      99687.0,
+      612264.5999999997,
+      802487.5020000003
+    ],
+    "over_1ms": 3,
+    "over_10ms": 0,
+    "over_50ms": 0,
+    "max_queue_ns": 8712578,
+    "queue_quantiles_ns": [
+      619061.7100000002,
+      4264121.819999658
+    ],
+    "max_admit_to_start_ns": 140800,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 3,
+    "long_gaps_at_chunk_boundary": 0
+  },
+  {
+    "file": "diagnostics/comparison/h2-unlimited-baseline-0.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 0,
+    "gaps_count": 378353,
+    "max_gap_ns": 1042352,
+    "gap_quantiles_ns": [
+      140.0,
+      595490.48,
+      642685.8399999989
+    ],
+    "over_1ms": 5,
+    "over_10ms": 0,
+    "over_50ms": 0,
+    "max_queue_ns": null,
+    "queue_quantiles_ns": null,
+    "max_admit_to_start_ns": 40283,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 5,
+    "long_gaps_at_chunk_boundary": 2
+  },
+  {
+    "file": "diagnostics/comparison/h2-unlimited-baseline-1.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 0,
+    "gaps_count": 381070,
+    "max_gap_ns": 1564219,
+    "gap_quantiles_ns": [
+      140.0,
+      596731.0,
+      646922.9989999995
+    ],
+    "over_1ms": 11,
+    "over_10ms": 0,
+    "over_50ms": 0,
+    "max_queue_ns": null,
+    "queue_quantiles_ns": null,
+    "max_admit_to_start_ns": 87136,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 11,
+    "long_gaps_at_chunk_boundary": 6
+  },
+  {
+    "file": "diagnostics/comparison/h2-unlimited-baseline-2.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 0,
+    "gaps_count": 384253,
+    "max_gap_ns": 1620965,
+    "gap_quantiles_ns": [
+      160.0,
+      603931.5999999996,
+      654635.9200000009
+    ],
+    "over_1ms": 15,
+    "over_10ms": 0,
+    "over_50ms": 0,
+    "max_queue_ns": null,
+    "queue_quantiles_ns": null,
+    "max_admit_to_start_ns": 51254,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 15,
+    "long_gaps_at_chunk_boundary": 9
+  },
+  {
+    "file": "diagnostics/comparison/h2-unlimited-candidate-0.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 0,
+    "gaps_count": 386876,
+    "max_gap_ns": 14178215,
+    "gap_quantiles_ns": [
+      140.0,
+      597323.5,
+      647634.0
+    ],
+    "over_1ms": 1,
+    "over_10ms": 1,
+    "over_50ms": 0,
+    "max_queue_ns": null,
+    "queue_quantiles_ns": null,
+    "max_admit_to_start_ns": 57633,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 1,
+    "long_gaps_at_chunk_boundary": 0
+  },
+  {
+    "file": "diagnostics/comparison/h2-unlimited-candidate-1.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 0,
+    "gaps_count": 384624,
+    "max_gap_ns": 9280306,
+    "gap_quantiles_ns": [
+      140.0,
+      602399.7000000002,
+      652959.3929999998
+    ],
+    "over_1ms": 1,
+    "over_10ms": 0,
+    "over_50ms": 0,
+    "max_queue_ns": null,
+    "queue_quantiles_ns": null,
+    "max_admit_to_start_ns": 190523,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 1,
+    "long_gaps_at_chunk_boundary": 0
+  },
+  {
+    "file": "diagnostics/comparison/h2-unlimited-candidate-2.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 0,
+    "gaps_count": 388069,
+    "max_gap_ns": 12225707,
+    "gap_quantiles_ns": [
+      150.0,
+      605818.4000000001,
+      671459.8799999974
+    ],
+    "over_1ms": 1,
+    "over_10ms": 1,
+    "over_50ms": 0,
+    "max_queue_ns": null,
+    "queue_quantiles_ns": null,
+    "max_admit_to_start_ns": 111198,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 1,
+    "long_gaps_at_chunk_boundary": 0
+  },
+  {
+    "file": "diagnostics/comparison/h3-paced-baseline-0.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 100000.0,
+    "gaps_count": 44999,
+    "max_gap_ns": 1093077,
+    "gap_quantiles_ns": [
+      98357.0,
+      157952.17999999996,
+      282370.32000000007
+    ],
+    "over_1ms": 2,
+    "over_10ms": 0,
+    "over_50ms": 0,
+    "max_queue_ns": 998414,
+    "queue_quantiles_ns": [
+      94104.72000000096,
+      224393.2609999888
+    ],
+    "max_admit_to_start_ns": 155201,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 2,
+    "long_gaps_at_chunk_boundary": 1
+  },
+  {
+    "file": "diagnostics/comparison/h3-paced-baseline-1.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 100000.0,
+    "gaps_count": 44999,
+    "max_gap_ns": 1088485,
+    "gap_quantiles_ns": [
+      99897.0,
+      149031.77999999988,
+      277531.2820000005
+    ],
+    "over_1ms": 2,
+    "over_10ms": 0,
+    "over_50ms": 0,
+    "max_queue_ns": 1027810,
+    "queue_quantiles_ns": [
+      85173.84000000017,
+      230297.3119999749
+    ],
+    "max_admit_to_start_ns": 22062,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 2,
+    "long_gaps_at_chunk_boundary": 1
+  },
+  {
+    "file": "diagnostics/comparison/h3-paced-baseline-2.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 100000.0,
+    "gaps_count": 44999,
+    "max_gap_ns": 4863891,
+    "gap_quantiles_ns": [
+      98026.0,
+      153702.79999999955,
+      263549.6600000003
+    ],
+    "over_1ms": 1,
+    "over_10ms": 0,
+    "over_50ms": 0,
+    "max_queue_ns": 4805957,
+    "queue_quantiles_ns": [
+      90861.68000000014,
+      428425.979999976
+    ],
+    "max_admit_to_start_ns": 74125,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 1,
+    "long_gaps_at_chunk_boundary": 0
+  },
+  {
+    "file": "diagnostics/comparison/h3-paced-candidate-0.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 100000.0,
+    "gaps_count": 44999,
+    "max_gap_ns": 8312943,
+    "gap_quantiles_ns": [
+      98927.0,
+      166996.79999999906,
+      279389.92000000016
+    ],
+    "over_1ms": 1,
+    "over_10ms": 0,
+    "over_50ms": 0,
+    "max_queue_ns": 8241468,
+    "queue_quantiles_ns": [
+      118631.4800000001,
+      3763448.839999657
+    ],
+    "max_admit_to_start_ns": 17871,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 1,
+    "long_gaps_at_chunk_boundary": 0
+  },
+  {
+    "file": "diagnostics/comparison/h3-paced-candidate-1.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 100000.0,
+    "gaps_count": 44999,
+    "max_gap_ns": 4053331,
+    "gap_quantiles_ns": [
+      98617.0,
+      159911.2199999998,
+      290040.22000000003
+    ],
+    "over_1ms": 2,
+    "over_10ms": 0,
+    "over_50ms": 0,
+    "max_queue_ns": 3995166,
+    "queue_quantiles_ns": [
+      109107.9700000002,
+      717326.8819997944
+    ],
+    "max_admit_to_start_ns": 130469,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 2,
+    "long_gaps_at_chunk_boundary": 0
+  },
+  {
+    "file": "diagnostics/comparison/h3-paced-candidate-2.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 100000.0,
+    "gaps_count": 44999,
+    "max_gap_ns": 7946583,
+    "gap_quantiles_ns": [
+      98227.0,
+      143181.59999999974,
+      244067.02000000206
+    ],
+    "over_1ms": 1,
+    "over_10ms": 0,
+    "over_50ms": 0,
+    "max_queue_ns": 7872484,
+    "queue_quantiles_ns": [
+      76487.22000000004,
+      3408065.8299996573
+    ],
+    "max_admit_to_start_ns": 13161,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 1,
+    "long_gaps_at_chunk_boundary": 0
+  },
+  {
+    "file": "diagnostics/comparison/h3-unlimited-baseline-0.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 0,
+    "gaps_count": 820364,
+    "max_gap_ns": 1126027,
+    "gap_quantiles_ns": [
+      100.0,
+      77495.0,
+      141815.1169999995
+    ],
+    "over_1ms": 38,
+    "over_10ms": 0,
+    "over_50ms": 0,
+    "max_queue_ns": null,
+    "queue_quantiles_ns": null,
+    "max_admit_to_start_ns": 52463,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 38,
+    "long_gaps_at_chunk_boundary": 24
+  },
+  {
+    "file": "diagnostics/comparison/h3-unlimited-baseline-1.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 0,
+    "gaps_count": 872643,
+    "max_gap_ns": 1354302,
+    "gap_quantiles_ns": [
+      100.0,
+      81485.0,
+      157789.6400000006
+    ],
+    "over_1ms": 41,
+    "over_10ms": 0,
+    "over_50ms": 0,
+    "max_queue_ns": null,
+    "queue_quantiles_ns": null,
+    "max_admit_to_start_ns": 224566,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 41,
+    "long_gaps_at_chunk_boundary": 25
+  },
+  {
+    "file": "diagnostics/comparison/h3-unlimited-baseline-2.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 0,
+    "gaps_count": 860653,
+    "max_gap_ns": 1557084,
+    "gap_quantiles_ns": [
+      100.0,
+      79695.0,
+      140766.95999999996
+    ],
+    "over_1ms": 40,
+    "over_10ms": 0,
+    "over_50ms": 0,
+    "max_queue_ns": null,
+    "queue_quantiles_ns": null,
+    "max_admit_to_start_ns": 187592,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 40,
+    "long_gaps_at_chunk_boundary": 24
+  },
+  {
+    "file": "diagnostics/comparison/h3-unlimited-candidate-0.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 0,
+    "gaps_count": 863889,
+    "max_gap_ns": 23788822,
+    "gap_quantiles_ns": [
+      100.0,
+      74095.0,
+      143353.3279999958
+    ],
+    "over_1ms": 1,
+    "over_10ms": 1,
+    "over_50ms": 0,
+    "max_queue_ns": null,
+    "queue_quantiles_ns": null,
+    "max_admit_to_start_ns": 181932,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 1,
+    "long_gaps_at_chunk_boundary": 0
+  },
+  {
+    "file": "diagnostics/comparison/h3-unlimited-candidate-1.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 0,
+    "gaps_count": 888601,
+    "max_gap_ns": 7332696,
+    "gap_quantiles_ns": [
+      100.0,
+      74884.0,
+      123218.00000000116
+    ],
+    "over_1ms": 1,
+    "over_10ms": 0,
+    "over_50ms": 0,
+    "max_queue_ns": null,
+    "queue_quantiles_ns": null,
+    "max_admit_to_start_ns": 49573,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 1,
+    "long_gaps_at_chunk_boundary": 0
+  },
+  {
+    "file": "diagnostics/comparison/h3-unlimited-candidate-2.parquet",
+    "steady_after_ns": 500000000,
+    "nominal_worker_interval_ns": 0,
+    "gaps_count": 932020,
+    "max_gap_ns": 26435810,
+    "gap_quantiles_ns": [
+      90.0,
+      87443.47999999952,
+      178830.689000002
+    ],
+    "over_1ms": 1,
+    "over_10ms": 1,
+    "over_50ms": 0,
+    "max_queue_ns": null,
+    "queue_quantiles_ns": null,
+    "max_admit_to_start_ns": 205093,
+    "detail_threshold_ns": 1000000,
+    "long_gap_count": 1,
+    "long_gaps_at_chunk_boundary": 0
+  }
+]

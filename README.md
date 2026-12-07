@@ -96,6 +96,11 @@ not notice, since it spends 96 % of its time in the kernel. On glibc it
 measures as no change in either direction. `cargo install shb
 --no-default-features` opts out and uses the platform's allocator.
 
+The mimalloc build uses `no_thp` to avoid requesting transparent huge pages on
+Linux. Huge-page allocation or promotion can otherwise introduce pauses while
+workers grow their latency samples or request traces. See the
+[request-gap measurements](benchmarks/request-gaps/README.md).
+
 ## Usage
 
 ```console

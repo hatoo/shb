@@ -25,7 +25,9 @@ io-uring = "0.7.17"
 libc = "0.2.191"
 memchr = "2.8.3"
 minstant = "0.1.7"
-mimalloc = { version = "0.1.52", default-features = false, optional = true }
+# Huge-page allocation/collapse can pause request workers while recording samples.
+# Keep mimalloc, but do not ask the kernel for transparent huge pages.
+mimalloc = { version = "0.1.52", default-features = false, features = ["no_thp"], optional = true }
 num_cpus = "1.17.0"
 parquet = { version = "60.2.0", default-features = false, features = ["snap"] }
 # Already linked through rustls; used directly only for the fixed AES-GCM that
