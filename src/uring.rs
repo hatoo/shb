@@ -69,6 +69,10 @@ fn make_socket(addr: &SocketAddr) -> Result<socket2::Socket> {
     Ok(socket)
 }
 
+/// Existing unpaced wait bound, retained to avoid changing its kernel wait path.
+/// Paced workers use deadline CQEs and shutdown notifications instead.
+pub const WAIT_TIMEOUT: Duration = Duration::from_millis(100);
+
 /// Largest batch of completions a single wait will hold out for
 ///
 /// Measured on loopback: 8 captures nearly all of the syscall saving, while 16
@@ -120,8 +124,8 @@ pub fn set_batch_size(completions: usize) {
 
 /// What a run asked for, if it asked, and if the kernel can hold out at all
 ///
-/// Without `min_wait_usec` a batch it cannot fill can block indefinitely.
-/// Fall back to waiting for a single event on those kernels.
+/// Without `min_wait_usec`, an unfilled batch waits for the unpaced polling
+/// bound or a paced deadline. Fall back to a single event on those kernels.
 fn batch_override() -> Option<usize> {
     if !MIN_TIMEOUT_OK.load(std::sync::atomic::Ordering::Relaxed) {
         return None;
@@ -150,8 +154,8 @@ const BATCH_SHARE: usize = 4;
 
 /// How many CQEs one io_uring_enter should wait for
 ///
-/// Without `min_wait_usec` support an unfilled batch could block indefinitely,
-/// so fall back to waking on the first completion.
+/// Without `min_wait_usec` support, an unfilled batch waits for the unpaced
+/// polling bound or a paced deadline. Fall back to the first completion.
 pub fn batch_size(connections: usize) -> usize {
     if let Some(n) = batch_override() {
         return n;

@@ -1068,13 +1068,15 @@ pub fn run_worker_paced<P: Pacer>(
     // Sends outliving their connection; before the ring for the same reason
     let mut retired: Vec<Retired> = Vec::new();
 
-    let mut wait_timer = uring::wait::Wait::default();
+    let mut wait_timer = P::ENABLED.then(uring::wait::Wait::default);
     let mut ring = uring::build_worker_ring(connections)?;
     // Kept alive so that enter can use the registered ring fd; submitter, sq
     // and cq are disjoint borrows, and the ring is not touched from here on
     let (submitter, mut sq, mut cq) = ring.split();
     let submitter = uring::register_worker(submitter, connections, &buf_ring)?;
-    wait_timer.subscribe(&submitter, &mut sq)?;
+    if let Some(timer) = &wait_timer {
+        timer.subscribe(&submitter, &mut sq)?;
+    }
 
     let mut stats = Stats::default();
     if let Some(n) = budget.expected_requests() {
@@ -1145,6 +1147,7 @@ pub fn run_worker_paced<P: Pacer>(
         }
 
         let mut deadline_to_wait = None;
+        let mut wait = uring::WAIT_TIMEOUT;
         for (conn_idx, conn) in conns.iter_mut().enumerate() {
             if let Some(deadline) = conn.closing {
                 // Waiting only for the send of its CONNECTION_CLOSE to come
@@ -1169,12 +1172,18 @@ pub fn run_worker_paced<P: Pacer>(
                     )?;
                     // A replacement may have armed its first handshake/PTO
                     // deadline without any receive to wake this worker.
-                    deadline_to_wait = uring::wait::earlier(
-                        deadline_to_wait,
-                        conn.quic.as_ref().and_then(Connection::poll_timeout),
-                    );
+                    if P::ENABLED {
+                        deadline_to_wait = uring::wait::earlier(
+                            deadline_to_wait,
+                            conn.quic.as_ref().and_then(Connection::poll_timeout),
+                        );
+                    }
                 } else {
-                    deadline_to_wait = uring::wait::earlier(deadline_to_wait, Some(deadline));
+                    if P::ENABLED {
+                        deadline_to_wait = uring::wait::earlier(deadline_to_wait, Some(deadline));
+                    } else {
+                        wait = wait.min(deadline - now);
+                    }
                 }
                 continue;
             }
@@ -1210,7 +1219,11 @@ pub fn run_worker_paced<P: Pacer>(
                         // alongside rate admission and request deadlines.
                         // Keep the absolute deadline so time spent servicing
                         // other connections does not postpone this timer.
-                        next_quic_deadline = Some(deadline);
+                        if P::ENABLED {
+                            next_quic_deadline = Some(deadline);
+                        } else {
+                            wait = wait.min(deadline - now);
+                        }
                         break;
                     }
                 }
@@ -1261,32 +1274,42 @@ pub fn run_worker_paced<P: Pacer>(
                 // Sending can move recovery deadlines; closing can replace
                 // them with a close grace deadline. Do not rely on a send
                 // completion arriving to make us inspect those changes.
-                next_quic_deadline = conn
-                    .closing
-                    .or_else(|| conn.quic.as_ref().and_then(Connection::poll_timeout));
+                if P::ENABLED {
+                    next_quic_deadline = conn
+                        .closing
+                        .or_else(|| conn.quic.as_ref().and_then(Connection::poll_timeout));
+                }
             }
-            deadline_to_wait = uring::wait::earlier(deadline_to_wait, next_quic_deadline);
+            if P::ENABLED {
+                deadline_to_wait = uring::wait::earlier(deadline_to_wait, next_quic_deadline);
+            }
         }
 
-        // Publish the tail of pushed SQEs before submitting
-        if let Some(limit) = timeout {
-            let request_deadline = conns
-                .iter()
-                .filter_map(|conn| {
-                    conn.streams
-                        .slot(0)
-                        .and_then(|oldest| oldest.start.checked_add(limit))
-                })
-                .min();
-            deadline_to_wait = uring::wait::earlier(deadline_to_wait, request_deadline);
+        // Pacing has its own compile-time wait path. Unlimited retains the
+        // original submission/wait behavior and never enters timer management.
+        if P::ENABLED {
+            if let Some(limit) = timeout {
+                let request_deadline = conns
+                    .iter()
+                    .filter_map(|conn| {
+                        conn.streams
+                            .slot(0)
+                            .and_then(|oldest| oldest.start.checked_add(limit))
+                    })
+                    .min();
+                deadline_to_wait = uring::wait::earlier(deadline_to_wait, request_deadline);
+            }
+            wait_timer.as_mut().unwrap().arm(
+                &submitter,
+                &mut sq,
+                uring::wait::earlier(deadline_to_wait, pace.deadline()),
+            )?;
+            sq.sync();
+            uring::wait::submit(&submitter, batch)?;
+        } else {
+            sq.sync();
+            uring::submit_and_wait_timeout(&submitter, wait, batch)?;
         }
-        wait_timer.arm(
-            &submitter,
-            &mut sq,
-            uring::wait::earlier(deadline_to_wait, pace.deadline()),
-        )?;
-        sq.sync();
-        uring::wait::submit(&submitter, batch)?;
 
         cq.sync();
 
@@ -1297,7 +1320,8 @@ pub fn run_worker_paced<P: Pacer>(
                 stop = true;
                 continue;
             }
-            if wait_timer.completion(ud, res)? {
+            if P::ENABLED && uring::wait::is_control(ud) {
+                wait_timer.as_mut().unwrap().completion(ud, res)?;
                 continue;
             }
             let (op, conn_idx, generation) = uring::decode_user_data(ud);

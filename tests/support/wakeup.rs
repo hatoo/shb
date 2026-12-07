@@ -1,4 +1,5 @@
-//! No periodic polling is available to rescue an idle worker after SIGINT.
+//! Paced workers have no periodic polling to rescue an idle wait after SIGINT.
+//! Also retain the existing shutdown behavior of unlimited workers.
 use super::*;
 use std::process::Stdio;
 use std::time::{Duration, Instant};

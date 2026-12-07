@@ -34,6 +34,9 @@ impl Wait {
 
     /// Call at most once between submissions. The allocation outlives the ring;
     /// the kernel copies this timespec when it consumes the SQE.
+    // Keep the absent-deadline path in the caller. Unlimited admission must
+    // not call the shared timer machinery just to discover there is no timer.
+    #[inline(always)]
     pub fn arm(
         &mut self,
         submitter: &Submitter<'_>,
@@ -43,6 +46,15 @@ impl Wait {
         let Some(deadline) = deadline else {
             return Ok(());
         };
+        self.arm_deadline(submitter, sq, deadline)
+    }
+
+    fn arm_deadline(
+        &mut self,
+        submitter: &Submitter<'_>,
+        sq: &mut squeue::SubmissionQueue<'_>,
+        deadline: Instant,
+    ) -> Result<()> {
         if self.armed.is_some_and(|old| old <= deadline) {
             return Ok(());
         }
@@ -73,7 +85,18 @@ impl Wait {
         Ok(())
     }
 
+    // Ordinary I/O must not call into timer/error handling on every CQE.
+    #[inline(always)]
     pub fn completion(&mut self, ud: u64, result: i32) -> Result<bool> {
+        if !matches!(ud, TIMER | UPDATE | SHUTDOWN) {
+            return Ok(false);
+        }
+        self.control_completion(ud, result)?;
+        Ok(true)
+    }
+
+    #[cold]
+    fn control_completion(&mut self, ud: u64, result: i32) -> Result<()> {
         match ud {
             TIMER => {
                 self.armed = None;
@@ -99,9 +122,9 @@ impl Wait {
                         .context("shutdown notification");
                 }
             }
-            _ => return Ok(false),
+            _ => unreachable!("control completion requires a control tag"),
         }
-        Ok(true)
+        Ok(())
     }
 }
 

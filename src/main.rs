@@ -271,7 +271,7 @@ fn main() -> Result<()> {
     )?;
 
     // Print the report even when interrupted with Ctrl-C: the handler sets a
-    // flag and wakes every worker, which returns its stats normally
+    // flag and wakes paced workers; unpaced workers retain bounded waits.
     shutdown::install();
 
     if args.http3 && !target.tls {

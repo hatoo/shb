@@ -1,0 +1,7 @@
+http1 Unlimited: no calls to uring::wait. Legacy wait is inlined for H1.
+   a5816:	ff 15 64 b3 1e 00    	call   *0x1eb364(%rip)        # 290b80 <syscall@GLIBC_2.2.5>
+http2 Unlimited: no calls to uring::wait. Legacy wait is inlined for H1.
+   abe97:	e8 94 8b 05 00       	call   104a30 <shb::uring::submit_and_wait_timeout>
+   ad492:	e8 99 75 05 00       	call   104a30 <shb::uring::submit_and_wait_timeout>
+http3 Unlimited: no calls to uring::wait. Legacy wait is inlined for H1.
+   b770b:	e8 20 d3 04 00       	call   104a30 <shb::uring::submit_and_wait_timeout>
