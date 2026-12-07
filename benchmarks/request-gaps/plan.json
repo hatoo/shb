@@ -1,0 +1,434 @@
+[
+  {
+    "label": "h1-paced-baseline-0",
+    "protocol": "h1",
+    "rate": 10000,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/baseline"
+  },
+  {
+    "label": "h1-paced-candidate-0",
+    "protocol": "h1",
+    "rate": 10000,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/candidate"
+  },
+  {
+    "label": "h1-unlimited-baseline-0",
+    "protocol": "h1",
+    "rate": null,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/baseline"
+  },
+  {
+    "label": "h1-unlimited-candidate-0",
+    "protocol": "h1",
+    "rate": null,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/candidate"
+  },
+  {
+    "label": "h1-off-baseline-0",
+    "protocol": "h1",
+    "rate": null,
+    "trace": false,
+    "seconds": 5,
+    "binary": "diagnostics/bin/baseline"
+  },
+  {
+    "label": "h1-off-candidate-0",
+    "protocol": "h1",
+    "rate": null,
+    "trace": false,
+    "seconds": 5,
+    "binary": "diagnostics/bin/candidate"
+  },
+  {
+    "label": "h1-paced-candidate-1",
+    "protocol": "h1",
+    "rate": 10000,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/candidate"
+  },
+  {
+    "label": "h1-paced-baseline-1",
+    "protocol": "h1",
+    "rate": 10000,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/baseline"
+  },
+  {
+    "label": "h1-unlimited-candidate-1",
+    "protocol": "h1",
+    "rate": null,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/candidate"
+  },
+  {
+    "label": "h1-unlimited-baseline-1",
+    "protocol": "h1",
+    "rate": null,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/baseline"
+  },
+  {
+    "label": "h1-off-candidate-1",
+    "protocol": "h1",
+    "rate": null,
+    "trace": false,
+    "seconds": 5,
+    "binary": "diagnostics/bin/candidate"
+  },
+  {
+    "label": "h1-off-baseline-1",
+    "protocol": "h1",
+    "rate": null,
+    "trace": false,
+    "seconds": 5,
+    "binary": "diagnostics/bin/baseline"
+  },
+  {
+    "label": "h1-paced-baseline-2",
+    "protocol": "h1",
+    "rate": 10000,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/baseline"
+  },
+  {
+    "label": "h1-paced-candidate-2",
+    "protocol": "h1",
+    "rate": 10000,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/candidate"
+  },
+  {
+    "label": "h1-unlimited-baseline-2",
+    "protocol": "h1",
+    "rate": null,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/baseline"
+  },
+  {
+    "label": "h1-unlimited-candidate-2",
+    "protocol": "h1",
+    "rate": null,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/candidate"
+  },
+  {
+    "label": "h1-off-baseline-2",
+    "protocol": "h1",
+    "rate": null,
+    "trace": false,
+    "seconds": 5,
+    "binary": "diagnostics/bin/baseline"
+  },
+  {
+    "label": "h1-off-candidate-2",
+    "protocol": "h1",
+    "rate": null,
+    "trace": false,
+    "seconds": 5,
+    "binary": "diagnostics/bin/candidate"
+  },
+  {
+    "label": "h2-paced-baseline-0",
+    "protocol": "h2",
+    "rate": 10000,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/baseline"
+  },
+  {
+    "label": "h2-paced-candidate-0",
+    "protocol": "h2",
+    "rate": 10000,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/candidate"
+  },
+  {
+    "label": "h2-unlimited-baseline-0",
+    "protocol": "h2",
+    "rate": null,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/baseline"
+  },
+  {
+    "label": "h2-unlimited-candidate-0",
+    "protocol": "h2",
+    "rate": null,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/candidate"
+  },
+  {
+    "label": "h2-off-baseline-0",
+    "protocol": "h2",
+    "rate": null,
+    "trace": false,
+    "seconds": 5,
+    "binary": "diagnostics/bin/baseline"
+  },
+  {
+    "label": "h2-off-candidate-0",
+    "protocol": "h2",
+    "rate": null,
+    "trace": false,
+    "seconds": 5,
+    "binary": "diagnostics/bin/candidate"
+  },
+  {
+    "label": "h2-paced-candidate-1",
+    "protocol": "h2",
+    "rate": 10000,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/candidate"
+  },
+  {
+    "label": "h2-paced-baseline-1",
+    "protocol": "h2",
+    "rate": 10000,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/baseline"
+  },
+  {
+    "label": "h2-unlimited-candidate-1",
+    "protocol": "h2",
+    "rate": null,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/candidate"
+  },
+  {
+    "label": "h2-unlimited-baseline-1",
+    "protocol": "h2",
+    "rate": null,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/baseline"
+  },
+  {
+    "label": "h2-off-candidate-1",
+    "protocol": "h2",
+    "rate": null,
+    "trace": false,
+    "seconds": 5,
+    "binary": "diagnostics/bin/candidate"
+  },
+  {
+    "label": "h2-off-baseline-1",
+    "protocol": "h2",
+    "rate": null,
+    "trace": false,
+    "seconds": 5,
+    "binary": "diagnostics/bin/baseline"
+  },
+  {
+    "label": "h2-paced-baseline-2",
+    "protocol": "h2",
+    "rate": 10000,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/baseline"
+  },
+  {
+    "label": "h2-paced-candidate-2",
+    "protocol": "h2",
+    "rate": 10000,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/candidate"
+  },
+  {
+    "label": "h2-unlimited-baseline-2",
+    "protocol": "h2",
+    "rate": null,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/baseline"
+  },
+  {
+    "label": "h2-unlimited-candidate-2",
+    "protocol": "h2",
+    "rate": null,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/candidate"
+  },
+  {
+    "label": "h2-off-baseline-2",
+    "protocol": "h2",
+    "rate": null,
+    "trace": false,
+    "seconds": 5,
+    "binary": "diagnostics/bin/baseline"
+  },
+  {
+    "label": "h2-off-candidate-2",
+    "protocol": "h2",
+    "rate": null,
+    "trace": false,
+    "seconds": 5,
+    "binary": "diagnostics/bin/candidate"
+  },
+  {
+    "label": "h3-paced-baseline-0",
+    "protocol": "h3",
+    "rate": 10000,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/baseline"
+  },
+  {
+    "label": "h3-paced-candidate-0",
+    "protocol": "h3",
+    "rate": 10000,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/candidate"
+  },
+  {
+    "label": "h3-unlimited-baseline-0",
+    "protocol": "h3",
+    "rate": null,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/baseline"
+  },
+  {
+    "label": "h3-unlimited-candidate-0",
+    "protocol": "h3",
+    "rate": null,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/candidate"
+  },
+  {
+    "label": "h3-off-baseline-0",
+    "protocol": "h3",
+    "rate": null,
+    "trace": false,
+    "seconds": 5,
+    "binary": "diagnostics/bin/baseline"
+  },
+  {
+    "label": "h3-off-candidate-0",
+    "protocol": "h3",
+    "rate": null,
+    "trace": false,
+    "seconds": 5,
+    "binary": "diagnostics/bin/candidate"
+  },
+  {
+    "label": "h3-paced-candidate-1",
+    "protocol": "h3",
+    "rate": 10000,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/candidate"
+  },
+  {
+    "label": "h3-paced-baseline-1",
+    "protocol": "h3",
+    "rate": 10000,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/baseline"
+  },
+  {
+    "label": "h3-unlimited-candidate-1",
+    "protocol": "h3",
+    "rate": null,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/candidate"
+  },
+  {
+    "label": "h3-unlimited-baseline-1",
+    "protocol": "h3",
+    "rate": null,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/baseline"
+  },
+  {
+    "label": "h3-off-candidate-1",
+    "protocol": "h3",
+    "rate": null,
+    "trace": false,
+    "seconds": 5,
+    "binary": "diagnostics/bin/candidate"
+  },
+  {
+    "label": "h3-off-baseline-1",
+    "protocol": "h3",
+    "rate": null,
+    "trace": false,
+    "seconds": 5,
+    "binary": "diagnostics/bin/baseline"
+  },
+  {
+    "label": "h3-paced-baseline-2",
+    "protocol": "h3",
+    "rate": 10000,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/baseline"
+  },
+  {
+    "label": "h3-paced-candidate-2",
+    "protocol": "h3",
+    "rate": 10000,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/candidate"
+  },
+  {
+    "label": "h3-unlimited-baseline-2",
+    "protocol": "h3",
+    "rate": null,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/baseline"
+  },
+  {
+    "label": "h3-unlimited-candidate-2",
+    "protocol": "h3",
+    "rate": null,
+    "trace": true,
+    "seconds": 5,
+    "binary": "diagnostics/bin/candidate"
+  },
+  {
+    "label": "h3-off-baseline-2",
+    "protocol": "h3",
+    "rate": null,
+    "trace": false,
+    "seconds": 5,
+    "binary": "diagnostics/bin/baseline"
+  },
+  {
+    "label": "h3-off-candidate-2",
+    "protocol": "h3",
+    "rate": null,
+    "trace": false,
+    "seconds": 5,
+    "binary": "diagnostics/bin/candidate"
+  }
+]

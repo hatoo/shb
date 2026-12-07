@@ -1,0 +1,10 @@
+{
+  "baseline_commit": "13ed2be7cbae250b9d120dccd800eef319880b5e",
+  "kernel": "Linux hatoo-Windows11 6.18.58.1-microsoft-standard-WSL2 #1 SMP PREEMPT_DYNAMIC Tue Oct 27 00:24:11 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux",
+  "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)\nbinary: rustc\ncommit-hash: 0ef1bc386059596dada8fb65b50425aab2ea637a\ncommit-date: 2026-11-09\nhost: x86_64-unknown-linux-gnu\nrelease: 1.100.0\nLLVM version: 23.1.5",
+  "build": "cargo build --release --locked",
+  "thp_enabled": "always [madvise] never",
+  "thp_defrag": "always defer defer+madvise [madvise] never",
+  "feature_diff": "diff --git a/Cargo.toml b/Cargo.toml\nindex cf399bf..e049f10 100644\n--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -25,7 +25,9 @@ io-uring = \"0.7.17\"\n libc = \"0.2.191\"\n memchr = \"2.8.3\"\n minstant = \"0.1.7\"\n-mimalloc = { version = \"0.1.52\", default-features = false, optional = true }\n+# Huge-page allocation/collapse can pause request workers while recording samples.\n+# Keep mimalloc, but do not ask the kernel for transparent huge pages.\n+mimalloc = { version = \"0.1.52\", default-features = false, features = [\"no_thp\"], optional = true }\n num_cpus = \"1.17.0\"\n parquet = { version = \"60.2.0\", default-features = false, features = [\"snap\"] }\n # Already linked through rustls; used directly only for the fixed AES-GCM that\n",
+  "binary_sha256": "e86a8110da16da335ec54128c90a4b5678deb9ada17b73474a5a13de2edb5602  diagnostics/bin/baseline\n0c70b21fabade408668eecd946a047df8d12d7620b030527d11d27cc206f518c  diagnostics/bin/candidate\n"
+}
