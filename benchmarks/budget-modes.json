@@ -1,0 +1,898 @@
+{
+  "environment": {
+    "base": "a12a31b6889116e35f8a0ea57ddd8b844e317d72",
+    "branch": "perf/budget-modes",
+    "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)\nbinary: rustc\ncommit-hash: 0ef1bc386059596dada8fb65b50425aab2ea637a\ncommit-date: 2026-11-09\nhost: x86_64-unknown-linux-gnu\nrelease: 1.100.0\nLLVM version: 23.1.5",
+    "kernel": "6.18.58.1-microsoft-standard-WSL2",
+    "build": "cargo build --release --locked; cargo test --release --locked",
+    "rustflags": null,
+    "cargo_encoded_rustflags": null,
+    "benchmark": "python3 diagnostics/measure.py diagnostics/<plan>.json",
+    "affinity": {
+      "runner": 6,
+      "client": 0,
+      "nginx_worker": 2
+    },
+    "nginx": "nginx/1.31.8"
+  },
+  "binaries": {
+    "baseline": {
+      "sha256": "2e222623c84a2bbfabe5dab97cba417be14d7064222ac2d72acc03a34ebc5cd8",
+      "bytes": 4305776
+    },
+    "h1-specialized": {
+      "sha256": "954f4eb3578978e8f286a4daffb100745009df109438e6ebb52620fc8ebdce24",
+      "bytes": 4329520
+    },
+    "specialized": {
+      "sha256": "bbd6e7099829230a326f4e81b1584c407e061fc34e49ac224a15047cdf4ed447",
+      "bytes": 4417720
+    }
+  },
+  "trials": [
+    {
+      "case": {
+        "label": "h1-count-baseline-0",
+        "protocol": "h1",
+        "binary": "diagnostics/bin/baseline",
+        "mode": "count",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 102162.07572586715,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 200000,
+        "total": 200000
+      },
+      "request_budget": {
+        "unresolved": 0,
+        "used": 200000
+      },
+      "latency_samples": 200000,
+      "user_seconds": 0.10320399999999999,
+      "system_seconds": 1.513665
+    },
+    {
+      "case": {
+        "label": "h1-count-specialized-0",
+        "protocol": "h1",
+        "binary": "diagnostics/bin/specialized",
+        "mode": "count",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 102828.54139802474,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 200000,
+        "total": 200000
+      },
+      "request_budget": {
+        "unresolved": 0,
+        "used": 200000
+      },
+      "latency_samples": 200000,
+      "user_seconds": 0.099501,
+      "system_seconds": 1.5090969999999997
+    },
+    {
+      "case": {
+        "label": "h1-time-baseline-0",
+        "protocol": "h1",
+        "binary": "diagnostics/bin/baseline",
+        "mode": "time",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 100075.74273809652,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 300272,
+        "total": 300272
+      },
+      "request_budget": {
+        "unresolved": 4,
+        "used": 300276
+      },
+      "latency_samples": 300272,
+      "user_seconds": 0.12152699999999997,
+      "system_seconds": 2.342543
+    },
+    {
+      "case": {
+        "label": "h1-time-specialized-0",
+        "protocol": "h1",
+        "binary": "diagnostics/bin/specialized",
+        "mode": "time",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 104241.25789013981,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 312776,
+        "total": 312776
+      },
+      "request_budget": {
+        "unresolved": 2,
+        "used": 312778
+      },
+      "latency_samples": 312776,
+      "user_seconds": 0.141774,
+      "system_seconds": 2.360124
+    },
+    {
+      "case": {
+        "label": "h2-count-baseline-0",
+        "protocol": "h2",
+        "binary": "diagnostics/bin/baseline",
+        "mode": "count",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 87541.81669595979,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 200000,
+        "total": 200000
+      },
+      "request_budget": {
+        "unresolved": 0,
+        "used": 200000
+      },
+      "latency_samples": 200000,
+      "user_seconds": 0.088694,
+      "system_seconds": 0.3192970000000006
+    },
+    {
+      "case": {
+        "label": "h2-count-specialized-0",
+        "protocol": "h2",
+        "binary": "diagnostics/bin/specialized",
+        "mode": "count",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 89032.32134352053,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 200000,
+        "total": 200000
+      },
+      "request_budget": {
+        "unresolved": 0,
+        "used": 200000
+      },
+      "latency_samples": 200000,
+      "user_seconds": 0.07650500000000005,
+      "system_seconds": 0.31052000000000035
+    },
+    {
+      "case": {
+        "label": "h2-time-baseline-0",
+        "protocol": "h2",
+        "binary": "diagnostics/bin/baseline",
+        "mode": "time",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 82152.7451908062,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 246506,
+        "total": 246506
+      },
+      "request_budget": {
+        "unresolved": 128,
+        "used": 246634
+      },
+      "latency_samples": 246506,
+      "user_seconds": 0.08349299999999993,
+      "system_seconds": 0.3936099999999989
+    },
+    {
+      "case": {
+        "label": "h2-time-specialized-0",
+        "protocol": "h2",
+        "binary": "diagnostics/bin/specialized",
+        "mode": "time",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 83413.5299769098,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 250284,
+        "total": 250284
+      },
+      "request_budget": {
+        "unresolved": 128,
+        "used": 250412
+      },
+      "latency_samples": 250284,
+      "user_seconds": 0.09514200000000006,
+      "system_seconds": 0.42082200000000114
+    },
+    {
+      "case": {
+        "label": "h3-count-baseline-0",
+        "protocol": "h3",
+        "binary": "diagnostics/bin/baseline",
+        "mode": "count",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 190342.49934300908,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 200000,
+        "total": 200000
+      },
+      "request_budget": {
+        "unresolved": 0,
+        "used": 200000
+      },
+      "latency_samples": 200000,
+      "user_seconds": 0.26571,
+      "system_seconds": 0.27816499999999955
+    },
+    {
+      "case": {
+        "label": "h3-count-specialized-0",
+        "protocol": "h3",
+        "binary": "diagnostics/bin/specialized",
+        "mode": "count",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 188986.56096532402,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 200000,
+        "total": 200000
+      },
+      "request_budget": {
+        "unresolved": 0,
+        "used": 200000
+      },
+      "latency_samples": 200000,
+      "user_seconds": 0.2516320000000001,
+      "system_seconds": 0.26898599999999995
+    },
+    {
+      "case": {
+        "label": "h3-time-baseline-0",
+        "protocol": "h3",
+        "binary": "diagnostics/bin/baseline",
+        "mode": "time",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 183230.25172173168,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 550088,
+        "total": 550088
+      },
+      "request_budget": {
+        "unresolved": 128,
+        "used": 550216
+      },
+      "latency_samples": 550088,
+      "user_seconds": 0.6097259999999998,
+      "system_seconds": 0.8206089999999993
+    },
+    {
+      "case": {
+        "label": "h3-time-specialized-0",
+        "protocol": "h3",
+        "binary": "diagnostics/bin/specialized",
+        "mode": "time",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 180064.5100783857,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 540587,
+        "total": 540587
+      },
+      "request_budget": {
+        "unresolved": 128,
+        "used": 540715
+      },
+      "latency_samples": 540587,
+      "user_seconds": 0.6085470000000002,
+      "system_seconds": 0.7837340000000008
+    },
+    {
+      "case": {
+        "label": "h1-count-specialized-1",
+        "protocol": "h1",
+        "binary": "diagnostics/bin/specialized",
+        "mode": "count",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 97399.59678349346,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 200000,
+        "total": 200000
+      },
+      "request_budget": {
+        "unresolved": 0,
+        "used": 200000
+      },
+      "latency_samples": 200000,
+      "user_seconds": 0.06164000000000014,
+      "system_seconds": 1.5820860000000003
+    },
+    {
+      "case": {
+        "label": "h1-count-baseline-1",
+        "protocol": "h1",
+        "binary": "diagnostics/bin/baseline",
+        "mode": "count",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 105403.80240443717,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 200000,
+        "total": 200000
+      },
+      "request_budget": {
+        "unresolved": 0,
+        "used": 200000
+      },
+      "latency_samples": 200000,
+      "user_seconds": 0.09309600000000007,
+      "system_seconds": 1.4854939999999992
+    },
+    {
+      "case": {
+        "label": "h1-time-specialized-1",
+        "protocol": "h1",
+        "binary": "diagnostics/bin/specialized",
+        "mode": "time",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 107219.37091755243,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 321702,
+        "total": 321702
+      },
+      "request_budget": {
+        "unresolved": 3,
+        "used": 321705
+      },
+      "latency_samples": 321702,
+      "user_seconds": 0.15908599999999984,
+      "system_seconds": 2.342103
+    },
+    {
+      "case": {
+        "label": "h1-time-baseline-1",
+        "protocol": "h1",
+        "binary": "diagnostics/bin/baseline",
+        "mode": "time",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 102287.10197931548,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 306908,
+        "total": 306908
+      },
+      "request_budget": {
+        "unresolved": 3,
+        "used": 306911
+      },
+      "latency_samples": 306908,
+      "user_seconds": 0.14958599999999977,
+      "system_seconds": 2.2484579999999994
+    },
+    {
+      "case": {
+        "label": "h2-count-specialized-1",
+        "protocol": "h2",
+        "binary": "diagnostics/bin/specialized",
+        "mode": "count",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 88531.29344579161,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 200000,
+        "total": 200000
+      },
+      "request_budget": {
+        "unresolved": 0,
+        "used": 200000
+      },
+      "latency_samples": 200000,
+      "user_seconds": 0.06954600000000033,
+      "system_seconds": 0.34238399999999913
+    },
+    {
+      "case": {
+        "label": "h2-count-baseline-1",
+        "protocol": "h2",
+        "binary": "diagnostics/bin/baseline",
+        "mode": "count",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 90179.66282753821,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 200000,
+        "total": 200000
+      },
+      "request_budget": {
+        "unresolved": 0,
+        "used": 200000
+      },
+      "latency_samples": 200000,
+      "user_seconds": 0.06785599999999992,
+      "system_seconds": 0.3592380000000013
+    },
+    {
+      "case": {
+        "label": "h2-time-specialized-1",
+        "protocol": "h2",
+        "binary": "diagnostics/bin/specialized",
+        "mode": "time",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 90034.70553446675,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 270150,
+        "total": 270150
+      },
+      "request_budget": {
+        "unresolved": 128,
+        "used": 270278
+      },
+      "latency_samples": 270150,
+      "user_seconds": 0.100908,
+      "system_seconds": 0.4480290000000018
+    },
+    {
+      "case": {
+        "label": "h2-time-baseline-1",
+        "protocol": "h2",
+        "binary": "diagnostics/bin/baseline",
+        "mode": "time",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 85893.43493571338,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 257724,
+        "total": 257724
+      },
+      "request_budget": {
+        "unresolved": 127,
+        "used": 257851
+      },
+      "latency_samples": 257724,
+      "user_seconds": 0.06785599999999992,
+      "system_seconds": 0.44530799999999715
+    },
+    {
+      "case": {
+        "label": "h3-count-specialized-1",
+        "protocol": "h3",
+        "binary": "diagnostics/bin/specialized",
+        "mode": "count",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 194283.9775090767,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 200000,
+        "total": 200000
+      },
+      "request_budget": {
+        "unresolved": 0,
+        "used": 200000
+      },
+      "latency_samples": 200000,
+      "user_seconds": 0.20934100000000022,
+      "system_seconds": 0.28322600000000264
+    },
+    {
+      "case": {
+        "label": "h3-count-baseline-1",
+        "protocol": "h3",
+        "binary": "diagnostics/bin/baseline",
+        "mode": "count",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 193123.20387393713,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 200000,
+        "total": 200000
+      },
+      "request_budget": {
+        "unresolved": 0,
+        "used": 200000
+      },
+      "latency_samples": 200000,
+      "user_seconds": 0.21771099999999954,
+      "system_seconds": 0.2806049999999978
+    },
+    {
+      "case": {
+        "label": "h3-time-specialized-1",
+        "protocol": "h3",
+        "binary": "diagnostics/bin/specialized",
+        "mode": "time",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 184337.10304682693,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 553395,
+        "total": 553395
+      },
+      "request_budget": {
+        "unresolved": 128,
+        "used": 553523
+      },
+      "latency_samples": 553395,
+      "user_seconds": 0.5850220000000004,
+      "system_seconds": 0.8406629999999993
+    },
+    {
+      "case": {
+        "label": "h3-time-baseline-1",
+        "protocol": "h3",
+        "binary": "diagnostics/bin/baseline",
+        "mode": "time",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 186084.37988964602,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 558652,
+        "total": 558652
+      },
+      "request_budget": {
+        "unresolved": 128,
+        "used": 558780
+      },
+      "latency_samples": 558652,
+      "user_seconds": 0.5915919999999995,
+      "system_seconds": 0.8476530000000011
+    },
+    {
+      "case": {
+        "label": "h1-count-baseline-2",
+        "protocol": "h1",
+        "binary": "diagnostics/bin/baseline",
+        "mode": "count",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 108069.09604067335,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 200000,
+        "total": 200000
+      },
+      "request_budget": {
+        "unresolved": 0,
+        "used": 200000
+      },
+      "latency_samples": 200000,
+      "user_seconds": 0.1031070000000005,
+      "system_seconds": 1.430605
+    },
+    {
+      "case": {
+        "label": "h1-count-specialized-2",
+        "protocol": "h1",
+        "binary": "diagnostics/bin/specialized",
+        "mode": "count",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 108503.34891707439,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 200000,
+        "total": 200000
+      },
+      "request_budget": {
+        "unresolved": 0,
+        "used": 200000
+      },
+      "latency_samples": 200000,
+      "user_seconds": 0.10807900000000004,
+      "system_seconds": 1.4133500000000012
+    },
+    {
+      "case": {
+        "label": "h1-time-baseline-2",
+        "protocol": "h1",
+        "binary": "diagnostics/bin/baseline",
+        "mode": "time",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 107651.9741527517,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 323001,
+        "total": 323001
+      },
+      "request_budget": {
+        "unresolved": 4,
+        "used": 323005
+      },
+      "latency_samples": 323001,
+      "user_seconds": 0.13500200000000007,
+      "system_seconds": 2.352301999999998
+    },
+    {
+      "case": {
+        "label": "h1-time-specialized-2",
+        "protocol": "h1",
+        "binary": "diagnostics/bin/specialized",
+        "mode": "time",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 109806.61481513426,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 329465,
+        "total": 329465
+      },
+      "request_budget": {
+        "unresolved": 1,
+        "used": 329466
+      },
+      "latency_samples": 329465,
+      "user_seconds": 0.1405669999999999,
+      "system_seconds": 2.377587000000002
+    },
+    {
+      "case": {
+        "label": "h2-count-baseline-2",
+        "protocol": "h2",
+        "binary": "diagnostics/bin/baseline",
+        "mode": "count",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 85811.14995328977,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 200000,
+        "total": 200000
+      },
+      "request_budget": {
+        "unresolved": 0,
+        "used": 200000
+      },
+      "latency_samples": 200000,
+      "user_seconds": 0.06079399999999957,
+      "system_seconds": 0.33437100000000086
+    },
+    {
+      "case": {
+        "label": "h2-count-specialized-2",
+        "protocol": "h2",
+        "binary": "diagnostics/bin/specialized",
+        "mode": "count",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 88805.7017462807,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 200000,
+        "total": 200000
+      },
+      "request_budget": {
+        "unresolved": 0,
+        "used": 200000
+      },
+      "latency_samples": 200000,
+      "user_seconds": 0.06812299999999993,
+      "system_seconds": 0.3205779999999976
+    },
+    {
+      "case": {
+        "label": "h2-time-baseline-2",
+        "protocol": "h2",
+        "binary": "diagnostics/bin/baseline",
+        "mode": "time",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 86215.64414179283,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 258691,
+        "total": 258691
+      },
+      "request_budget": {
+        "unresolved": 128,
+        "used": 258819
+      },
+      "latency_samples": 258691,
+      "user_seconds": 0.09019600000000061,
+      "system_seconds": 0.3929930000000006
+    },
+    {
+      "case": {
+        "label": "h2-time-specialized-2",
+        "protocol": "h2",
+        "binary": "diagnostics/bin/specialized",
+        "mode": "time",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 88644.00367789429,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 265976,
+        "total": 265976
+      },
+      "request_budget": {
+        "unresolved": 128,
+        "used": 266104
+      },
+      "latency_samples": 265976,
+      "user_seconds": 0.0678409999999996,
+      "system_seconds": 0.44323400000000035
+    },
+    {
+      "case": {
+        "label": "h3-count-baseline-2",
+        "protocol": "h3",
+        "binary": "diagnostics/bin/baseline",
+        "mode": "count",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 181314.0126571958,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 200000,
+        "total": 200000
+      },
+      "request_budget": {
+        "unresolved": 0,
+        "used": 200000
+      },
+      "latency_samples": 200000,
+      "user_seconds": 0.25035399999999974,
+      "system_seconds": 0.2842999999999982
+    },
+    {
+      "case": {
+        "label": "h3-count-specialized-2",
+        "protocol": "h3",
+        "binary": "diagnostics/bin/specialized",
+        "mode": "count",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 188341.62426504213,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 200000,
+        "total": 200000
+      },
+      "request_budget": {
+        "unresolved": 0,
+        "used": 200000
+      },
+      "latency_samples": 200000,
+      "user_seconds": 0.21807000000000087,
+      "system_seconds": 0.29503700000000066
+    },
+    {
+      "case": {
+        "label": "h3-time-baseline-2",
+        "protocol": "h3",
+        "binary": "diagnostics/bin/baseline",
+        "mode": "time",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 192884.3288395039,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 579067,
+        "total": 579067
+      },
+      "request_budget": {
+        "unresolved": 128,
+        "used": 579195
+      },
+      "latency_samples": 579067,
+      "user_seconds": 0.6248199999999997,
+      "system_seconds": 0.7820870000000042
+    },
+    {
+      "case": {
+        "label": "h3-time-specialized-2",
+        "protocol": "h3",
+        "binary": "diagnostics/bin/specialized",
+        "mode": "time",
+        "requests": 200000,
+        "seconds": 3
+      },
+      "rps": 184302.2114100905,
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 553299,
+        "total": 553299
+      },
+      "request_budget": {
+        "unresolved": 128,
+        "used": 553427
+      },
+      "latency_samples": 553299,
+      "user_seconds": 0.5821439999999996,
+      "system_seconds": 0.8686679999999996
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 use super::*;
 
-fn control() -> RunControl {
+fn control() -> RunControl<Budget> {
     RunControl::new(
         Budget::Duration(Duration::from_secs(1)),
         Some(Duration::from_secs(1)),
