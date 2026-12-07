@@ -271,7 +271,7 @@ fn main() -> Result<()> {
     )?;
 
     // Print the report even when interrupted with Ctrl-C: the handler sets a
-    // flag, workers notice it within ~100ms and return their stats normally
+    // flag and wakes every worker, which returns its stats normally
     shutdown::install();
 
     if args.http3 && !target.tls {

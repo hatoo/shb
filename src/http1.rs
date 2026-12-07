@@ -454,11 +454,13 @@ pub fn run_worker_paced<P: Pacer>(
         conns.push(conn);
     }
 
+    let mut wait_timer = uring::wait::Wait::default();
     let mut ring = uring::build_worker_ring(connections)?;
     // Kept alive so that enter can use the registered ring fd; submitter, sq
     // and cq are disjoint borrows, and the ring is not touched from here on
     let (submitter, mut sq, mut cq) = ring.split();
     let submitter = uring::register_worker(submitter, connections, &buf_ring)?;
+    wait_timer.subscribe(&submitter, &mut sq)?;
 
     // The sockaddr / Timespec referenced by Connect SQEs must stay at a stable
     // address until completion
@@ -506,6 +508,7 @@ pub fn run_worker_paced<P: Pacer>(
     let batch = uring::batch_size(connections);
 
     'outer: loop {
+        pace.begin_turn();
         if budget.is_met(stats.completed + stats.errors) && pace.arrivals_finished() {
             break;
         }
@@ -548,8 +551,16 @@ pub fn run_worker_paced<P: Pacer>(
             }
         }
         // Publish the tail of pushed SQEs before submitting
+        let mut deadline = pace.deadline();
+        if timeout.is_some() {
+            deadline = uring::wait::earlier(
+                deadline,
+                conns.iter().filter_map(|conn| conn.deadline).min(),
+            );
+        }
+        wait_timer.arm(&submitter, &mut sq, deadline)?;
         sq.sync();
-        uring::submit_and_wait_timeout(&submitter, pace.wait(uring::WAIT_TIMEOUT), batch)?;
+        uring::wait::submit(&submitter, batch)?;
 
         cq.sync();
 
@@ -593,6 +604,9 @@ pub fn run_worker_paced<P: Pacer>(
             let (ud, res, flags) = (cqe.user_data(), cqe.result(), cqe.flags());
             if ud == TIMEOUT_USER_DATA {
                 stop = true;
+                continue;
+            }
+            if wait_timer.completion(ud, res)? {
                 continue;
             }
             let (op, conn_idx, generation) = uring::decode_user_data(ud);

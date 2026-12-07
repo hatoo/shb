@@ -721,12 +721,14 @@ cheap:
   is not worth anyone rewriting.
 - **HTTP/3 sends with UDP GSO**, batching up to 64 QUIC packets into one
   `sendmsg` when the kernel supports it.
-- **`-z` deadlines and QUIC timers are io_uring timeouts**, so an idle worker
-  sleeps in the kernel rather than polling.
+- **Run deadlines, rate schedules, request timeouts and QUIC timers use
+  io_uring timeout events.** Workers sleep until I/O or a deadline needs
+  attention, without a fixed polling interval. An overdue rate slot blocked
+  by connection or stream capacity waits for I/O rather than spinning.
 
-Ctrl-C sets an atomic flag that the workers notice within ~100 ms; they return
-their statistics normally, so an interrupted run still prints its report. A
-second Ctrl-C aborts immediately.
+Ctrl-C sets an atomic flag and signals an eventfd watched by every worker's
+io_uring, waking idle workers too. They return their statistics normally, so
+an interrupted run still prints its report. A second Ctrl-C aborts immediately.
 
 ## Development
 

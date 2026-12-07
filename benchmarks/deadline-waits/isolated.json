@@ -1,0 +1,692 @@
+[
+  {
+    "label": "isolated-h1-unlimited-baseline-1",
+    "binary": "baseline",
+    "protocol": "h1",
+    "mode": "unlimited",
+    "trial": 1,
+    "command": [
+      "taskset",
+      "-c",
+      "0",
+      "/home/hatoo/workspace/shb-deadline-waits/diagnostics/bin/baseline",
+      "-j",
+      "-t",
+      "1",
+      "-c",
+      "4",
+      "-z",
+      "3s",
+      "http://127.0.0.1:3013/"
+    ],
+    "result": {
+      "bytesReceived": 54843201,
+      "bytesReceivedPerSec": 18278859.608355977,
+      "bytesSent": 13625720,
+      "bytesSentPerSec": 4541358.243162505,
+      "connections": 4,
+      "durationSeconds": 3.000362286,
+      "latencySamples": 340641,
+      "latencySeconds": {
+        "max": 0.003475912,
+        "mean": 3.520613816598707e-05,
+        "min": 1.4841e-05,
+        "percentiles": {
+          "p10": 2.7481e-05,
+          "p25": 2.8872e-05,
+          "p50": 2.9762e-05,
+          "p75": 3.1812e-05,
+          "p90": 3.8052e-05,
+          "p95": 7.2175e-05,
+          "p99": 0.000128708,
+          "p99.9": 0.00029821,
+          "p99.99": 0.000403198
+        }
+      },
+      "protocol": "HTTP/1.1",
+      "requestBudget": {
+        "unresolved": 3,
+        "used": 340644
+      },
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 340641,
+        "total": 340641
+      },
+      "requestsPerSec": 113533.28949289426,
+      "statusCodes": {
+        "200": 340641
+      },
+      "threads": 1,
+      "url": "http://127.0.0.1:3013/",
+      "version": "0.7.0"
+    },
+    "cpu_seconds": 2.5308450000000002,
+    "user_seconds": 0.14837499999999998,
+    "system_seconds": 2.3824699999999996,
+    "voluntary_switches": 83515,
+    "involuntary_switches": 179
+  },
+  {
+    "label": "isolated-h1-unlimited-candidate-1",
+    "binary": "candidate",
+    "protocol": "h1",
+    "mode": "unlimited",
+    "trial": 1,
+    "command": [
+      "taskset",
+      "-c",
+      "0",
+      "/home/hatoo/workspace/shb-deadline-waits/diagnostics/bin/candidate",
+      "-j",
+      "-t",
+      "1",
+      "-c",
+      "4",
+      "-z",
+      "3s",
+      "http://127.0.0.1:3013/"
+    ],
+    "result": {
+      "bytesReceived": 53660656,
+      "bytesReceivedPerSec": 17884434.33718368,
+      "bytesSent": 13331920,
+      "bytesSentPerSec": 4443364.386536495,
+      "connections": 4,
+      "durationSeconds": 3.000411139,
+      "latencySamples": 333296,
+      "latencySeconds": {
+        "max": 0.002425472,
+        "mean": 3.598069608996208e-05,
+        "min": 1.4531e-05,
+        "percentiles": {
+          "p10": 2.7371e-05,
+          "p25": 2.8702e-05,
+          "p50": 2.9782e-05,
+          "p75": 3.4192e-05,
+          "p90": 4.0732e-05,
+          "p95": 7.6225e-05,
+          "p99": 0.000122148,
+          "p99.9": 0.000253688,
+          "p99.99": 0.000377516
+        }
+      },
+      "protocol": "HTTP/1.1",
+      "requestBudget": {
+        "unresolved": 3,
+        "used": 333299
+      },
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 333296,
+        "total": 333296
+      },
+      "requestsPerSec": 111083.4430880974,
+      "statusCodes": {
+        "200": 333296
+      },
+      "threads": 1,
+      "url": "http://127.0.0.1:3013/",
+      "version": "0.7.0"
+    },
+    "cpu_seconds": 2.4785550000000005,
+    "user_seconds": 0.128058,
+    "system_seconds": 2.3504970000000003,
+    "voluntary_switches": 96035,
+    "involuntary_switches": 198
+  },
+  {
+    "label": "isolated-h1-unlimited-candidate-2",
+    "binary": "candidate",
+    "protocol": "h1",
+    "mode": "unlimited",
+    "trial": 2,
+    "command": [
+      "taskset",
+      "-c",
+      "0",
+      "/home/hatoo/workspace/shb-deadline-waits/diagnostics/bin/candidate",
+      "-j",
+      "-t",
+      "1",
+      "-c",
+      "4",
+      "-z",
+      "3s",
+      "http://127.0.0.1:3013/"
+    ],
+    "result": {
+      "bytesReceived": 53440891,
+      "bytesReceivedPerSec": 17811271.31950342,
+      "bytesSent": 13277320,
+      "bytesSentPerSec": 4425187.239409409,
+      "connections": 4,
+      "durationSeconds": 3.000397335,
+      "latencySamples": 331931,
+      "latencySeconds": {
+        "max": 0.002425357,
+        "mean": 3.612624475568718e-05,
+        "min": 1.4911e-05,
+        "percentiles": {
+          "p10": 2.7071e-05,
+          "p25": 2.8541e-05,
+          "p50": 2.9762e-05,
+          "p75": 3.3942e-05,
+          "p90": 4.3283e-05,
+          "p95": 7.6944e-05,
+          "p99": 0.000126227,
+          "p99.9": 0.000242116,
+          "p99.99": 0.000321132
+        }
+      },
+      "protocol": "HTTP/1.1",
+      "requestBudget": {
+        "unresolved": 2,
+        "used": 331933
+      },
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 331931,
+        "total": 331931
+      },
+      "requestsPerSec": 110629.01440685354,
+      "statusCodes": {
+        "200": 331931
+      },
+      "threads": 1,
+      "url": "http://127.0.0.1:3013/",
+      "version": "0.7.0"
+    },
+    "cpu_seconds": 2.4823889999999995,
+    "user_seconds": 0.13306700000000005,
+    "system_seconds": 2.349321999999999,
+    "voluntary_switches": 98610,
+    "involuntary_switches": 156
+  },
+  {
+    "label": "isolated-h1-unlimited-baseline-2",
+    "binary": "baseline",
+    "protocol": "h1",
+    "mode": "unlimited",
+    "trial": 2,
+    "command": [
+      "taskset",
+      "-c",
+      "0",
+      "/home/hatoo/workspace/shb-deadline-waits/diagnostics/bin/baseline",
+      "-j",
+      "-t",
+      "1",
+      "-c",
+      "4",
+      "-z",
+      "3s",
+      "http://127.0.0.1:3013/"
+    ],
+    "result": {
+      "bytesReceived": 54953164,
+      "bytesReceivedPerSec": 18315297.572324,
+      "bytesSent": 13653080,
+      "bytesSentPerSec": 4550424.484725672,
+      "connections": 4,
+      "durationSeconds": 3.000397006,
+      "latencySamples": 341324,
+      "latencySeconds": {
+        "max": 0.00244912,
+        "mean": 3.513863594707668e-05,
+        "min": 1.4971e-05,
+        "percentiles": {
+          "p10": 2.7491e-05,
+          "p25": 2.8832e-05,
+          "p50": 2.9742e-05,
+          "p75": 3.1832e-05,
+          "p90": 3.7592e-05,
+          "p95": 7.3035e-05,
+          "p99": 0.000127958,
+          "p99.9": 0.0002895,
+          "p99.99": 0.000394127
+        }
+      },
+      "protocol": "HTTP/1.1",
+      "requestBudget": {
+        "unresolved": 4,
+        "used": 341328
+      },
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 341324,
+        "total": 341324
+      },
+      "requestsPerSec": 113759.61225045963,
+      "statusCodes": {
+        "200": 341324
+      },
+      "threads": 1,
+      "url": "http://127.0.0.1:3013/",
+      "version": "0.7.0"
+    },
+    "cpu_seconds": 2.539155000000001,
+    "user_seconds": 0.13657599999999992,
+    "system_seconds": 2.402579000000001,
+    "voluntary_switches": 84333,
+    "involuntary_switches": 157
+  },
+  {
+    "label": "isolated-h1-unlimited-baseline-3",
+    "binary": "baseline",
+    "protocol": "h1",
+    "mode": "unlimited",
+    "trial": 3,
+    "command": [
+      "taskset",
+      "-c",
+      "0",
+      "/home/hatoo/workspace/shb-deadline-waits/diagnostics/bin/baseline",
+      "-j",
+      "-t",
+      "1",
+      "-c",
+      "4",
+      "-z",
+      "3s",
+      "http://127.0.0.1:3013/"
+    ],
+    "result": {
+      "bytesReceived": 54317697,
+      "bytesReceivedPerSec": 18103681.510224614,
+      "bytesSent": 13495200,
+      "bytesSentPerSec": 4497849.065964325,
+      "connections": 4,
+      "durationSeconds": 3.000367465,
+      "latencySamples": 337377,
+      "latencySeconds": {
+        "max": 0.002653122,
+        "mean": 3.554915352261713e-05,
+        "min": 1.317e-05,
+        "percentiles": {
+          "p10": 2.7581e-05,
+          "p25": 2.9102e-05,
+          "p50": 2.9862e-05,
+          "p75": 3.1972e-05,
+          "p90": 3.8972e-05,
+          "p95": 7.3705e-05,
+          "p99": 0.00013007,
+          "p99.9": 0.000289721,
+          "p99.99": 0.000405388
+        }
+      },
+      "protocol": "HTTP/1.1",
+      "requestBudget": {
+        "unresolved": 3,
+        "used": 337380
+      },
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 337377,
+        "total": 337377
+      },
+      "requestsPerSec": 112445.22677158145,
+      "statusCodes": {
+        "200": 337377
+      },
+      "threads": 1,
+      "url": "http://127.0.0.1:3013/",
+      "version": "0.7.0"
+    },
+    "cpu_seconds": 2.5091919999999988,
+    "user_seconds": 0.178937,
+    "system_seconds": 2.3302549999999993,
+    "voluntary_switches": 80411,
+    "involuntary_switches": 183
+  },
+  {
+    "label": "isolated-h1-unlimited-candidate-3",
+    "binary": "candidate",
+    "protocol": "h1",
+    "mode": "unlimited",
+    "trial": 3,
+    "command": [
+      "taskset",
+      "-c",
+      "0",
+      "/home/hatoo/workspace/shb-deadline-waits/diagnostics/bin/candidate",
+      "-j",
+      "-t",
+      "1",
+      "-c",
+      "4",
+      "-z",
+      "3s",
+      "http://127.0.0.1:3013/"
+    ],
+    "result": {
+      "bytesReceived": 53258639,
+      "bytesReceivedPerSec": 17750644.641581673,
+      "bytesSent": 13232000,
+      "bytesSentPerSec": 4410111.379252645,
+      "connections": 4,
+      "durationSeconds": 3.000377737,
+      "latencySamples": 330799,
+      "latencySeconds": {
+        "max": 0.002376032,
+        "mean": 3.6249332718659974e-05,
+        "min": 1.4551e-05,
+        "percentiles": {
+          "p10": 2.7361e-05,
+          "p25": 2.8802e-05,
+          "p50": 2.9882e-05,
+          "p75": 3.4192e-05,
+          "p90": 4.7033e-05,
+          "p95": 7.9926e-05,
+          "p99": 0.000120669,
+          "p99.9": 0.000181953,
+          "p99.99": 0.000294251
+        }
+      },
+      "protocol": "HTTP/1.1",
+      "requestBudget": {
+        "unresolved": 2,
+        "used": 330801
+      },
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 330799,
+        "total": 330799
+      },
+      "requestsPerSec": 110252.45118994829,
+      "statusCodes": {
+        "200": 330799
+      },
+      "threads": 1,
+      "url": "http://127.0.0.1:3013/",
+      "version": "0.7.0"
+    },
+    "cpu_seconds": 2.470110000000002,
+    "user_seconds": 0.11078600000000005,
+    "system_seconds": 2.359324000000001,
+    "voluntary_switches": 92906,
+    "involuntary_switches": 176
+  },
+  {
+    "label": "isolated-h1-unlimited-candidate-4",
+    "binary": "candidate",
+    "protocol": "h1",
+    "mode": "unlimited",
+    "trial": 4,
+    "command": [
+      "taskset",
+      "-c",
+      "0",
+      "/home/hatoo/workspace/shb-deadline-waits/diagnostics/bin/candidate",
+      "-j",
+      "-t",
+      "1",
+      "-c",
+      "4",
+      "-z",
+      "3s",
+      "http://127.0.0.1:3013/"
+    ],
+    "result": {
+      "bytesReceived": 53323200,
+      "bytesReceivedPerSec": 17772137.411414016,
+      "bytesSent": 13248080,
+      "bytesSentPerSec": 4415464.529461957,
+      "connections": 4,
+      "durationSeconds": 3.000381933,
+      "latencySamples": 331200,
+      "latencySeconds": {
+        "max": 0.004102875,
+        "mean": 3.6209025612922704e-05,
+        "min": 1.4421e-05,
+        "percentiles": {
+          "p10": 2.7212e-05,
+          "p25": 2.8652e-05,
+          "p50": 2.9882e-05,
+          "p75": 3.4092e-05,
+          "p90": 4.2173e-05,
+          "p95": 7.7085e-05,
+          "p99": 0.000121529,
+          "p99.9": 0.000283231,
+          "p99.99": 0.000360767
+        }
+      },
+      "protocol": "HTTP/1.1",
+      "requestBudget": {
+        "unresolved": 3,
+        "used": 331203
+      },
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 331200,
+        "total": 331200
+      },
+      "requestsPerSec": 110385.94665474544,
+      "statusCodes": {
+        "200": 331200
+      },
+      "threads": 1,
+      "url": "http://127.0.0.1:3013/",
+      "version": "0.7.0"
+    },
+    "cpu_seconds": 2.4486039999999996,
+    "user_seconds": 0.16130999999999995,
+    "system_seconds": 2.2872939999999993,
+    "voluntary_switches": 96537,
+    "involuntary_switches": 187
+  },
+  {
+    "label": "isolated-h1-unlimited-baseline-4",
+    "binary": "baseline",
+    "protocol": "h1",
+    "mode": "unlimited",
+    "trial": 4,
+    "command": [
+      "taskset",
+      "-c",
+      "0",
+      "/home/hatoo/workspace/shb-deadline-waits/diagnostics/bin/baseline",
+      "-j",
+      "-t",
+      "1",
+      "-c",
+      "4",
+      "-z",
+      "3s",
+      "http://127.0.0.1:3013/"
+    ],
+    "result": {
+      "bytesReceived": 54263601,
+      "bytesReceivedPerSec": 18085531.555025194,
+      "bytesSent": 13481760,
+      "bytesSentPerSec": 4493339.760058984,
+      "connections": 4,
+      "durationSeconds": 3.0003874,
+      "latencySamples": 337041,
+      "latencySeconds": {
+        "max": 0.002989147,
+        "mean": 3.5583029586904854e-05,
+        "min": 1.279e-05,
+        "percentiles": {
+          "p10": 2.7452e-05,
+          "p25": 2.8972e-05,
+          "p50": 2.9802e-05,
+          "p75": 3.1982e-05,
+          "p90": 3.8572e-05,
+          "p95": 7.3815e-05,
+          "p99": 0.00013438,
+          "p99.9": 0.000298652,
+          "p99.99": 0.00040093
+        }
+      },
+      "protocol": "HTTP/1.1",
+      "requestBudget": {
+        "unresolved": 3,
+        "used": 337044
+      },
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 337041,
+        "total": 337041
+      },
+      "requestsPerSec": 112332.49413059127,
+      "statusCodes": {
+        "200": 337041
+      },
+      "threads": 1,
+      "url": "http://127.0.0.1:3013/",
+      "version": "0.7.0"
+    },
+    "cpu_seconds": 2.5180149999999983,
+    "user_seconds": 0.17030100000000004,
+    "system_seconds": 2.347714,
+    "voluntary_switches": 81662,
+    "involuntary_switches": 183
+  },
+  {
+    "label": "isolated-h1-unlimited-baseline-5",
+    "binary": "baseline",
+    "protocol": "h1",
+    "mode": "unlimited",
+    "trial": 5,
+    "command": [
+      "taskset",
+      "-c",
+      "0",
+      "/home/hatoo/workspace/shb-deadline-waits/diagnostics/bin/baseline",
+      "-j",
+      "-t",
+      "1",
+      "-c",
+      "4",
+      "-z",
+      "3s",
+      "http://127.0.0.1:3013/"
+    ],
+    "result": {
+      "bytesReceived": 55083735,
+      "bytesReceivedPerSec": 18358805.787867006,
+      "bytesSent": 13685480,
+      "bytesSentPerSec": 4561220.647687346,
+      "connections": 4,
+      "durationSeconds": 3.00039859,
+      "latencySamples": 342135,
+      "latencySeconds": {
+        "max": 0.002386931,
+        "mean": 3.505468247036988e-05,
+        "min": 1.5061e-05,
+        "percentiles": {
+          "p10": 2.7292e-05,
+          "p25": 2.8002e-05,
+          "p50": 2.9772e-05,
+          "p75": 3.2252e-05,
+          "p90": 3.9412e-05,
+          "p95": 7.5325e-05,
+          "p99": 0.000119288,
+          "p99.9": 0.00027602,
+          "p99.99": 0.000389059
+        }
+      },
+      "protocol": "HTTP/1.1",
+      "requestBudget": {
+        "unresolved": 3,
+        "used": 342138
+      },
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 342135,
+        "total": 342135
+      },
+      "requestsPerSec": 114029.84961408077,
+      "statusCodes": {
+        "200": 342135
+      },
+      "threads": 1,
+      "url": "http://127.0.0.1:3013/",
+      "version": "0.7.0"
+    },
+    "cpu_seconds": 2.552913,
+    "user_seconds": 0.14945799999999987,
+    "system_seconds": 2.403455000000001,
+    "voluntary_switches": 86924,
+    "involuntary_switches": 179
+  },
+  {
+    "label": "isolated-h1-unlimited-candidate-5",
+    "binary": "candidate",
+    "protocol": "h1",
+    "mode": "unlimited",
+    "trial": 5,
+    "command": [
+      "taskset",
+      "-c",
+      "0",
+      "/home/hatoo/workspace/shb-deadline-waits/diagnostics/bin/candidate",
+      "-j",
+      "-t",
+      "1",
+      "-c",
+      "4",
+      "-z",
+      "3s",
+      "http://127.0.0.1:3013/"
+    ],
+    "result": {
+      "bytesReceived": 54135284,
+      "bytesReceivedPerSec": 18042435.77094954,
+      "bytesSent": 13449840,
+      "bytesSentPerSec": 4482619.400861515,
+      "connections": 4,
+      "durationSeconds": 3.000442107,
+      "latencySamples": 336244,
+      "latencySeconds": {
+        "max": 0.002474173,
+        "mean": 3.5664479568408655e-05,
+        "min": 1.3771e-05,
+        "percentiles": {
+          "p10": 2.7172e-05,
+          "p25": 2.8882e-05,
+          "p50": 2.9892e-05,
+          "p75": 3.2842e-05,
+          "p90": 4.0173e-05,
+          "p95": 7.6735e-05,
+          "p99": 0.000122739,
+          "p99.9": 0.00026208,
+          "p99.99": 0.000347697
+        }
+      },
+      "protocol": "HTTP/1.1",
+      "requestBudget": {
+        "unresolved": 2,
+        "used": 336246
+      },
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 336244,
+        "total": 336244
+      },
+      "requestsPerSec": 112064.81845310272,
+      "statusCodes": {
+        "200": 336244
+      },
+      "threads": 1,
+      "url": "http://127.0.0.1:3013/",
+      "version": "0.7.0"
+    },
+    "cpu_seconds": 2.5125209999999996,
+    "user_seconds": 0.15264900000000026,
+    "system_seconds": 2.3598719999999993,
+    "voluntary_switches": 93835,
+    "involuntary_switches": 204
+  }
+]

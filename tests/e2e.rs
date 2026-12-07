@@ -18,6 +18,9 @@ use axum::body::Bytes;
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::routing::any;
 
+#[path = "support/wakeup.rs"]
+mod wakeup;
+
 #[path = "support/body_sources.rs"]
 mod body_sources;
 

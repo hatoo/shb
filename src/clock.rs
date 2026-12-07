@@ -11,8 +11,8 @@
 //! counter cannot be trusted (anything but Linux on x86, or a CPU without an
 //! invariant TSC) it falls back to exactly what we had before.
 //!
-//! Nothing here reaches the kernel: io_uring is handed relative timeouts, never
-//! an absolute deadline, so there is no clock domain to agree on.
+//! Kernel deadline timers translate this clock to CLOCK_MONOTONIC when armed;
+//! per-request timestamps never cross clock domains.
 pub use minstant::Instant;
 
 // Two things differ from the standard clock, and both are only ever visible to

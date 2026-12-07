@@ -1,0 +1,182 @@
+[
+  {
+    "protocol": "h1",
+    "command": [
+      "/home/hatoo/workspace/shb-deadline-waits/diagnostics/bin/candidate",
+      "-j",
+      "-t",
+      "1",
+      "-c",
+      "1",
+      "-z",
+      "1s",
+      "--rate",
+      "100000",
+      "--drain-timeout",
+      "200ms",
+      "http://127.0.0.1:57451/"
+    ],
+    "cpu_seconds": 0.023171999999999998,
+    "wall_seconds": 1.2254227809607983,
+    "result": {
+      "bytesReceived": 0,
+      "bytesReceivedPerSec": 0.0,
+      "bytesSent": 41,
+      "bytesSentPerSec": 34.1581168900091,
+      "connections": 1,
+      "durationSeconds": 1.20030036,
+      "latencySamples": 0,
+      "latencySeconds": null,
+      "protocol": "HTTP/1.1",
+      "rate": {
+        "issued": 1,
+        "late": 1,
+        "latencyFrom": "send",
+        "queueDelaySeconds": {
+          "max": 0.00042105,
+          "mean": 0.00042105
+        },
+        "queuedAtExit": 99999,
+        "requestsPerSec": 100000,
+        "scheduled": 100000
+      },
+      "requestBudget": {
+        "unresolved": 1,
+        "used": 1
+      },
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 0,
+        "total": 0
+      },
+      "requestsPerSec": 0.0,
+      "statusCodes": {},
+      "threads": 1,
+      "url": "http://127.0.0.1:57451/",
+      "version": "0.7.0"
+    }
+  },
+  {
+    "protocol": "h2",
+    "command": [
+      "/home/hatoo/workspace/shb-deadline-waits/diagnostics/bin/candidate",
+      "-j",
+      "-t",
+      "1",
+      "-c",
+      "1",
+      "-z",
+      "1s",
+      "--rate",
+      "100000",
+      "--drain-timeout",
+      "200ms",
+      "--http2",
+      "-p",
+      "16",
+      "http://127.0.0.1:57107/"
+    ],
+    "cpu_seconds": 0.047345,
+    "wall_seconds": 1.2263932619825937,
+    "result": {
+      "bytesReceived": 0,
+      "bytesReceivedPerSec": 0.0,
+      "bytesSent": 528,
+      "bytesSentPerSec": 439.9013598183346,
+      "connections": 1,
+      "durationSeconds": 1.200269079,
+      "latencySamples": 0,
+      "latencySeconds": null,
+      "protocol": "HTTP/2",
+      "rate": {
+        "issued": 16,
+        "late": 16,
+        "latencyFrom": "send",
+        "queueDelaySeconds": {
+          "max": 0.001045425,
+          "mean": 0.0009730711875
+        },
+        "queuedAtExit": 99984,
+        "requestsPerSec": 100000,
+        "scheduled": 100000
+      },
+      "requestBudget": {
+        "unresolved": 16,
+        "used": 16
+      },
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 0,
+        "total": 0
+      },
+      "requestsPerSec": 0.0,
+      "statusCodes": {},
+      "threads": 1,
+      "url": "http://127.0.0.1:57107/",
+      "version": "0.7.0"
+    }
+  },
+  {
+    "protocol": "h3",
+    "command": [
+      "/home/hatoo/workspace/shb-deadline-waits/diagnostics/bin/candidate",
+      "-j",
+      "-t",
+      "1",
+      "-c",
+      "1",
+      "-z",
+      "1s",
+      "--rate",
+      "100000",
+      "--drain-timeout",
+      "200ms",
+      "--http3",
+      "-p",
+      "16",
+      "https://127.0.0.1:59182/"
+    ],
+    "cpu_seconds": 0.027148000000000005,
+    "wall_seconds": 1.2231841899920255,
+    "result": {
+      "bytesReceived": 0,
+      "bytesReceivedPerSec": 0.0,
+      "bytesSent": 6000,
+      "bytesSentPerSec": 4998.579595291236,
+      "connections": 1,
+      "durationSeconds": 1.200340994,
+      "latencySamples": 0,
+      "latencySeconds": null,
+      "protocol": "HTTP/3",
+      "rate": {
+        "issued": 0,
+        "late": 0,
+        "latencyFrom": "send",
+        "queueDelaySeconds": {
+          "max": 0.0,
+          "mean": 0.0
+        },
+        "queuedAtExit": 100000,
+        "requestsPerSec": 100000,
+        "scheduled": 100000
+      },
+      "requestBudget": {
+        "unresolved": 0,
+        "used": 0
+      },
+      "requests": {
+        "connectErrors": 0,
+        "errors": 0,
+        "ok": 0,
+        "total": 0
+      },
+      "requestsPerSec": 0.0,
+      "statusCodes": {},
+      "threads": 1,
+      "url": "https://127.0.0.1:59182/",
+      "version": "0.7.0"
+    }
+  }
+]

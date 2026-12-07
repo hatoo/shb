@@ -24,8 +24,10 @@ pub trait Pacer {
         true
     }
     #[inline(always)]
-    fn wait(&self, original: Duration) -> Duration {
-        original
+    fn begin_turn(&mut self) {}
+    #[inline(always)]
+    fn deadline(&self) -> Option<Instant> {
+        None
     }
     #[inline(always)]
     fn claim(&mut self, _conn: usize, _stream: u64) {}
@@ -68,6 +70,7 @@ pub struct FixedRate {
     config: Config,
     total: u64,
     next: u64,
+    attempted_at: Instant,
     deadline: Option<Instant>,
     starts: Vec<HashMap<u64, Instant>>,
     late: u64,
@@ -94,8 +97,8 @@ impl FixedRate {
                 let limit = duration.checked_add(config.drain).ok_or_else(|| {
                     anyhow::anyhow!("rate duration plus drain timeout is too large")
                 })?;
-                // minstant does not expose checked_add. Bound before converting
-                // to its clock representation, including the epoch's age.
+                // Bound the schedule before converting to the fast clock,
+                // including the epoch's age in the arithmetic.
                 anyhow::ensure!(
                     limit.as_secs() <= 365 * 24 * 3600,
                     "rate duration plus drain timeout must not exceed one year"
@@ -112,6 +115,7 @@ impl FixedRate {
             total: share(total, config.worker, config.workers),
             config,
             next: 0,
+            attempted_at: config.epoch,
             deadline,
             starts: (0..connections).map(|_| HashMap::new()).collect(),
             late: 0,
@@ -164,27 +168,28 @@ impl Pacer for FixedRate {
     fn expired(&self) -> bool {
         self.deadline.is_some_and(|end| Instant::now() >= end)
     }
-    fn wait(&self, original: Duration) -> Duration {
-        let mut wait = original;
+    fn begin_turn(&mut self) {
+        self.attempted_at = Instant::now();
+    }
+    fn deadline(&self) -> Option<Instant> {
+        let mut next = self.deadline;
         if let Budget::Duration(duration) = self.config.budget {
-            let remaining = duration.saturating_sub(self.config.epoch.elapsed());
-            if !remaining.is_zero() {
-                wait = wait.min(remaining);
+            let end = self.config.epoch + duration;
+            if end > self.attempted_at {
+                next = crate::uring::wait::earlier(next, Some(end));
             }
         }
         if self.next < self.total {
-            let remaining = self
-                .offset(self.next)
-                .saturating_sub(self.config.epoch.elapsed());
-            // An overdue slot with no free stream must wait for I/O, not spin.
-            if !remaining.is_zero() {
-                wait = wait.min(remaining);
+            let scheduled = self.config.epoch + self.offset(self.next);
+            // Every connection got a chance to issue work due at the start of
+            // this turn. If that work is still pending, only I/O can unblock
+            // it. A later slot MUST retain its deadline even if it became due
+            // during this turn: that is the idle-to-wait race.
+            if scheduled > self.attempted_at {
+                next = crate::uring::wait::earlier(next, Some(scheduled));
             }
         }
-        if let Some(end) = self.deadline {
-            wait = wait.min(end.saturating_duration_since(Instant::now()));
-        }
-        wait
+        next
     }
     fn claim(&mut self, conn: usize, stream: u64) {
         let scheduled = self.config.epoch + self.offset(self.next);
@@ -317,11 +322,11 @@ mod tests {
     fn overdue_slots_wait_for_io_instead_of_spinning() {
         let mut pace = FixedRate::new(config(1, 0, 1, Budget::Requests(2)), 1).unwrap();
         assert!(pace.ready());
-        let maximum = Duration::from_millis(100);
-        assert_eq!(pace.wait(maximum), maximum);
+        pace.begin_turn();
+        assert!(pace.deadline().is_none());
         pace.claim(0, 0);
         assert!(!pace.ready());
-        assert!(pace.wait(Duration::from_secs(2)) <= Duration::from_secs(1));
+        assert_eq!(pace.deadline(), Some(pace.config.epoch + pace.offset(1)));
         pace.discard(0, 0);
         assert!(pace.starts[0].is_empty());
     }
@@ -334,7 +339,33 @@ mod tests {
         assert!(!pace.expired());
         pace.claim(usize::MAX, u64::MAX);
         pace.clear(usize::MAX);
-        assert_eq!(pace.wait(Duration::from_secs(1)), Duration::from_secs(1));
+        assert!(pace.deadline().is_none());
+    }
+
+    #[test]
+    fn slot_crossing_during_admission_keeps_its_timer() {
+        let mut pace = FixedRate::new(config(1_000_000_000, 0, 1, Budget::Requests(3)), 1).unwrap();
+        // Slot 1 becomes due between admission and preparing the wait.
+        pace.claim(0, 0);
+        assert!(pace.ready());
+        assert_eq!(pace.deadline(), Some(pace.config.epoch + pace.offset(1)));
+        // An entire later turn tried the still-unclaimed slot: wait for I/O,
+        // rather than continually rearming a timer for its expired deadline.
+        pace.begin_turn();
+        assert!(pace.deadline().is_none());
+    }
+
+    #[test]
+    fn duration_boundary_wakes_a_worker_that_has_issued_all_its_slots() {
+        let mut pace =
+            FixedRate::new(config(1, 0, 1, Budget::Duration(Duration::from_secs(1))), 1).unwrap();
+        pace.claim(0, 0);
+        assert_eq!(
+            pace.deadline(),
+            Some(pace.config.epoch + Duration::from_secs(1))
+        );
+        pace.attempted_at = pace.config.epoch + Duration::from_secs(1);
+        assert_eq!(pace.deadline(), pace.deadline);
     }
 
     #[test]
