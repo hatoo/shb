@@ -14,7 +14,7 @@ use std::time::Duration;
 use crate::clock::Instant;
 
 use self::conn::{Connection, Event};
-use crate::budget::Budget;
+use crate::budget::{Budget, Counted, RunBudget, Timed};
 use crate::buf_ring::BufRing;
 use crate::inflight::H2Ring;
 use crate::rate::{Pacer, Unlimited};
@@ -35,14 +35,14 @@ pub struct Timeouts {
 
 /// Separate issuing and draining deadlines. Only the opt-in drain mode reads
 /// the monotonic clock here; ordinary counted/cutoff runs retain their timer.
-struct RunControl {
-    budget: Budget,
+struct RunControl<B> {
+    budget: B,
     stopped: bool,
     drain: Option<(std::time::Instant, std::time::Instant)>,
 }
 
-impl RunControl {
-    fn new(budget: Budget, drain: Option<Duration>) -> Result<Self> {
+impl<B: RunBudget> RunControl<B> {
+    fn new(budget: B, drain: Option<Duration>) -> Result<Self> {
         let drain = drain
             .map(|limit| {
                 let duration = budget
@@ -292,13 +292,13 @@ impl Drop for Conn {
 /// SETTINGS_MAX_CONCURRENT_STREAMS limit); filling is retried after
 /// completions.
 #[cfg(test)]
-fn fill_streams(
+fn fill_streams<B: RunBudget>(
     conn: &mut Conn,
     header_block: &[u8],
     body: &[u8],
     parallel: usize,
     started: &mut u64,
-    control: &RunControl,
+    control: &RunControl<B>,
 ) {
     fill_streams_paced(
         conn,
@@ -313,13 +313,13 @@ fn fill_streams(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn fill_streams_paced<P: Pacer>(
+fn fill_streams_paced<P: Pacer, B: RunBudget>(
     conn: &mut Conn,
     header_block: &[u8],
     body: &[u8],
     parallel: usize,
     started: &mut u64,
-    control: &RunControl,
+    control: &RunControl<B>,
     pace: &mut P,
     conn_idx: usize,
 ) {
@@ -632,7 +632,7 @@ fn process_events_paced<P: Pacer>(
 /// peer cannot keep a counted run open forever. Attempts do not reserve one:
 /// another connection may have opened every remaining request before this
 /// failure arrived. Those live requests still need their responses measured.
-fn fail_connect(stats: &mut Stats, started: &mut u64, budget: Budget) {
+fn fail_connect<B: RunBudget>(stats: &mut Stats, started: &mut u64, budget: B) {
     if budget.may_start(*started) {
         stats.errors += 1;
         stats.connect_errors += 1;
@@ -665,8 +665,8 @@ pub fn run_worker(
     )
 }
 
-// Keep both specializations out of the thread-entry dispatcher: the large
-// rate worker must not affect the unrestricted loop's stack/register allocation.
+// Resolve pacing first: even duration-based rate schedules have an exact
+// arrival count. Select the concrete budget once, before entering the worker.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub fn run_worker_paced<P: Pacer>(
@@ -676,9 +676,43 @@ pub fn run_worker_paced<P: Pacer>(
     budget: Budget,
     timeouts: Timeouts,
     parallel: usize,
+    pace: P,
+) -> Result<Stats> {
+    match pace.budget(budget) {
+        Budget::Requests(n) => run_worker_with_budget(
+            target,
+            tls_setup,
+            connections,
+            Counted(n),
+            timeouts,
+            parallel,
+            pace,
+        ),
+        Budget::Duration(d) => run_worker_with_budget(
+            target,
+            tls_setup,
+            connections,
+            Timed(d),
+            timeouts,
+            parallel,
+            pace,
+        ),
+    }
+}
+
+// Keep each budget/pacer specialization out of the dispatcher so their
+// event loops have independent stack/register allocation.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn run_worker_with_budget<P: Pacer, B: RunBudget>(
+    target: &Target,
+    tls_setup: Option<&TlsSetup>,
+    connections: usize,
+    budget: B,
+    timeouts: Timeouts,
+    parallel: usize,
     mut pace: P,
 ) -> Result<Stats> {
-    let budget = pace.budget(budget);
     if connections == 0 || budget.is_empty() {
         let mut stats = Stats::default();
         pace.finish(&mut stats);

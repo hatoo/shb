@@ -30,7 +30,7 @@ use std::time::Duration;
 
 use crate::clock::Instant;
 
-use crate::budget::Budget;
+use crate::budget::{Budget, Counted, RunBudget, Timed};
 use crate::buf_ring::BufRing;
 use crate::inflight::H3Ring;
 use crate::quic::conn::{Connection, Event as QuicEvent, LocalParamsInput};
@@ -477,12 +477,12 @@ fn fill_streams(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn fill_streams_paced<P: Pacer>(
+fn fill_streams_paced<P: Pacer, B: RunBudget>(
     conn: &mut Conn,
     request: &[u8],
     parallel: usize,
     started: &mut u64,
-    budget: Budget,
+    budget: B,
     stop: bool,
     pace: &mut P,
     conn_idx: usize,
@@ -812,13 +812,13 @@ fn drive(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn drive_paced<P: Pacer>(
+fn drive_paced<P: Pacer, B: RunBudget>(
     conn: &mut Conn,
     stats: &mut Stats,
     request: &[u8],
     parallel: usize,
     started: &mut u64,
-    budget: Budget,
+    budget: B,
     stop: bool,
     pace: &mut P,
     conn_idx: usize,
@@ -1040,8 +1040,8 @@ pub fn run_worker(
     )
 }
 
-// Keep both specializations out of the thread-entry dispatcher: the large
-// rate worker must not affect the unrestricted loop's stack/register allocation.
+// Resolve pacing first: even duration-based rate schedules have an exact
+// arrival count. Select the concrete budget once, before entering the worker.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub fn run_worker_paced<P: Pacer>(
@@ -1051,9 +1051,43 @@ pub fn run_worker_paced<P: Pacer>(
     connect_timeout: Duration,
     timeout: Option<Duration>,
     parallel: usize,
+    pace: P,
+) -> Result<Stats> {
+    match pace.budget(budget) {
+        Budget::Requests(n) => run_worker_with_budget(
+            target,
+            connections,
+            Counted(n),
+            connect_timeout,
+            timeout,
+            parallel,
+            pace,
+        ),
+        Budget::Duration(d) => run_worker_with_budget(
+            target,
+            connections,
+            Timed(d),
+            connect_timeout,
+            timeout,
+            parallel,
+            pace,
+        ),
+    }
+}
+
+// Keep each budget/pacer specialization out of the dispatcher so their
+// event loops have independent stack/register allocation.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn run_worker_with_budget<P: Pacer, B: RunBudget>(
+    target: &Target,
+    connections: usize,
+    budget: B,
+    connect_timeout: Duration,
+    timeout: Option<Duration>,
+    parallel: usize,
     mut pace: P,
 ) -> Result<Stats> {
-    let budget = pace.budget(budget);
     if connections == 0 || budget.is_empty() {
         let mut stats = Stats::default();
         pace.finish(&mut stats);
@@ -1618,7 +1652,7 @@ fn begin_close(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn begin_close_paced<P: Pacer>(
+fn begin_close_paced<P: Pacer, B: RunBudget>(
     submitter: &io_uring::Submitter<'_>,
     sq: &mut io_uring::squeue::SubmissionQueue<'_>,
     conn_idx: usize,
@@ -1629,7 +1663,7 @@ fn begin_close_paced<P: Pacer>(
     timeout: Option<Duration>,
     target: &Target,
     started: &mut u64,
-    budget: Budget,
+    budget: B,
     stop: bool,
     transmit_buf: &mut Vec<u8>,
     gso: bool,
@@ -1680,7 +1714,7 @@ fn begin_close_paced<P: Pacer>(
 /// Close the socket of a connection that is over, and open the next one if
 /// the request budget allows
 #[allow(clippy::too_many_arguments)]
-fn finish_close(
+fn finish_close<B: RunBudget>(
     submitter: &io_uring::Submitter<'_>,
     sq: &mut io_uring::squeue::SubmissionQueue<'_>,
     conn_idx: usize,
@@ -1690,7 +1724,7 @@ fn finish_close(
     timeout: Option<Duration>,
     target: &Target,
     started: &mut u64,
-    budget: Budget,
+    budget: B,
     stop: bool,
     transmit_buf: &mut Vec<u8>,
     gso: bool,
