@@ -1,12 +1,10 @@
-use std::collections::LinkedList;
-
-// 64 KiB per allocation. Recording never copies older samples, including the
-// chunk directory: a linked list avoids growing an array of chunk pointers.
+// 64 KiB per sample allocation. Growing the chunk directory moves only Vec
+// descriptors; recording never copies older sample buffers.
 const CHUNK_SAMPLES: usize = 8192;
 
 #[derive(Clone, Debug, Default)]
 pub struct LatencySamples {
-    sealed: LinkedList<Vec<u64>>,
+    sealed: Vec<Vec<u64>>,
     sealed_len: usize,
     current: Vec<u64>,
 }
@@ -47,7 +45,7 @@ impl LatencySamples {
     fn seal_current(&mut self) {
         if !self.current.is_empty() {
             self.sealed_len += self.current.len();
-            self.sealed.push_back(std::mem::take(&mut self.current));
+            self.sealed.push(std::mem::take(&mut self.current));
         }
     }
 
@@ -129,12 +127,13 @@ mod tests {
         assert_eq!(samples.capacity(), CHUNK_SAMPLES);
         samples.push(0);
         let first = samples.iter().next().unwrap() as *const u64;
-        for i in 1..CHUNK_SAMPLES * 4 + 17 {
+        // Cross several directory growth boundaries without moving samples.
+        for i in 1..CHUNK_SAMPLES * 17 + 17 {
             samples.push(i as u64);
         }
         assert_eq!(first, samples.iter().next().unwrap() as *const u64);
         assert!(samples.sealed.iter().all(|c| c.capacity() == CHUNK_SAMPLES));
-        let expected: Vec<_> = (0..(CHUNK_SAMPLES * 4 + 17) as u64).collect();
+        let expected: Vec<_> = (0..(CHUNK_SAMPLES * 17 + 17) as u64).collect();
         assert_eq!(samples, expected);
         assert_eq!(samples.make_contiguous(), &expected);
         samples.push(u64::MAX);
