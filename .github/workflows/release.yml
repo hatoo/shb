@@ -87,15 +87,25 @@ jobs:
           RUSTFLAGS="-Cprofile-generate=$PWD/pgo/raw" \
             cargo build --profile dist --target ${{ matrix.target }} --locked
 
-      # One pass per protocol, so the layout follows what shb does rather than
-      # whichever protocol happened to run last
+      # Train each protocol without pacing and with both rate-mode latency
+      # clocks. 10k requests/s schedules 50k requests per paced run while also
+      # exercising waits between scheduled sends. Keep the unlimited runs so
+      # the profile still covers their separate, unpaced hot paths.
       - name: Record a profile
         run: |
           for args in \
             "-c 64 http://127.0.0.1/" \
             "-c 16 -p 32 --http2 http://127.0.0.1/" \
             "-c 16 -p 32 --http2 https://127.0.0.1/" \
-            "-c 16 -p 32 --http3 https://127.0.0.1/"
+            "-c 16 -p 32 --http3 https://127.0.0.1/" \
+            "--rate 10000 --latency-from send --drain-timeout 2s -c 64 http://127.0.0.1/" \
+            "--rate 10000 --latency-from send --drain-timeout 2s -c 16 -p 32 --http2 http://127.0.0.1/" \
+            "--rate 10000 --latency-from send --drain-timeout 2s -c 16 -p 32 --http2 https://127.0.0.1/" \
+            "--rate 10000 --latency-from send --drain-timeout 2s -c 16 -p 32 --http3 https://127.0.0.1/" \
+            "--rate 10000 --latency-from scheduled --drain-timeout 2s -c 64 http://127.0.0.1/" \
+            "--rate 10000 --latency-from scheduled --drain-timeout 2s -c 16 -p 32 --http2 http://127.0.0.1/" \
+            "--rate 10000 --latency-from scheduled --drain-timeout 2s -c 16 -p 32 --http2 https://127.0.0.1/" \
+            "--rate 10000 --latency-from scheduled --drain-timeout 2s -c 16 -p 32 --http3 https://127.0.0.1/"
           do
             out=$(target/${{ matrix.target }}/dist/shb -t 4 -z 5s $args)
             echo "$out"
