@@ -6,7 +6,8 @@
 //! place that read the count had to remember to check the duration first -
 //! reserving room for the latencies of `u64::MAX` requests is the obvious way
 //! to get that wrong. One value that can only be one of the two removes the
-//! question.
+//! question. Workers dispatch once to `Counted` or `Timed` after pacing has
+//! converted any rate schedule to a request count; hot loops never carry this enum.
 
 use std::time::Duration;
 
@@ -19,46 +20,6 @@ pub enum Budget {
 }
 
 impl Budget {
-    /// Nothing to do at all
-    pub fn is_empty(&self) -> bool {
-        *self == Budget::Requests(0)
-    }
-
-    /// May another request be started, given how many already have been?
-    ///
-    /// A duration run is bounded by its timer rather than by a count.
-    pub fn may_start(&self, started: u64) -> bool {
-        match self {
-            Budget::Requests(n) => started < *n,
-            Budget::Duration(_) => true,
-        }
-    }
-
-    /// Has the run met its own terms? A duration run ends on the timeout
-    /// instead, so this is never true for one.
-    pub fn is_met(&self, finished: u64) -> bool {
-        match self {
-            Budget::Requests(n) => finished >= *n,
-            Budget::Duration(_) => false,
-        }
-    }
-
-    /// How many requests this will take, when that is knowable in advance
-    pub fn expected_requests(&self) -> Option<u64> {
-        match self {
-            Budget::Requests(n) => Some(*n),
-            Budget::Duration(_) => None,
-        }
-    }
-
-    /// The deadline to arm, if there is one
-    pub fn deadline(&self) -> Option<Duration> {
-        match self {
-            Budget::Duration(d) => Some(*d),
-            Budget::Requests(_) => None,
-        }
-    }
-
     /// One budget per thread
     ///
     /// A request count is divided, with the remainder going to the first
@@ -75,9 +36,139 @@ impl Budget {
     }
 }
 
+/// Worker-local budget policy, selected once before entering the event loop.
+/// These concrete types remove mode tests from per-request admission checks.
+pub trait RunBudget: Copy {
+    /// Only a zero request count is empty; a zero duration still arms its timer.
+    fn is_empty(self) -> bool;
+    /// Duration runs admit requests until their external timer stops the worker.
+    fn may_start(self, started: u64) -> bool;
+    /// Duration runs finish on their timer, never on a completion count.
+    fn is_met(self, finished: u64) -> bool;
+    fn expected_requests(self) -> Option<u64>;
+    fn deadline(self) -> Option<Duration>;
+}
+
+#[derive(Clone, Copy)]
+pub struct Counted(pub u64);
+
+impl RunBudget for Counted {
+    #[inline]
+    fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+    #[inline]
+    fn may_start(self, started: u64) -> bool {
+        started < self.0
+    }
+    #[inline]
+    fn is_met(self, finished: u64) -> bool {
+        finished >= self.0
+    }
+    #[inline]
+    fn expected_requests(self) -> Option<u64> {
+        Some(self.0)
+    }
+    #[inline]
+    fn deadline(self) -> Option<Duration> {
+        None
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Timed(pub Duration);
+
+impl RunBudget for Timed {
+    #[inline]
+    fn is_empty(self) -> bool {
+        false
+    }
+    #[inline]
+    fn may_start(self, _: u64) -> bool {
+        true
+    }
+    #[inline]
+    fn is_met(self, _: u64) -> bool {
+        false
+    }
+    #[inline]
+    fn expected_requests(self) -> Option<u64> {
+        None
+    }
+    #[inline]
+    fn deadline(self) -> Option<Duration> {
+        Some(self.0)
+    }
+}
+
+// Keep the former runtime policy as an oracle for unit tests. Production
+// workers only instantiate Counted and Timed.
+#[cfg(test)]
+impl RunBudget for Budget {
+    /// Nothing to do at all
+    fn is_empty(self) -> bool {
+        self == Budget::Requests(0)
+    }
+
+    /// May another request be started, given how many already have been?
+    ///
+    /// A duration run is bounded by its timer rather than by a count.
+    fn may_start(self, started: u64) -> bool {
+        match self {
+            Budget::Requests(n) => started < n,
+            Budget::Duration(_) => true,
+        }
+    }
+
+    /// Has the run met its own terms? A duration run ends on the timeout
+    /// instead, so this is never true for one.
+    fn is_met(self, finished: u64) -> bool {
+        match self {
+            Budget::Requests(n) => finished >= n,
+            Budget::Duration(_) => false,
+        }
+    }
+
+    /// How many requests this will take, when that is knowable in advance
+    fn expected_requests(self) -> Option<u64> {
+        match self {
+            Budget::Requests(n) => Some(n),
+            Budget::Duration(_) => None,
+        }
+    }
+
+    /// The deadline to arm, if there is one
+    fn deadline(self) -> Option<Duration> {
+        match self {
+            Budget::Duration(d) => Some(d),
+            Budget::Requests(_) => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn agrees_with_runtime_policy<B: RunBudget>(policy: B, original: Budget) {
+        assert_eq!(policy.is_empty(), original.is_empty());
+        assert_eq!(policy.expected_requests(), original.expected_requests());
+        assert_eq!(policy.deadline(), original.deadline());
+        for used in [0, 1, 2, 3, 4, u64::MAX - 1, u64::MAX] {
+            assert_eq!(policy.may_start(used), original.may_start(used));
+            assert_eq!(policy.is_met(used), original.is_met(used));
+        }
+    }
+
+    #[test]
+    fn concrete_policies_preserve_boundaries_including_zero_and_maximum() {
+        for n in [0, 1, 3, u64::MAX] {
+            agrees_with_runtime_policy(Counted(n), Budget::Requests(n));
+        }
+        for duration in [Duration::ZERO, Duration::from_nanos(1), Duration::MAX] {
+            agrees_with_runtime_policy(Timed(duration), Budget::Duration(duration));
+        }
+    }
 
     #[test]
     fn a_request_count_bounds_what_may_start() {
