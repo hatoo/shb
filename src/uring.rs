@@ -1,3 +1,5 @@
+pub mod wait;
+
 use std::net::SocketAddr;
 use std::os::fd::{AsRawFd, IntoRawFd, RawFd};
 use std::time::Duration;
@@ -67,11 +69,9 @@ fn make_socket(addr: &SocketAddr) -> Result<socket2::Socket> {
     Ok(socket)
 }
 
-/// Upper bound for a single submit_and_wait so workers notice a Ctrl-C
-/// shutdown request promptly even when completely idle. During active
-/// benchmarking CQEs arrive far more often, so this timeout almost never
-/// fires.
-pub const WAIT_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(100);
+/// Existing unpaced wait bound, retained to avoid changing its kernel wait path.
+/// Paced workers use deadline CQEs and shutdown notifications instead.
+pub const WAIT_TIMEOUT: Duration = Duration::from_millis(100);
 
 /// Largest batch of completions a single wait will hold out for
 ///
@@ -124,8 +124,8 @@ pub fn set_batch_size(completions: usize) {
 
 /// What a run asked for, if it asked, and if the kernel can hold out at all
 ///
-/// Without `min_wait_usec` a batch it cannot fill blocks until the 100ms
-/// [`WAIT_TIMEOUT`], so asking for one there is worse than not asking.
+/// Without `min_wait_usec`, an unfilled batch waits for the unpaced polling
+/// bound or a paced deadline. Fall back to a single event on those kernels.
 fn batch_override() -> Option<usize> {
     if !MIN_TIMEOUT_OK.load(std::sync::atomic::Ordering::Relaxed) {
         return None;
@@ -154,9 +154,8 @@ const BATCH_SHARE: usize = 4;
 
 /// How many CQEs one io_uring_enter should wait for
 ///
-/// Without `min_wait_usec` support the batch would block until the 100ms
-/// WAIT_TIMEOUT whenever it cannot be filled, which costs far more than the
-/// syscalls it saves, so fall back to waking on the first completion.
+/// Without `min_wait_usec` support, an unfilled batch waits for the unpaced
+/// polling bound or a paced deadline. Fall back to the first completion.
 pub fn batch_size(connections: usize) -> usize {
     if let Some(n) = batch_override() {
         return n;

@@ -721,12 +721,18 @@ cheap:
   is not worth anyone rewriting.
 - **HTTP/3 sends with UDP GSO**, batching up to 64 QUIC packets into one
   `sendmsg` when the kernel supports it.
-- **`-z` deadlines and QUIC timers are io_uring timeouts**, so an idle worker
-  sleeps in the kernel rather than polling.
+- **Rate-limited workers use io_uring deadline events** for rate schedules,
+  request/drain timeouts and QUIC timers. They wait for I/O or a deadline,
+  without a fixed polling interval. Overdue arrivals blocked by connection
+  or stream capacity wait for I/O rather than spinning. Without `--rate`,
+  workers retain their original wait path and its 100 ms upper bound;
+  QUIC and drain deadlines can shorten that bound. The pacing timer and
+  notification handling are compiled out of the unlimited worker.
 
-Ctrl-C sets an atomic flag that the workers notice within ~100 ms; they return
-their statistics normally, so an interrupted run still prints its report. A
-second Ctrl-C aborts immediately.
+Ctrl-C sets an atomic flag. Rate-limited workers also watch a shared eventfd
+so idle waits wake immediately; unlimited workers retain their bounded waits.
+Workers return their statistics normally, so an interrupted run still prints
+its report. A second Ctrl-C aborts immediately.
 
 ## Development
 

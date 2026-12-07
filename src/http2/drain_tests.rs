@@ -37,7 +37,7 @@ fn deadline_stops_issuing_before_the_timer_cqe_is_seen() {
     control.refresh(std::slice::from_mut(&mut conn), &mut Stats::default());
     assert!(control.draining());
     assert!(!control.expired());
-    assert!(control.wait_timeout() <= uring::WAIT_TIMEOUT);
+    assert!(control.deadline().is_some());
 }
 
 #[test]
@@ -113,7 +113,7 @@ fn drain_expiry_accounts_for_unsent_requests_without_success_samples() {
     let now = std::time::Instant::now();
     control.drain = Some((now, now));
     assert!(control.expired());
-    assert_eq!(control.wait_timeout(), Duration::ZERO);
+    assert!(control.deadline().unwrap() <= Instant::now());
 }
 
 #[test]

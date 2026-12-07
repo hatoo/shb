@@ -112,6 +112,14 @@ impl RunControl {
             })
     }
 
+    fn deadline(&self) -> Option<Instant> {
+        self.drain.and_then(|(issuing, finished)| {
+            let deadline = if self.stopped { finished } else { issuing };
+            Instant::now()
+                .checked_add(deadline.saturating_duration_since(std::time::Instant::now()))
+        })
+    }
+
     fn fail_connect(&self, stats: &mut Stats, started: &mut u64) {
         // No synthetic request is charged for an idle handshake after issuing
         // has stopped. Existing live streams are still failed separately.
@@ -501,7 +509,7 @@ fn drain_final_completions(
         if let Some(bid) = cqueue::buffer_select(flags) {
             buf_ring.recycle(bid);
         }
-        if ud == TIMEOUT_USER_DATA {
+        if uring::wait::is_control(ud) {
             continue;
         }
         let (op, conn_idx, generation) = uring::decode_user_data(ud);
@@ -695,11 +703,15 @@ pub fn run_worker_paced<P: Pacer>(
     // One bit per slot, reused across batches without allocation.
     let mut pending_flush = PendingFlush::new(connections);
 
+    let mut wait_timer = P::ENABLED.then(uring::wait::Wait::default);
     let mut ring = uring::build_worker_ring(connections)?;
     // Kept alive so that enter can use the registered ring fd; submitter, sq
     // and cq are disjoint borrows, and the ring is not touched from here on
     let (submitter, mut sq, mut cq) = ring.split();
     let submitter = uring::register_worker(submitter, connections, &buf_ring)?;
+    if let Some(timer) = &wait_timer {
+        timer.subscribe(&submitter, &mut sq)?;
+    }
 
     // The sockaddr / Timespec referenced by Connect SQEs must stay at a stable
     // address until completion
@@ -748,6 +760,7 @@ pub fn run_worker_paced<P: Pacer>(
     let batch = uring::batch_size_multiplexed(parallel);
 
     'outer: loop {
+        pace.begin_turn();
         control.refresh(&mut conns, &mut stats);
         if budget.is_met(stats.completed + stats.errors) && pace.arrivals_finished() {
             break;
@@ -797,9 +810,43 @@ pub fn run_worker_paced<P: Pacer>(
             }
             flush_pending(&submitter, &mut sq, &mut conns, &mut pending_flush)?;
         }
-        // Publish the tail of pushed SQEs before submitting
-        sq.sync();
-        uring::submit_and_wait_timeout(&submitter, pace.wait(control.wait_timeout()), batch)?;
+        // Pacing has its own compile-time wait path. Unlimited retains the
+        // original submission/wait behavior and never enters timer management.
+        if P::ENABLED {
+            let mut deadline = uring::wait::earlier(pace.deadline(), control.deadline());
+            if let Some(limit) = timeouts.request {
+                let request_deadline = conns
+                    .iter()
+                    .filter_map(|conn| {
+                        if let Some(oldest) = conn.streams.slot(0) {
+                            oldest.start.checked_add(limit)
+                        } else {
+                            let awaiting = if P::ENABLED {
+                                conn.tls.as_ref().is_some_and(TlsSession::is_handshaking)
+                                    && pace.ready()
+                            } else {
+                                control.may_start(started)
+                            };
+                            if conn.connected && (conn.held > 0 || awaiting) {
+                                conn.idle_since.checked_add(limit)
+                            } else {
+                                None
+                            }
+                        }
+                    })
+                    .min();
+                deadline = uring::wait::earlier(deadline, request_deadline);
+            }
+            wait_timer
+                .as_mut()
+                .unwrap()
+                .arm(&submitter, &mut sq, deadline)?;
+            sq.sync();
+            uring::wait::submit(&submitter, batch)?;
+        } else {
+            sq.sync();
+            uring::submit_and_wait_timeout(&submitter, control.wait_timeout(), batch)?;
+        }
 
         cq.sync();
         control.refresh(&mut conns, &mut stats);
@@ -865,6 +912,10 @@ pub fn run_worker_paced<P: Pacer>(
             }
             if ud == TIMEOUT_USER_DATA {
                 control.stop(&mut conns, &mut stats);
+                continue;
+            }
+            if P::ENABLED && uring::wait::is_control(ud) {
+                wait_timer.as_mut().unwrap().completion(ud, res)?;
                 continue;
             }
             let (op, conn_idx, generation) = uring::decode_user_data(ud);
