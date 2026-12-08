@@ -786,7 +786,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                         // Plaintext feeds the received bytes to the parser
                         // as they are; TLS decrypts into a reused scratch
                         // buffer first
-                        let done = match &mut conn.tls {
+                        let done: Result<usize> = match &mut conn.tls {
                             Some(tls) => {
                                 let parser = &mut conn.parser;
                                 let mut completed = 0;
@@ -794,18 +794,13 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                                     buf_ring.data(bid, res as usize),
                                     &mut plain,
                                     |bytes| {
-                                        completed +=
-                                            parser.feed(bytes).map_err(anyhow::Error::msg)?;
+                                        completed += parser.feed(bytes)?;
                                         Ok(())
                                     },
                                 )
                                 .map(|()| completed)
-                                .map_err(|_| ())
                             }
-                            None => conn
-                                .parser
-                                .feed(buf_ring.data(bid, res as usize))
-                                .map_err(|_| ()),
+                            None => conn.parser.feed(buf_ring.data(bid, res as usize)),
                         };
                         buf_ring.recycle(bid);
                         match done {
