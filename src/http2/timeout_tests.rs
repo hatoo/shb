@@ -11,7 +11,7 @@ fn start_at(n: u64) -> Instant {
 
 #[test]
 fn the_oldest_live_request_keeps_the_exact_timeout_boundary() {
-    let mut conn = Conn::new();
+    let mut conn = Conn::<Plaintext>::new();
     push(&mut conn, 1, start_at(10));
     push(&mut conn, 3, start_at(10)); // Equal timestamps are allowed.
     push(&mut conn, 5, start_at(20));
@@ -32,7 +32,7 @@ fn the_oldest_live_request_keeps_the_exact_timeout_boundary() {
 
 #[test]
 fn a_pinned_request_and_compacted_prefix_preserve_the_oldest_start() {
-    let mut conn = Conn::new();
+    let mut conn = Conn::<Plaintext>::new();
     for i in 0..4096 {
         push(&mut conn, 1 + 2 * i, start_at(i as u64));
     }
@@ -61,7 +61,7 @@ fn idle_timeouts_keep_held_requests_and_connect_state_distinct() {
     let now = start_at(100);
     let idle = start_at(10);
     let limit = now.duration_since(idle);
-    let mut conn = Conn::new();
+    let mut conn = Conn::<Plaintext>::new();
     conn.idle_since = idle;
     assert!(
         !conn.timed_out(now, limit, true),
@@ -93,7 +93,7 @@ fn idle_timeouts_keep_held_requests_and_connect_state_distinct() {
 
 #[test]
 fn reset_refusal_and_goaway_retire_only_their_own_timestamps() {
-    let mut conn = Conn::new();
+    let mut conn = Conn::<Plaintext>::new();
     let mut stats = Stats::default();
     let mut started = 4;
     for i in 0..4 {
@@ -123,7 +123,7 @@ fn reset_refusal_and_goaway_retire_only_their_own_timestamps() {
 
 #[test]
 fn timeout_decisions_and_accounting_match_a_full_scan_model() {
-    let mut conn = Conn::new();
+    let mut conn = Conn::<Plaintext>::new();
     let mut live = BTreeMap::<u32, Instant>::new();
     let mut stats = Stats::default();
     let mut started = 0;

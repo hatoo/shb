@@ -19,7 +19,7 @@ fn deadline_stops_issuing_before_the_timer_cqe_is_seen() {
     let mut attempts = 0;
     control.fail_connect(&mut stats, &mut attempts);
     assert_eq!((attempts, stats.connect_errors, stats.errors), (0, 0, 0));
-    let mut conn = Conn::new();
+    let mut conn = Conn::<Plaintext>::new();
     let mut h2 = Connection::new();
     h2.initiate();
     conn.h2 = Some(h2);
@@ -44,7 +44,7 @@ fn deadline_stops_issuing_before_the_timer_cqe_is_seen() {
 fn refused_requests_and_held_retries_are_charged_once_when_issuing_ends() {
     for answered in [0, 1] {
         let mut control = control();
-        let mut conn = Conn::new();
+        let mut conn = Conn::<Plaintext>::new();
         let start = Instant::now();
         conn.answered = answered;
         conn.held = 2;
@@ -88,7 +88,7 @@ fn refused_requests_and_held_retries_are_charged_once_when_issuing_ends() {
 
 #[test]
 fn drain_expiry_accounts_for_unsent_requests_without_success_samples() {
-    let mut conn = Conn::new();
+    let mut conn = Conn::<Plaintext>::new();
     let start = Instant::now();
     for id in [1, 3, 5] {
         conn.streams.push(id, InFlight { start, status: 200 });

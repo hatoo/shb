@@ -119,7 +119,7 @@ fn run_schedule(frames: &[Frame], cuts: &[usize]) {
 }
 
 fn run_schedule_with_ids(frames: &[Frame], cuts: &[usize], ids: &[u32]) {
-    let mut conn = Conn::new();
+    let mut conn = Conn::<Plaintext>::new();
     let mut protocol = Connection::new();
     protocol.initiate();
     protocol
