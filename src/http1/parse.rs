@@ -477,19 +477,11 @@ fn trim_cr(line: &[u8]) -> &[u8] {
 }
 
 fn trim_ows(mut b: &[u8]) -> &[u8] {
-    while let [first, rest @ ..] = b {
-        if *first == b' ' || *first == b'\t' {
-            b = rest;
-        } else {
-            break;
-        }
+    while let [b' ' | b'\t', rest @ ..] = b {
+        b = rest;
     }
-    while let [rest @ .., last] = b {
-        if *last == b' ' || *last == b'\t' {
-            b = rest;
-        } else {
-            break;
-        }
+    while let [rest @ .., b' ' | b'\t'] = b {
+        b = rest;
     }
     b
 }
