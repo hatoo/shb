@@ -26,6 +26,9 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
 
+      - name: Public interop curl cross-check tests
+        run: python3 -m unittest discover -s scripts -p test_interop.py -v
+
       - name: Build
         run: cargo build --release
 

@@ -10,7 +10,8 @@
 # The one status that is never acceptable is a 1xx: an interim response does
 # not finish the message, so recording one means we stopped reading early.
 #
-# One request per endpoint, so it is negligible load on someone else's server.
+# Failed requests are retried once, then cross-checked with curl. A remote
+# failure reproduced by curl is reported separately and does not fail CI.
 #
 # An endpoint earns its place here by covering an implementation nothing else
 # here covers, or by having caught something. Twenty sites behind the same CDN
@@ -30,12 +31,16 @@
 #   EXTRA=1 scripts/interop.sh      # and the known-good list as well
 #   SHB=target/dist/shb scripts/interop.sh
 #   VERBOSE=1 scripts/interop.sh    # show shb's stderr for failures
+#   CURL=/path/to/curl scripts/interop.sh # reference client (needs HTTP/2 + HTTP/3)
+#   INTEROP_ENDPOINTS_FILE=cases.txt scripts/interop.sh # a subset in the format below
 #
 set -uo pipefail
 
 SHB=${SHB:-./target/release/shb}
 VERBOSE=${VERBOSE:-}
 FILTER=${1:-all}
+source "$(dirname "${BASH_SOURCE[0]}")/interop-curl.sh"
+case "$FILTER" in all|h1|h2|h3) ;; *) echo "unknown protocol: $FILTER" >&2; exit 2 ;; esac
 
 if [ ! -x "$SHB" ]; then
     echo "no shb binary at $SHB (build one, or set SHB=...)" >&2
@@ -439,6 +444,10 @@ if [ -n "${EXTRA:-}" ]; then
 $KNOWN_GOOD"
 fi
 
+if [ -n "${INTEROP_ENDPOINTS_FILE:-}" ]; then
+    ENDPOINTS=$(cat "$INTEROP_ENDPOINTS_FILE") || exit 2
+fi
+
 flag_for() {
     case "$1" in
         h1) echo "" ;;
@@ -448,6 +457,7 @@ flag_for() {
 }
 
 pass=0
+external=0
 fail=0
 skipped=0
 failures=()
@@ -469,11 +479,14 @@ while IFS='|' read -r proto url note extra; do
     # servers something is always briefly unreachable or rate-limiting, and a
     # weekly run that cries wolf gets ignored. A protocol bug fails twice.
     for attempt in 1 2; do
+        shb_rc=0
         out=$(timeout 40 "$SHB" $(flag_for "$proto") \
             -c 1 -t 1 -n 1 --connect-timeout 10s \
-            ${extra_args[@]+"${extra_args[@]}"} -j "$url" 2>"$err")
+            ${extra_args[@]+"${extra_args[@]}"} -j "$url" 2>"$err") || shb_rc=$?
 
-        if [ -n "$out" ] && [ "${out:0:1}" = "{" ]; then
+        valid_json=false
+        if printf '%s' "$out" | jq -e 'type == "object" and (.requests.ok | type == "number") and (.requests.connectErrors | type == "number") and (.statusCodes | type == "object")' >/dev/null 2>&1; then
+            valid_json=true
             ok=$(printf '%s' "$out" | jq -r '.requests.ok')
             codes=$(printf '%s' "$out" | jq -r '.statusCodes | keys | join(",")')
             conn_err=$(printf '%s' "$out" | jq -r '.requests.connectErrors')
@@ -482,10 +495,16 @@ while IFS='|' read -r proto url note extra; do
         fi
 
         [ "$ok" = "1" ] && break
+        # Crashes and malformed successful output are local bugs, not outages.
+        if { [ "$shb_rc" -gt 1 ] && [ "$shb_rc" != 124 ]; } || { [ "$shb_rc" = 0 ] && [ "$valid_json" = false ]; }; then break; fi
         [ "$attempt" = "1" ] && sleep 3
     done
 
-    if [ "$ok" = "1" ] && [ "${codes#1}" != "$codes" ]; then
+    if { [ "$shb_rc" -gt 1 ] && [ "$shb_rc" != 124 ]; } || { [ "$shb_rc" = 0 ] && [ "$valid_json" = false ]; }; then
+        printf '%-4s %-38s %-9s %s\n' "$proto" "$url" "bad result" "shb exit=$shb_rc; $note"
+        failures+=("$proto $url invalid shb result (exit=$shb_rc)")
+        fail=$((fail + 1))
+    elif [ "$ok" = "1" ] && [ "${codes#1}" != "$codes" ]; then
         # A 1xx is an interim response: the real one follows it on the same
         # exchange (RFC 9110 Section 15.2), so recording one as the status
         # means we stopped reading too early. Servers that send a 103 Early
@@ -500,9 +519,16 @@ while IFS='|' read -r proto url note extra; do
     else
         reason="failed"
         [ "$conn_err" != "0" ] && reason="no connect"
-        printf '%-4s %-38s %-9s %s\n' "$proto" "$url" "$reason" "$note"
-        failures+=("$proto $url")
-        fail=$((fail + 1))
+        curl_rc=0
+        curl_probe "$proto" "$url" "${extra_args[@]}" || curl_rc=$?
+        if [ "$curl_rc" = 1 ]; then
+            printf '%-4s %-38s %-9s %s\n' "$proto" "$url" "curl fail" "$note; $CURL_PROBE_NOTE"
+            external=$((external + 1))
+        else
+            printf '%-4s %-38s %-9s %s\n' "$proto" "$url" "$reason" "$note; $CURL_PROBE_NOTE"
+            failures+=("$proto $url ($CURL_PROBE_NOTE)")
+            fail=$((fail + 1))
+        fi
         if [ -n "$VERBOSE" ] && [ -s "$err" ]; then
             sed 's/^/       /' "$err"
         fi
@@ -511,12 +537,10 @@ while IFS='|' read -r proto url note extra; do
 done <<< "$ENDPOINTS"
 
 echo
-echo "$pass passed, $fail failed$([ "$skipped" -gt 0 ] && echo ", $skipped filtered out")"
+echo "$pass passed, $external also failed in curl, $fail failed$([ "$skipped" -gt 0 ] && echo ", $skipped filtered out")"
 if [ "$fail" -gt 0 ]; then
     echo
-    echo "Failures are worth looking at one at a time: a server may simply not"
-    echo "offer the protocol (ALPN can pick http/1.1 even when h2 is asked for),"
-    echo "or may be refusing an unknown client outright."
+    echo "shb failures not excused by a matching curl transport failure:"
     printf '  %s\n' "${failures[@]}"
     exit 1
 fi
