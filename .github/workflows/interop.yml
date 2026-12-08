@@ -33,5 +33,15 @@ jobs:
       - name: Build
         run: cargo build --release
 
+      - name: Build HTTP/3-capable curl reference client
+        run: |
+          docker build -t shb-interop-curl:local docker/curl
+          scripts/interop-curl-container.sh --version
+          scripts/interop-curl-container.sh --version | grep '^Features:.*HTTP2.*HTTP3'
+
       - name: One request to each public endpoint
+        env:
+          CURL: ./scripts/interop-curl-container.sh
+          VERBOSE: 1
+          SHB_DEBUG: 1
         run: scripts/interop.sh "${{ inputs.protocol || 'all' }}"
