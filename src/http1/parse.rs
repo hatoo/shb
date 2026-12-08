@@ -11,8 +11,11 @@
 //! after every response, assuming keep-alive makes every second request fail.
 //! That check costs one extra name comparison on lines starting with `c`.
 
-use anyhow::{Context, Result, bail};
 use memchr::memchr;
+
+// Parser errors are fixed diagnostics; allocation and backtraces belong at
+// the application boundary, if needed.
+type Result<T> = std::result::Result<T, &'static str>;
 
 /// How the body of the response being read is delimited
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -184,7 +187,7 @@ impl Parser {
                         if status == 101 {
                             // The connection stops being HTTP/1.1 here, and a
                             // load generator has nothing to switch to
-                            bail!("unexpected 101 Switching Protocols");
+                            return Err("unexpected 101 Switching Protocols");
                         }
                         self.state = State::Head;
                         // An interim response carries no body and does not
@@ -229,7 +232,7 @@ impl Parser {
                         Body::Trailers
                     } else {
                         // The data plus its terminating CRLF
-                        let want = size.checked_add(2).context("chunk size overflow")?;
+                        let want = size.checked_add(2).ok_or("chunk size overflow")?;
                         Body::Chunk(want)
                     });
                 }
@@ -244,7 +247,7 @@ impl Parser {
                         let end = (2 - left) as usize;
                         let len = take.min(end as u64) as usize;
                         if buf[pos - len..pos] != b"\r\n"[end - len..end] {
-                            bail!("invalid chunk terminator");
+                            return Err("invalid chunk terminator");
                         }
                     }
                     if take < n {
@@ -347,23 +350,23 @@ fn scan_head(buf: &[u8], partial: &mut Option<Head>) -> Result<(usize, Option<Re
         // status code is always at the same offset. The line runs at least to
         // the end of the code, and the newline found above says it is all here.
         if nl < 12 || !buf.starts_with(b"HTTP/1.") {
-            bail!("not an HTTP/1.x response");
+            return Err("not an HTTP/1.x response");
         }
         let http_1_0 = match buf[7] {
             b'0' => true,
             b'1' => false,
             // "HTTP/1.9", or a two-digit minor that happened to start with a 1
-            _ => bail!("unsupported HTTP version"),
+            _ => return Err("unsupported HTTP version"),
         };
         if buf[8] != b' ' {
-            bail!("malformed status line");
+            return Err("malformed status line");
         }
         let status = parse_status(&buf[9..12])?;
         // A space and the reason phrase follow, but some servers send the code
         // and the line ending alone, and that is readable; a fourth digit is not
         match buf[12] {
             b' ' | b'\r' | b'\n' => {}
-            _ => bail!("malformed status line"),
+            _ => return Err("malformed status line"),
         }
         (
             Head {
@@ -421,7 +424,7 @@ fn scan_head(buf: &[u8], partial: &mut Option<Head>) -> Result<(usize, Option<Re
                 // Repeated fields are only allowed to agree; disagreeing ones
                 // are a framing attack, not a message (RFC 9112 Section 6.3)
                 if head.content_length.is_some_and(|prev| prev != n) {
-                    bail!("conflicting Content-Length");
+                    return Err("conflicting Content-Length");
                 }
                 head.content_length = Some(n);
             }
@@ -452,24 +455,24 @@ fn scan_head(buf: &[u8], partial: &mut Option<Head>) -> Result<(usize, Option<Re
 fn parse_status(b: &[u8]) -> Result<u16> {
     let (a, c, d) = (b[0], b[1], b[2]);
     if !a.is_ascii_digit() || !c.is_ascii_digit() || !d.is_ascii_digit() {
-        bail!("invalid status code");
+        return Err("invalid status code");
     }
     Ok((a - b'0') as u16 * 100 + (c - b'0') as u16 * 10 + (d - b'0') as u16)
 }
 
 fn parse_u64(b: &[u8]) -> Result<u64> {
     if b.is_empty() {
-        bail!("empty Content-Length");
+        return Err("empty Content-Length");
     }
     let mut n: u64 = 0;
     for &c in b {
         if !c.is_ascii_digit() {
-            bail!("invalid Content-Length");
+            return Err("invalid Content-Length");
         }
         n = n
             .checked_mul(10)
             .and_then(|n| n.checked_add((c - b'0') as u64))
-            .ok_or_else(|| anyhow::anyhow!("Content-Length overflow"))?;
+            .ok_or("Content-Length overflow")?;
     }
     Ok(n)
 }
@@ -482,7 +485,7 @@ fn parse_chunk_size(b: &[u8]) -> Result<u64> {
     };
     let b = trim_ows(b);
     if b.is_empty() {
-        bail!("empty chunk size");
+        return Err("empty chunk size");
     }
     let mut n: u64 = 0;
     for &c in b {
@@ -490,12 +493,12 @@ fn parse_chunk_size(b: &[u8]) -> Result<u64> {
             b'0'..=b'9' => c - b'0',
             b'a'..=b'f' => c - b'a' + 10,
             b'A'..=b'F' => c - b'A' + 10,
-            _ => bail!("invalid chunk size"),
+            _ => return Err("invalid chunk size"),
         };
         n = n
             .checked_mul(16)
             .and_then(|n| n.checked_add(d as u64))
-            .ok_or_else(|| anyhow::anyhow!("chunk size overflow"))?;
+            .ok_or("chunk size overflow")?;
     }
     Ok(n)
 }
@@ -574,7 +577,7 @@ fn final_coding(value: &[u8]) -> Result<Option<bool>> {
         }
     }
     if quoted {
-        bail!("unterminated Transfer-Encoding parameter");
+        return Err("unterminated Transfer-Encoding parameter");
     }
     let coding = trim_ows(&value[start..]);
     if !coding.is_empty() {
