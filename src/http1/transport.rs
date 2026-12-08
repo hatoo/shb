@@ -4,13 +4,21 @@ use super::*;
 /// session or owned send buffer; TLS owns both until kernel I/O has stopped.
 pub(super) trait Transport: Default + Sized {
     type Setup: ?Sized;
+    /// Worker-local receive storage; plaintext needs none.
+    type Scratch;
+    fn new_scratch() -> Self::Scratch;
     const TLS: bool;
     // Called after TCP Connect succeeds, before any send/receive processing.
     fn connect(&mut self, setup: &Self::Setup) -> Result<()>;
     fn outbound<'a>(&'a self, request: &'a [u8]) -> &'a [u8];
     fn reset(&mut self);
     fn close_notify(&mut self, fd: RawFd, sending: bool);
-    fn feed(&mut self, parser: &mut Parser, bytes: &[u8], scratch: &mut [u8]) -> Result<usize>;
+    fn feed(
+        &mut self,
+        parser: &mut Parser,
+        bytes: &[u8],
+        scratch: &mut Self::Scratch,
+    ) -> Result<usize>;
     fn peer_closed(&self) -> bool;
     fn queue_and_flush(
         conn: &mut Conn<Self>,
@@ -33,6 +41,8 @@ pub(super) struct Plaintext;
 
 impl Transport for Plaintext {
     type Setup = ();
+    type Scratch = ();
+    fn new_scratch() {}
     const TLS: bool = false;
     fn connect(&mut self, _: &()) -> Result<()> {
         Ok(())
@@ -42,7 +52,7 @@ impl Transport for Plaintext {
     }
     fn reset(&mut self) {}
     fn close_notify(&mut self, _: RawFd, _: bool) {}
-    fn feed(&mut self, parser: &mut Parser, bytes: &[u8], _: &mut [u8]) -> Result<usize> {
+    fn feed(&mut self, parser: &mut Parser, bytes: &[u8], _: &mut Self::Scratch) -> Result<usize> {
         parser.feed(bytes)
     }
     fn peer_closed(&self) -> bool {
@@ -120,6 +130,10 @@ impl Tls {
 
 impl Transport for Tls {
     type Setup = TlsSetup;
+    type Scratch = Vec<u8>;
+    fn new_scratch() -> Self::Scratch {
+        vec![0; 32 * 1024]
+    }
     const TLS: bool = true;
     fn connect(&mut self, setup: &TlsSetup) -> Result<()> {
         self.session = Some(TlsSession::new(setup)?);
@@ -154,7 +168,12 @@ impl Transport for Tls {
             );
         }
     }
-    fn feed(&mut self, parser: &mut Parser, bytes: &[u8], scratch: &mut [u8]) -> Result<usize> {
+    fn feed(
+        &mut self,
+        parser: &mut Parser,
+        bytes: &[u8],
+        scratch: &mut Self::Scratch,
+    ) -> Result<usize> {
         let mut completed = 0;
         self.session
             .as_mut()

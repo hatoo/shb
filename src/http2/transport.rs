@@ -3,7 +3,9 @@ use super::*;
 /// Select session storage and wire handling together, before the worker loop.
 pub(super) trait Transport: Default {
     type Setup: ?Sized;
-    const SCRATCH_LEN: usize;
+    /// Worker-local receive storage; plaintext needs none.
+    type Scratch;
+    fn new_scratch() -> Self::Scratch;
     fn connect(&mut self, setup: &Self::Setup, h2: &mut Connection) -> Result<()>;
     fn reset(&mut self);
     fn is_handshaking(&self) -> bool;
@@ -11,7 +13,7 @@ pub(super) trait Transport: Default {
         &mut self,
         h2: &mut Connection,
         bytes: &[u8],
-        scratch: &mut [u8],
+        scratch: &mut Self::Scratch,
         events: &mut Vec<Event>,
     ) -> Result<FeedStatus>;
     // Called only after the previous Send has released out.
@@ -30,7 +32,8 @@ pub(super) struct Plaintext;
 
 impl Transport for Plaintext {
     type Setup = ();
-    const SCRATCH_LEN: usize = 0;
+    type Scratch = ();
+    fn new_scratch() {}
     fn connect(&mut self, _: &(), h2: &mut Connection) -> Result<()> {
         h2.initiate();
         Ok(())
@@ -43,7 +46,7 @@ impl Transport for Plaintext {
         &mut self,
         h2: &mut Connection,
         bytes: &[u8],
-        _: &mut [u8],
+        _: &mut Self::Scratch,
         events: &mut Vec<Event>,
     ) -> Result<FeedStatus> {
         h2.feed(bytes, events)?;
@@ -73,7 +76,10 @@ pub(super) struct Tls {
 
 impl Transport for Tls {
     type Setup = TlsSetup;
-    const SCRATCH_LEN: usize = 64 * 1024;
+    type Scratch = Vec<u8>;
+    fn new_scratch() -> Self::Scratch {
+        vec![0; 64 * 1024]
+    }
     fn connect(&mut self, setup: &TlsSetup, _: &mut Connection) -> Result<()> {
         self.session = Some(TlsSession::new(setup)?);
         Ok(())
@@ -90,7 +96,7 @@ impl Transport for Tls {
         &mut self,
         h2: &mut Connection,
         bytes: &[u8],
-        scratch: &mut [u8],
+        scratch: &mut Self::Scratch,
         events: &mut Vec<Event>,
     ) -> Result<FeedStatus> {
         let tls = self.session.as_mut().expect("connected TLS session");

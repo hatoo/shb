@@ -811,7 +811,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
     }
 
     // Reusable buffer for decrypted plaintext (TLS mode)
-    let mut scratch = vec![0u8; T::SCRATCH_LEN];
+    let mut scratch = T::new_scratch();
     // How many completions one wait should collect before returning
     let batch = uring::batch_size_multiplexed(parallel);
 
