@@ -115,7 +115,7 @@ fn idle_tls_eof_does_not_consume_another_connections_request_budget() {
 #[test]
 fn completed_requests_disarm_timeout_and_ignore_late_transport_failures() {
     for timeout in [None, Some(Duration::from_secs(5))] {
-        let mut conn = Conn::new();
+        let mut conn = Conn::<Plaintext>::new();
         let mut stats = Stats::default();
         conn.begin_request(timeout);
         conn.mark_sent();
@@ -152,7 +152,7 @@ fn eof_still_finishes_close_delimited_bodies_and_rejects_truncation_once() {
             1,
         ),
     ] {
-        let mut conn = Conn::new();
+        let mut conn = Conn::<Plaintext>::new();
         let mut stats = Stats::default();
         conn.begin_request(None);
         conn.mark_sent();

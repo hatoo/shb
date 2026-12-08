@@ -137,7 +137,7 @@ fn terminal_response_does_not_bypass_a_queued_upload() {
     let request = b"POST / HTTP/1.1\r\nContent-Length: 7\r\n\r\npayload";
     {
         let (submitter, mut sq, _) = f.ring.split();
-        queue_and_flush_request::<false>(&submitter, &mut sq, 0, &mut f.conn, request).unwrap();
+        queue_and_flush_request::<Plaintext>(&submitter, &mut sq, 0, &mut f.conn, request).unwrap();
     }
     assert!(!f.conn.io_quiescent());
     f.retire();
