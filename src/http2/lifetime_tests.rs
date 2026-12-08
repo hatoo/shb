@@ -309,7 +309,11 @@ fn retirement_completes_a_queued_send_before_clearing_its_storage() {
         f.conn.h2 = Some(h2);
         {
             let (submitter, mut sq, _) = f.ring.split();
-            flush(&submitter, &mut sq, 0, &mut f.conn).unwrap();
+            if f.conn.tls.is_some() {
+                flush::<true>(&submitter, &mut sq, 0, &mut f.conn).unwrap();
+            } else {
+                flush::<false>(&submitter, &mut sq, 0, &mut f.conn).unwrap();
+            }
         }
         let sent = f.conn.out.clone();
         f.retire();
@@ -333,7 +337,11 @@ fn retirement_completes_a_queued_send_before_clearing_its_storage() {
         f.conn.h2 = Some(next);
         {
             let (submitter, mut sq, _) = f.ring.split();
-            flush(&submitter, &mut sq, 0, &mut f.conn).unwrap();
+            if f.conn.tls.is_some() {
+                flush::<true>(&submitter, &mut sq, 0, &mut f.conn).unwrap();
+            } else {
+                flush::<false>(&submitter, &mut sq, 0, &mut f.conn).unwrap();
+            }
         }
         let expected = f.conn.out.clone();
         let cqes = f.completions();
