@@ -471,12 +471,8 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
     }
 
     let mut stop = false;
-    // Plaintext scratch for the TLS path, reused across receives
-    let mut plain = if T::TLS {
-        vec![0u8; 32 * 1024]
-    } else {
-        Vec::new()
-    };
+    // Transport-specific storage, reused across receives in this worker.
+    let mut scratch = T::new_scratch();
     // How many completions one wait should collect before returning
     let batch = uring::batch_size(connections);
 
@@ -718,7 +714,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
                         let done = conn.transport.feed(
                             &mut conn.parser,
                             buf_ring.data(bid, res as usize),
-                            &mut plain,
+                            &mut scratch,
                         );
                         buf_ring.recycle(bid);
                         match done {
