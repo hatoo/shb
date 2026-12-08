@@ -301,6 +301,37 @@ struct ResponseHead {
     keep_alive: bool,
 }
 
+/// Most header lines are short. Avoid dispatching a general-purpose search
+/// for their first 64 bytes, but keep memchr's wider scan for long lines.
+#[inline]
+fn head_newline(buf: &[u8]) -> Option<usize> {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use std::arch::x86_64::{
+            __m128i, _mm_cmpeq_epi8, _mm_loadu_si128, _mm_movemask_epi8, _mm_set1_epi8,
+        };
+        let mut pos = 0;
+        // SSE2 is part of the x86-64 baseline. Every unaligned load stays in buf.
+        unsafe {
+            let needle = _mm_set1_epi8(b'\n' as i8);
+            while buf.len() - pos >= 16 {
+                let bytes = _mm_loadu_si128(buf.as_ptr().add(pos).cast::<__m128i>());
+                let matches = _mm_movemask_epi8(_mm_cmpeq_epi8(bytes, needle)) as u32;
+                if matches != 0 {
+                    return Some(pos + matches.trailing_zeros() as usize);
+                }
+                pos += 16;
+                if pos == 64 {
+                    return memchr(b'\n', &buf[pos..]).map(|n| pos + n);
+                }
+            }
+        }
+        buf[pos..].iter().position(|&b| b == b'\n').map(|n| pos + n)
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    memchr(b'\n', buf)
+}
+
 /// Consume complete lines, keeping metadata across receives. The unconsumed
 /// suffix is at most one incomplete line. Publish status/connection semantics
 /// only once the entire header block is complete, just as for a single receive.
@@ -308,7 +339,7 @@ fn scan_head(buf: &[u8], partial: &mut Option<Head>) -> Result<(usize, Option<Re
     let (mut head, mut pos) = if let Some(head) = partial.take() {
         (head, 0)
     } else {
-        let Some(nl) = memchr(b'\n', buf) else {
+        let Some(nl) = head_newline(buf) else {
             return Ok((0, None));
         };
         // "HTTP/1.1 200 OK": HTTP-version SP status-code SP reason-phrase, the
@@ -348,7 +379,7 @@ fn scan_head(buf: &[u8], partial: &mut Option<Head>) -> Result<(usize, Option<Re
         )
     };
     loop {
-        let Some(rel) = memchr(b'\n', &buf[pos..]) else {
+        let Some(rel) = head_newline(&buf[pos..]) else {
             *partial = Some(head);
             return Ok((pos, None));
         };
@@ -550,6 +581,50 @@ mod tests {
 
     fn resp(s: &str) -> Vec<u8> {
         s.replace('\n', "\r\n").into_bytes()
+    }
+
+    #[test]
+    fn header_newline_matches_scalar_at_vector_and_fallback_boundaries() {
+        // Vary both slice alignment and length. High-bit bytes and vertical
+        // tabs are not LF; multiple LFs must still return the first one.
+        for fill in [0, b'x', b'\r', 0x0b, 0x8a, 0xff] {
+            let mut storage = [fill; 160];
+            for offset in 0..16 {
+                for len in 0..=129 {
+                    let buf = &mut storage[offset..offset + len];
+                    assert_eq!(head_newline(buf), None);
+                    for pos in 0..len {
+                        buf[pos] = b'\n';
+                        buf[len - 1] = b'\n';
+                        assert_eq!(
+                            head_newline(buf),
+                            Some(pos),
+                            "offset={offset}, len={len}, pos={pos}"
+                        );
+                        buf[pos] = fill;
+                        buf[len - 1] = fill;
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn header_newline_matches_scalar_for_arbitrary_bytes() {
+        let mut state = 0x73ac_459e_81d2_b60fu64;
+        let mut storage = [0u8; 1039];
+        for _ in 0..2048 {
+            for byte in &mut storage {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                *byte = state as u8;
+            }
+            let offset = (state as usize >> 16) % 16;
+            let len = state as usize % 1024;
+            let buf = &storage[offset..offset + len];
+            assert_eq!(head_newline(buf), buf.iter().position(|&b| b == b'\n'));
+        }
     }
 
     #[test]
