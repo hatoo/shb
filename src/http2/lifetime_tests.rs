@@ -3,15 +3,17 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::os::fd::IntoRawFd;
 
-struct Fixture {
+type Fixture = TransportFixture<Plaintext>;
+
+struct TransportFixture<T: Transport> {
     // Fields drop in declaration order, including after a failed assertion.
     ring: io_uring::IoUring,
     buffers: BufRing,
-    conn: Conn,
+    conn: Conn<T>,
     peer: TcpStream,
 }
 
-impl Fixture {
+impl<T: Transport> TransportFixture<T> {
     fn new() -> Self {
         Self::with_buffers(8)
     }
@@ -264,7 +266,7 @@ fn final_completion_drain_ignores_timeouts_and_recycles_receive_buffers() {
     f.retire();
 }
 
-impl Drop for Fixture {
+impl<T: Transport> Drop for TransportFixture<T> {
     fn drop(&mut self) {
         // close does not deallocate out; the ring is then dropped first.
         self.conn.close();
@@ -297,23 +299,14 @@ fn retirement_cancels_queued_and_submitted_receives_and_releases_the_socket() {
 
 #[test]
 fn retirement_completes_a_queued_send_before_clearing_its_storage() {
-    for tls in [false, true] {
-        let mut f = Fixture::new();
+    fn check<T: Transport>(setup: &T::Setup) {
+        let mut f = TransportFixture::<T>::new();
         let mut h2 = Connection::new();
-        if tls {
-            f.conn.tls =
-                Some(TlsSession::new(&crate::tls::setup("localhost", b"h2").unwrap()).unwrap());
-        } else {
-            h2.initiate();
-        }
+        f.conn.transport.connect(setup, &mut h2).unwrap();
         f.conn.h2 = Some(h2);
         {
             let (submitter, mut sq, _) = f.ring.split();
-            if f.conn.tls.is_some() {
-                flush::<true>(&submitter, &mut sq, 0, &mut f.conn).unwrap();
-            } else {
-                flush::<false>(&submitter, &mut sq, 0, &mut f.conn).unwrap();
-            }
+            flush(&submitter, &mut sq, 0, &mut f.conn).unwrap();
         }
         let sent = f.conn.out.clone();
         f.retire();
@@ -333,15 +326,11 @@ fn retirement_completes_a_queued_send_before_clearing_its_storage() {
         // Replacing the output allocation must not feed the previous socket or
         // reuse its send identity, for either h2 plaintext or TLS ciphertext.
         let mut next = Connection::new();
-        next.initiate();
+        f.conn.transport.connect(setup, &mut next).unwrap();
         f.conn.h2 = Some(next);
         {
             let (submitter, mut sq, _) = f.ring.split();
-            if f.conn.tls.is_some() {
-                flush::<true>(&submitter, &mut sq, 0, &mut f.conn).unwrap();
-            } else {
-                flush::<false>(&submitter, &mut sq, 0, &mut f.conn).unwrap();
-            }
+            flush(&submitter, &mut sq, 0, &mut f.conn).unwrap();
         }
         let expected = f.conn.out.clone();
         let cqes = f.completions();
@@ -355,6 +344,8 @@ fn retirement_completes_a_queued_send_before_clearing_its_storage() {
         assert_eq!(got, expected);
         f.retire();
     }
+    check::<Plaintext>(&());
+    check::<Tls>(&crate::tls::setup("localhost", b"h2").unwrap());
 }
 
 #[test]

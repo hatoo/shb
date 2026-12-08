@@ -3,15 +3,17 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::os::fd::IntoRawFd;
 
-struct Fixture {
+type Fixture = TransportFixture<Plaintext>;
+
+struct TransportFixture<T: Transport> {
     // Fields drop in declaration order, including after a failed assertion.
     ring: io_uring::IoUring,
     buffers: BufRing,
-    conn: Conn,
+    conn: Conn<T>,
     peer: TcpStream,
 }
 
-impl Fixture {
+impl<T: Transport> TransportFixture<T> {
     fn new() -> Self {
         Self::with_buffers(8)
     }
@@ -117,7 +119,7 @@ impl Fixture {
     }
 }
 
-impl Drop for Fixture {
+impl<T: Transport> Drop for TransportFixture<T> {
     fn drop(&mut self) {
         // Do not mutate borrowed ciphertext on a failed assertion. Close the
         // raw fd only; declaration order destroys the ring before its storage.
@@ -154,19 +156,15 @@ fn retirement_cancels_queued_and_submitted_receives_and_releases_the_socket() {
 
 #[test]
 fn retirement_completes_a_queued_send_before_clearing_its_storage() {
-    fn check<const TLS: bool>() {
-        let mut f = Fixture::new();
+    fn check<T: Transport>(setup: &T::Setup) {
+        let mut f = TransportFixture::<T>::new();
         let request = b"GET /old HTTP/1.1\r\nHost: localhost\r\n\r\n";
-        if TLS {
-            f.conn.tls = Some(
-                TlsSession::new(&crate::tls::setup("localhost", b"http/1.1").unwrap()).unwrap(),
-            );
-        }
+        f.conn.transport.connect(setup).unwrap();
         {
             let (submitter, mut sq, _) = f.ring.split();
-            queue_and_flush_request::<TLS>(&submitter, &mut sq, 0, &mut f.conn, request).unwrap();
+            queue_and_flush_request::<T>(&submitter, &mut sq, 0, &mut f.conn, request).unwrap();
         }
-        let sent = f.conn.outbound::<TLS>(request).to_vec();
+        let sent = f.conn.outbound(request).to_vec();
         f.retire();
         // Read the CQ without submitting anything: retire must consume the queued
         // SQE and finish/cancel its access to out before close clears it.
@@ -184,16 +182,12 @@ fn retirement_completes_a_queued_send_before_clearing_its_storage() {
         // A replacement uses the new generation and request bytes, for both
         // the shared plain request and connection-owned TLS output paths.
         let request = b"GET /replacement HTTP/1.1\r\nHost: localhost\r\n\r\n";
-        if TLS {
-            f.conn.tls = Some(
-                TlsSession::new(&crate::tls::setup("localhost", b"http/1.1").unwrap()).unwrap(),
-            );
-        }
+        f.conn.transport.connect(setup).unwrap();
         {
             let (submitter, mut sq, _) = f.ring.split();
-            queue_and_flush_request::<TLS>(&submitter, &mut sq, 0, &mut f.conn, request).unwrap();
+            queue_and_flush_request::<T>(&submitter, &mut sq, 0, &mut f.conn, request).unwrap();
         }
-        let expected = f.conn.outbound::<TLS>(request).to_vec();
+        let expected = f.conn.outbound(request).to_vec();
         let cqes = f.completions();
         assert!(
             cqes.iter()
@@ -205,8 +199,8 @@ fn retirement_completes_a_queued_send_before_clearing_its_storage() {
         assert_eq!(got, expected);
         f.retire();
     }
-    check::<false>();
-    check::<true>();
+    check::<Plaintext>(&());
+    check::<Tls>(&crate::tls::setup("localhost", b"http/1.1").unwrap());
 }
 
 #[test]
@@ -353,13 +347,22 @@ fn retirement_cancels_a_pending_connect_and_its_linked_timeout() {
 
 #[test]
 fn retirement_cancels_a_blocked_send_before_reusing_its_storage() {
-    for single in [false, true] {
-        blocked_send_retirement(single);
-    }
+    blocked_send_retirement(Plaintext, true);
+    blocked_send_retirement(
+        Tls {
+            session: Some(
+                TlsSession::new(&crate::tls::setup("localhost", b"http/1.1").unwrap()).unwrap(),
+            ),
+            out: vec![0x76; 4 * 1024 * 1024],
+        },
+        false,
+    );
 }
 
-fn blocked_send_retirement(single: bool) {
-    let mut f = Fixture::new();
+fn blocked_send_retirement<T: Transport>(transport: T, single: bool) {
+    let mut request = vec![0x76; 4 * 1024 * 1024];
+    let mut f = TransportFixture::<T>::new();
+    f.conn.transport = transport;
     f.conn.recv_single = single;
     let borrowed = unsafe { std::os::fd::BorrowedFd::borrow_raw(f.conn.fd) };
     let socket = socket2::SockRef::from(&borrowed);
@@ -386,17 +389,19 @@ fn blocked_send_retirement(single: bool) {
             break;
         }
     }
-    if !single {
-        f.conn.tls =
-            Some(TlsSession::new(&crate::tls::setup("localhost", b"http/1.1").unwrap()).unwrap());
-    }
-    f.conn.out = vec![0x76; 4 * 1024 * 1024];
+
     f.conn.sending = true;
     loop {
         {
             let (submitter, mut sq, _) = f.ring.split();
-            uring::push_send_slice(&submitter, &mut sq, 0, 0, &f.conn.out[f.conn.out_off..])
-                .unwrap();
+            uring::push_send_slice(
+                &submitter,
+                &mut sq,
+                0,
+                0,
+                &f.conn.outbound(&request)[f.conn.out_off..],
+            )
+            .unwrap();
         }
         let cqes = f.completions();
         if cqes.is_empty() {
@@ -406,7 +411,7 @@ fn blocked_send_retirement(single: bool) {
         assert!(cqes[0].result() > 0);
         f.conn.out_off += cqes[0].result() as usize;
         assert!(
-            f.conn.out_off < f.conn.out.len(),
+            f.conn.out_off < f.conn.outbound(&request).len(),
             "test must leave a partial send pending"
         );
     }
@@ -418,7 +423,8 @@ fn blocked_send_retirement(single: bool) {
         "blocked send must stop borrowing out before it is cleared"
     );
     // No kernel reference remains, so growing/replacing out is safe now.
-    f.conn.out = vec![0x92; 8 * 1024 * 1024];
+    f.conn.transport = T::default();
+    request.resize(8 * 1024 * 1024, 0x92);
 }
 
 fn server_config() -> std::sync::Arc<rustls::ServerConfig> {
@@ -729,7 +735,7 @@ fn decrypt_upload(server: &mut rustls::ServerConnection, mut wire: &[u8]) -> Vec
 }
 
 fn establish_tls(
-    f: &mut Fixture,
+    f: &mut TransportFixture<Tls>,
     version: &'static rustls::SupportedProtocolVersion,
 ) -> rustls::ServerConnection {
     let mut tls = TlsSession::new(&crate::tls::setup("localhost", b"http/1.1").unwrap()).unwrap();
@@ -746,7 +752,7 @@ fn establish_tls(
         if sent.is_empty() && reply.is_empty() {
             assert!(!tls.is_handshaking());
             assert!(!peer.is_handshaking());
-            f.conn.tls = Some(tls);
+            f.conn.transport.session = Some(tls);
             return peer;
         }
     }
@@ -756,7 +762,7 @@ fn establish_tls(
 #[test]
 fn next_tls_request_preserves_pending_send_storage_and_clock() {
     for version in [&rustls::version::TLS12, &rustls::version::TLS13] {
-        let mut f = Fixture::new();
+        let mut f = TransportFixture::<Tls>::new();
         let mut peer = establish_tls(&mut f, version);
         let first = b"GET /first HTTP/1.1\r\nHost: localhost\r\n\r\n";
         let next: Vec<_> = (0..131073).map(|i| (i % 251) as u8).collect();
@@ -764,16 +770,20 @@ fn next_tls_request_preserves_pending_send_storage_and_clock() {
         let deadline = f.conn.deadline;
         {
             let (submitter, mut sq, _) = f.ring.split();
-            queue_and_flush_request::<true>(&submitter, &mut sq, 0, &mut f.conn, first).unwrap();
+            queue_and_flush_request::<Tls>(&submitter, &mut sq, 0, &mut f.conn, first).unwrap();
         }
         assert!(f.conn.sending && !f.conn.unsent && f.conn.active);
         assert_eq!(f.conn.deadline, deadline);
-        let wire = f.conn.out.clone();
+        let wire = f.conn.transport.out.clone();
         assert!(
             !wire.is_empty(),
             "prepared ciphertext was cleared before submission"
         );
-        let storage = (f.conn.out.as_ptr(), f.conn.out.capacity(), f.conn.out_off);
+        let storage = (
+            f.conn.transport.out.as_ptr(),
+            f.conn.transport.out.capacity(),
+            f.conn.out_off,
+        );
         let first_start = f.conn.request_start;
 
         // A response may finish before its Send CQE is processed. Queuing the
@@ -784,13 +794,17 @@ fn next_tls_request_preserves_pending_send_storage_and_clock() {
         let next_deadline = f.conn.deadline;
         {
             let (submitter, mut sq, _) = f.ring.split();
-            queue_and_flush_request::<true>(&submitter, &mut sq, 0, &mut f.conn, &next).unwrap();
-            flush::<true>(&submitter, &mut sq, 0, &mut f.conn, &next).unwrap();
+            queue_and_flush_request::<Tls>(&submitter, &mut sq, 0, &mut f.conn, &next).unwrap();
+            flush::<Tls>(&submitter, &mut sq, 0, &mut f.conn, &next).unwrap();
             assert_eq!(sq.len(), 1);
         }
-        assert_eq!(f.conn.out, wire);
+        assert_eq!(f.conn.transport.out, wire);
         assert_eq!(
-            (f.conn.out.as_ptr(), f.conn.out.capacity(), f.conn.out_off),
+            (
+                f.conn.transport.out.as_ptr(),
+                f.conn.transport.out.capacity(),
+                f.conn.out_off
+            ),
             storage
         );
         assert!(f.conn.unsent && f.conn.active);
@@ -808,12 +822,12 @@ fn next_tls_request_preserves_pending_send_storage_and_clock() {
         f.conn.sending = false;
         {
             let (submitter, mut sq, _) = f.ring.split();
-            flush::<true>(&submitter, &mut sq, 0, &mut f.conn, &next).unwrap();
+            flush::<Tls>(&submitter, &mut sq, 0, &mut f.conn, &next).unwrap();
         }
         assert!(!f.conn.unsent && f.conn.sending);
         assert!(f.conn.request_start >= first_start);
         assert_eq!(f.conn.deadline, next_deadline);
-        let wire = f.conn.out.clone();
+        let wire = f.conn.transport.out.clone();
         let mut received = Vec::new();
         while f.conn.out_off < wire.len() {
             let cqes = f.completions();
@@ -827,8 +841,14 @@ fn next_tls_request_preserves_pending_send_storage_and_clock() {
             f.conn.out_off += n;
             if f.conn.out_off < wire.len() {
                 let (submitter, mut sq, _) = f.ring.split();
-                uring::push_send_slice(&submitter, &mut sq, 0, 0, &f.conn.out[f.conn.out_off..])
-                    .unwrap();
+                uring::push_send_slice(
+                    &submitter,
+                    &mut sq,
+                    0,
+                    0,
+                    &f.conn.transport.out[f.conn.out_off..],
+                )
+                .unwrap();
             }
         }
         assert_eq!(received, wire);
@@ -836,7 +856,7 @@ fn next_tls_request_preserves_pending_send_storage_and_clock() {
         f.conn.sending = false;
         {
             let (submitter, mut sq, _) = f.ring.split();
-            flush::<true>(&submitter, &mut sq, 0, &mut f.conn, &next).unwrap();
+            flush::<Tls>(&submitter, &mut sq, 0, &mut f.conn, &next).unwrap();
             assert!(sq.is_empty(), "request was submitted twice");
         }
         f.retire();

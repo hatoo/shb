@@ -38,7 +38,7 @@ fn assert_samples(stats: &Stats, completed: u64) {
 
 #[test]
 fn late_connect_failures_preserve_live_requests_and_their_timestamps() {
-    let mut conn = Conn::new();
+    let mut conn = Conn::<Plaintext>::new();
     let mut stats = Stats::default();
     let mut started = 0;
     let budget = Budget::Requests(3);
@@ -81,7 +81,7 @@ fn failed_attempts_charge_only_unassigned_budget_at_each_boundary() {
 
 #[test]
 fn exhausted_budget_still_fails_live_requests_and_held_give_backs_once() {
-    let mut conn = Conn::new();
+    let mut conn = Conn::<Plaintext>::new();
     let mut stats = Stats::default();
     let mut started = 0;
     let budget = Budget::Requests(3);
@@ -116,7 +116,7 @@ fn exhausted_budget_still_fails_live_requests_and_held_give_backs_once() {
 
 #[test]
 fn a_confirmed_give_back_can_pay_for_a_later_connect_failure() {
-    let mut conn = Conn::new();
+    let mut conn = Conn::<Plaintext>::new();
     let mut stats = Stats::default();
     let mut started = 0;
     let budget = Budget::Requests(3);
