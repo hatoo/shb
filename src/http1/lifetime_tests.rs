@@ -154,19 +154,19 @@ fn retirement_cancels_queued_and_submitted_receives_and_releases_the_socket() {
 
 #[test]
 fn retirement_completes_a_queued_send_before_clearing_its_storage() {
-    for tls in [false, true] {
+    fn check<const TLS: bool>() {
         let mut f = Fixture::new();
         let request = b"GET /old HTTP/1.1\r\nHost: localhost\r\n\r\n";
-        if tls {
+        if TLS {
             f.conn.tls = Some(
                 TlsSession::new(&crate::tls::setup("localhost", b"http/1.1").unwrap()).unwrap(),
             );
         }
         {
             let (submitter, mut sq, _) = f.ring.split();
-            queue_and_flush_request(&submitter, &mut sq, 0, &mut f.conn, request).unwrap();
+            queue_and_flush_request::<TLS>(&submitter, &mut sq, 0, &mut f.conn, request).unwrap();
         }
-        let sent = f.conn.outbound(request).to_vec();
+        let sent = f.conn.outbound::<TLS>(request).to_vec();
         f.retire();
         // Read the CQ without submitting anything: retire must consume the queued
         // SQE and finish/cancel its access to out before close clears it.
@@ -184,16 +184,16 @@ fn retirement_completes_a_queued_send_before_clearing_its_storage() {
         // A replacement uses the new generation and request bytes, for both
         // the shared plain request and connection-owned TLS output paths.
         let request = b"GET /replacement HTTP/1.1\r\nHost: localhost\r\n\r\n";
-        if tls {
+        if TLS {
             f.conn.tls = Some(
                 TlsSession::new(&crate::tls::setup("localhost", b"http/1.1").unwrap()).unwrap(),
             );
         }
         {
             let (submitter, mut sq, _) = f.ring.split();
-            queue_and_flush_request(&submitter, &mut sq, 0, &mut f.conn, request).unwrap();
+            queue_and_flush_request::<TLS>(&submitter, &mut sq, 0, &mut f.conn, request).unwrap();
         }
-        let expected = f.conn.outbound(request).to_vec();
+        let expected = f.conn.outbound::<TLS>(request).to_vec();
         let cqes = f.completions();
         assert!(
             cqes.iter()
@@ -205,6 +205,8 @@ fn retirement_completes_a_queued_send_before_clearing_its_storage() {
         assert_eq!(got, expected);
         f.retire();
     }
+    check::<false>();
+    check::<true>();
 }
 
 #[test]
@@ -762,7 +764,7 @@ fn next_tls_request_preserves_pending_send_storage_and_clock() {
         let deadline = f.conn.deadline;
         {
             let (submitter, mut sq, _) = f.ring.split();
-            queue_and_flush_request(&submitter, &mut sq, 0, &mut f.conn, first).unwrap();
+            queue_and_flush_request::<true>(&submitter, &mut sq, 0, &mut f.conn, first).unwrap();
         }
         assert!(f.conn.sending && !f.conn.unsent && f.conn.active);
         assert_eq!(f.conn.deadline, deadline);
@@ -782,8 +784,8 @@ fn next_tls_request_preserves_pending_send_storage_and_clock() {
         let next_deadline = f.conn.deadline;
         {
             let (submitter, mut sq, _) = f.ring.split();
-            queue_and_flush_request(&submitter, &mut sq, 0, &mut f.conn, &next).unwrap();
-            flush(&submitter, &mut sq, 0, &mut f.conn, &next).unwrap();
+            queue_and_flush_request::<true>(&submitter, &mut sq, 0, &mut f.conn, &next).unwrap();
+            flush::<true>(&submitter, &mut sq, 0, &mut f.conn, &next).unwrap();
             assert_eq!(sq.len(), 1);
         }
         assert_eq!(f.conn.out, wire);
@@ -806,7 +808,7 @@ fn next_tls_request_preserves_pending_send_storage_and_clock() {
         f.conn.sending = false;
         {
             let (submitter, mut sq, _) = f.ring.split();
-            flush(&submitter, &mut sq, 0, &mut f.conn, &next).unwrap();
+            flush::<true>(&submitter, &mut sq, 0, &mut f.conn, &next).unwrap();
         }
         assert!(!f.conn.unsent && f.conn.sending);
         assert!(f.conn.request_start >= first_start);
@@ -834,7 +836,7 @@ fn next_tls_request_preserves_pending_send_storage_and_clock() {
         f.conn.sending = false;
         {
             let (submitter, mut sq, _) = f.ring.split();
-            flush(&submitter, &mut sq, 0, &mut f.conn, &next).unwrap();
+            flush::<true>(&submitter, &mut sq, 0, &mut f.conn, &next).unwrap();
             assert!(sq.is_empty(), "request was submitted twice");
         }
         f.retire();

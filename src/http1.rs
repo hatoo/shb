@@ -110,10 +110,11 @@ impl Conn {
     /// it built for itself, or the request, which every connection on the run
     /// shares and none of them writes to. `out_off` is how far into it the
     /// socket has got, and is the only part of that which is per-connection.
-    fn outbound<'a>(&'a self, request: &'a [u8]) -> &'a [u8] {
-        match self.tls {
-            Some(_) => &self.out,
-            None => request,
+    fn outbound<'a, const TLS: bool>(&'a self, request: &'a [u8]) -> &'a [u8] {
+        if TLS && self.tls.is_some() {
+            &self.out
+        } else {
+            request
         }
     }
 
@@ -270,37 +271,36 @@ fn retire(
 /// through the previous copy: rewound under it, the Send CQE would carry on
 /// from the new offset and splice the tail of one request into the head of
 /// the next.
-fn queue_request(conn: &mut Conn, request: &[u8]) -> Result<()> {
-    match &mut conn.tls {
-        Some(tls) => tls.write_plaintext(request),
-        None => {
-            if conn.sending {
-                conn.queued = true;
-            } else {
-                conn.out_off = 0;
-            }
-            Ok(())
-        }
+fn queue_request<const TLS: bool>(conn: &mut Conn, request: &[u8]) -> Result<()> {
+    if TLS && let Some(tls) = &mut conn.tls {
+        return tls.write_plaintext(request);
     }
+    if conn.sending {
+        conn.queued = true;
+    } else {
+        conn.out_off = 0;
+    }
+    Ok(())
 }
 
 /// Borrow the immutable request until TLS has accepted and drained its bytes.
 /// A pending Send still owns `out`, so an early response keeps the queued path.
-fn queue_and_flush_request(
+fn queue_and_flush_request<const TLS: bool>(
     submitter: &Submitter<'_>,
     sq: &mut squeue::SubmissionQueue<'_>,
     conn_idx: usize,
     conn: &mut Conn,
     request: &[u8],
 ) -> Result<()> {
-    if !conn.sending
+    if TLS
+        && !conn.sending
         && let Some(tls) = &mut conn.tls
     {
         tls.write_plaintext_and_take_ciphertext(request, &mut conn.out)?;
         return submit_tls_output(submitter, sq, conn_idx, conn);
     }
-    queue_request(conn, request)?;
-    flush(submitter, sq, conn_idx, conn, request)
+    queue_request::<TLS>(conn, request)?;
+    flush::<TLS>(submitter, sq, conn_idx, conn, request)
 }
 
 /// Submit already prepared TLS output without draining (and clearing) it again.
@@ -326,7 +326,7 @@ fn submit_tls_output(
 ///
 /// TLS mode drains the pending ciphertext (handshake messages included)
 /// into `out` first.
-fn flush(
+fn flush<const TLS: bool>(
     submitter: &Submitter<'_>,
     sq: &mut squeue::SubmissionQueue<'_>,
     conn_idx: usize,
@@ -336,10 +336,10 @@ fn flush(
     if conn.sending {
         return Ok(());
     }
-    if let Some(tls) = &mut conn.tls {
+    if TLS && let Some(tls) = &mut conn.tls {
         tls.take_ciphertext_into(&mut conn.out)?;
         submit_tls_output(submitter, sq, conn_idx, conn)?;
-    } else if conn.out_off < conn.outbound(request).len() {
+    } else if conn.out_off < conn.outbound::<TLS>(request).len() {
         conn.mark_sent();
         conn.sending = true;
         let generation = conn.generation;
@@ -348,7 +348,7 @@ fn flush(
             sq,
             conn_idx,
             generation,
-            &conn.outbound(request)[conn.out_off..],
+            &conn.outbound::<TLS>(request)[conn.out_off..],
         )?;
     }
     Ok(())
@@ -429,8 +429,43 @@ pub fn run_worker_paced<P: Pacer>(
     timeout: Option<Duration>,
     pace: P,
 ) -> Result<Stats> {
+    if tls_setup.is_some() {
+        run_worker_with_transport::<P, true>(
+            target,
+            tls_setup,
+            connections,
+            budget,
+            connect_timeout,
+            timeout,
+            pace,
+        )
+    } else {
+        run_worker_with_transport::<P, false>(
+            target,
+            tls_setup,
+            connections,
+            budget,
+            connect_timeout,
+            timeout,
+            pace,
+        )
+    }
+}
+
+// Resolve transport once, outside the loop. Keep Conn's layout the same for
+// both modes; the constant removes TLS work from plaintext send/receive paths.
+#[allow(clippy::too_many_arguments)]
+fn run_worker_with_transport<P: Pacer, const TLS: bool>(
+    target: &Target,
+    tls_setup: Option<&TlsSetup>,
+    connections: usize,
+    budget: Budget,
+    connect_timeout: Duration,
+    timeout: Option<Duration>,
+    pace: P,
+) -> Result<Stats> {
     match pace.budget(budget) {
-        Budget::Requests(n) => run_worker_with_budget(
+        Budget::Requests(n) => run_worker_with_budget::<P, _, TLS>(
             target,
             tls_setup,
             connections,
@@ -439,7 +474,7 @@ pub fn run_worker_paced<P: Pacer>(
             timeout,
             pace,
         ),
-        Budget::Duration(d) => run_worker_with_budget(
+        Budget::Duration(d) => run_worker_with_budget::<P, _, TLS>(
             target,
             tls_setup,
             connections,
@@ -455,7 +490,7 @@ pub fn run_worker_paced<P: Pacer>(
 // event loops have independent stack/register allocation.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn run_worker_with_budget<P: Pacer, B: RunBudget>(
+fn run_worker_with_budget<P: Pacer, B: RunBudget, const TLS: bool>(
     target: &Target,
     tls_setup: Option<&TlsSetup>,
     connections: usize,
@@ -487,7 +522,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
     let mut conns: Vec<Conn> = Vec::with_capacity(connections);
     for _ in 0..connections {
         let mut conn = Conn::new();
-        conn.recv_single = target.disable_keepalive && tls_setup.is_none();
+        conn.recv_single = target.disable_keepalive && !TLS;
         // The method never changes during a run, so the parser is told once
         conn.parser.set_head_request(is_head);
         conns.push(conn);
@@ -545,7 +580,11 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
 
     let mut stop = false;
     // Plaintext scratch for the TLS path, reused across receives
-    let mut plain = vec![0u8; 32 * 1024];
+    let mut plain = if TLS {
+        vec![0u8; 32 * 1024]
+    } else {
+        Vec::new()
+    };
     // How many completions one wait should collect before returning
     let batch = uring::batch_size(connections);
 
@@ -582,7 +621,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                     if !conn.recv_armed {
                         push_recv(&submitter, &mut sq, conn_idx, conn)?;
                     }
-                    queue_and_flush_request(
+                    queue_and_flush_request::<TLS>(
                         &submitter,
                         &mut sq,
                         conn_idx,
@@ -694,14 +733,14 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                         let conn = &mut conns[conn_idx];
                         // Arm a receive before sending the first request
                         push_recv(&submitter, &mut sq, conn_idx, conn)?;
-                        if let Some(setup) = tls_setup {
+                        if TLS && let Some(setup) = tls_setup {
                             conn.tls = Some(TlsSession::new(setup)?);
                         }
                         // Re-arms the response deadline, which a reconnect
                         // otherwise loses; the latency clock waits for the
                         // request itself to leave
                         conn.begin_request(timeout);
-                        queue_and_flush_request(
+                        queue_and_flush_request::<TLS>(
                             &submitter,
                             &mut sq,
                             conn_idx,
@@ -725,14 +764,14 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                         stats.bytes_sent += res as u64;
                         let conn = &mut conns[conn_idx];
                         conn.out_off += res as usize;
-                        if conn.out_off < conn.outbound(&target.request_bytes).len() {
+                        if conn.out_off < conn.outbound::<TLS>(&target.request_bytes).len() {
                             let generation = conn.generation;
                             uring::push_send_slice(
                                 &submitter,
                                 &mut sq,
                                 conn_idx,
                                 generation,
-                                &conn.outbound(&target.request_bytes)[conn.out_off..],
+                                &conn.outbound::<TLS>(&target.request_bytes)[conn.out_off..],
                             )?;
                         } else {
                             conn.sending = false;
@@ -743,7 +782,13 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                                 conn.out_off = 0;
                             }
                             // TLS may have produced more ciphertext meanwhile
-                            flush(&submitter, &mut sq, conn_idx, conn, &target.request_bytes)?;
+                            flush::<TLS>(
+                                &submitter,
+                                &mut sq,
+                                conn_idx,
+                                conn,
+                                &target.request_bytes,
+                            )?;
                             if !conn.recv_armed {
                                 // Re-arm if the receive ended (e.g. due to ENOBUFS)
                                 push_recv(&submitter, &mut sq, conn_idx, conn)?;
@@ -786,28 +831,32 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                         // Plaintext feeds the received bytes to the parser
                         // as they are; TLS decrypts into a reused scratch
                         // buffer first
-                        let done: Result<usize> = match &mut conn.tls {
-                            Some(tls) => {
-                                let parser = &mut conn.parser;
-                                let mut completed = 0;
-                                tls.feed_into(
-                                    buf_ring.data(bid, res as usize),
-                                    &mut plain,
-                                    |bytes| {
-                                        completed += parser.feed(bytes)?;
-                                        Ok(())
-                                    },
-                                )
-                                .map(|()| completed)
+                        let done: Result<usize> = if TLS {
+                            match &mut conn.tls {
+                                Some(tls) => {
+                                    let parser = &mut conn.parser;
+                                    let mut completed = 0;
+                                    tls.feed_into(
+                                        buf_ring.data(bid, res as usize),
+                                        &mut plain,
+                                        |bytes| {
+                                            completed += parser.feed(bytes)?;
+                                            Ok(())
+                                        },
+                                    )
+                                    .map(|()| completed)
+                                }
+                                None => conn.parser.feed(buf_ring.data(bid, res as usize)),
                             }
-                            None => conn.parser.feed(buf_ring.data(bid, res as usize)),
+                        } else {
+                            conn.parser.feed(buf_ring.data(bid, res as usize))
                         };
                         buf_ring.recycle(bid);
                         match done {
                             // The server's close_notify ends the stream as
                             // a FIN would, and the FIN may not follow until
                             // it has ours
-                            Ok(0) if conn.tls.as_ref().is_some_and(|t| t.peer_closed()) => {
+                            Ok(0) if TLS && conn.tls.as_ref().is_some_and(|t| t.peer_closed()) => {
                                 finish_at_eof_paced(conn, &mut stats, &mut pace, conn_idx);
                                 request_finished = true;
                                 keep_conn = false;
@@ -818,7 +867,13 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                                 }
                                 // The TLS handshake may need to send its next
                                 // flight even though no request completed
-                                flush(&submitter, &mut sq, conn_idx, conn, &target.request_bytes)?;
+                                flush::<TLS>(
+                                    &submitter,
+                                    &mut sq,
+                                    conn_idx,
+                                    conn,
+                                    &target.request_bytes,
+                                )?;
                             }
                             Ok(_) => {
                                 if conn.active {
@@ -863,7 +918,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                         if !conn.recv_armed {
                             push_recv(&submitter, &mut sq, conn_idx, conn)?;
                         }
-                        queue_and_flush_request(
+                        queue_and_flush_request::<TLS>(
                             &submitter,
                             &mut sq,
                             conn_idx,

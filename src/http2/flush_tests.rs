@@ -29,7 +29,7 @@ fn repeated_marks_and_reconnects_cannot_grow_the_worklist_past_the_slot_count() 
                 .sum::<usize>(),
             conns.len()
         );
-        flush_pending(&submitter, &mut sq, &mut conns, &mut pending).unwrap();
+        flush_pending::<false>(&submitter, &mut sq, &mut conns, &mut pending).unwrap();
         assert!(pending.words.iter().all(|&w| w == 0));
         assert_eq!(sq.len(), 0, "closed slots have no output");
         assert_eq!(
@@ -64,7 +64,7 @@ fn a_queued_reconnected_slot_sends_only_its_current_generation() {
     assert_eq!(pending.words, [1]);
     assert_ne!(conn.generation, old_generation);
 
-    flush_pending(&submitter, &mut sq, &mut conns, &mut pending).unwrap();
+    flush_pending::<false>(&submitter, &mut sq, &mut conns, &mut pending).unwrap();
     assert_eq!(sq.len(), 1);
     sq.sync();
     submitter.submit_and_wait(1).unwrap();
@@ -98,7 +98,7 @@ fn output_during_a_send_waits_for_completion_without_touching_the_send_buffer() 
     h2.initiate();
     conns[0].h2 = Some(h2);
     pending.mark(0);
-    flush_pending(&submitter, &mut sq, &mut conns, &mut pending).unwrap();
+    flush_pending::<false>(&submitter, &mut sq, &mut conns, &mut pending).unwrap();
     let first = conns[0].out.clone();
     let pointer = conns[0].out.as_ptr();
     sq.sync();
@@ -112,7 +112,7 @@ fn output_during_a_send_waits_for_completion_without_touching_the_send_buffer() 
         pending.mark(0);
     }
     conns[0].out_off = 1; // also preserve the offset of a partial send
-    flush_pending(&submitter, &mut sq, &mut conns, &mut pending).unwrap();
+    flush_pending::<false>(&submitter, &mut sq, &mut conns, &mut pending).unwrap();
     assert_eq!(sq.len(), 0);
     assert_eq!(conns[0].out, first);
     assert_eq!(conns[0].out.as_ptr(), pointer);
@@ -124,7 +124,7 @@ fn output_during_a_send_waits_for_completion_without_touching_the_send_buffer() 
     conns[0].sending = false;
     // A successful final Send CQE requeues the slot for any waiting output.
     pending.mark(0);
-    flush_pending(&submitter, &mut sq, &mut conns, &mut pending).unwrap();
+    flush_pending::<false>(&submitter, &mut sq, &mut conns, &mut pending).unwrap();
     assert_eq!(sq.len(), 1);
     sq.sync();
     submitter.submit_and_wait(1).unwrap();
