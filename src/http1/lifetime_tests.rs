@@ -529,7 +529,9 @@ fn close_releases_each_plain_socket_before_the_replacement_answers() {
 
 #[test]
 fn close_notify_and_tcp_fin_precede_the_replacement_tls_response() {
-    close_worker(true, false, false);
+    for disable_keepalive in [false, true] {
+        close_worker(true, false, disable_keepalive);
+    }
 }
 
 #[test]

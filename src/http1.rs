@@ -53,7 +53,7 @@ struct Conn<T: Transport = Plaintext> {
     /// location that returns a fixed status - and the request after it must
     /// still follow the end of this one on the wire
     queued: bool,
-    /// Plain close-after-one requests use terminal receives, rearmed only
+    /// Close-after-one requests use terminal receives, rearmed only
     /// while a response is incomplete. Fixed for this worker's lifetime.
     recv_single: bool,
     /// A receive is queued or active (cleared by a CQE without the MORE flag)
@@ -414,7 +414,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
     let mut conns: Vec<Conn<T>> = Vec::with_capacity(connections);
     for _ in 0..connections {
         let mut conn = Conn::new();
-        conn.recv_single = target.disable_keepalive && !T::TLS;
+        conn.recv_single = target.disable_keepalive;
         // The method never changes during a run, so the parser is told once
         conn.parser.set_head_request(is_head);
         conns.push(conn);
