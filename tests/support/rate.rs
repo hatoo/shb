@@ -449,3 +449,66 @@ fn rate_h2_peer_capacity_wait_is_not_a_response_timeout() {
         "{report}"
     );
 }
+
+/// Fill more than one bitmap word, then repeatedly free and reuse slots.
+/// The delayed response keeps admission blocked until receive completions.
+#[test]
+fn rate_reuses_slots_across_bitmap_words() {
+    for (proto, url) in targets() {
+        let mut args = vec![
+            "-R",
+            "100000",
+            "-n",
+            "260",
+            "-c",
+            "65",
+            "-t",
+            "1",
+            "--timeout",
+            "5s",
+            "--drain-timeout",
+            "10s",
+            "-H",
+            "x-rate-test-delay-ms: 30",
+        ];
+        if !proto.is_empty() {
+            args.extend(["-p", "1"]);
+        }
+        let report = run(&proto, &url, &args);
+        assert_all_ok(&report, 260, "200");
+        assert_eq!(report["latencySamples"], 260, "{report}");
+        assert_eq!(report["rate"]["issued"], 260, "{report}");
+        assert_eq!(report["rate"]["queuedAtExit"], 0, "{report}");
+    }
+}
+
+/// Every timed-out slot must become eligible again, even when the whole
+/// worker was occupied. Keep both admission and timeout clocks active.
+#[test]
+fn rate_h1_reuses_slots_after_request_timeouts() {
+    let (tcp, _) = server_addrs();
+    let report = run(
+        &[],
+        &format!("http://{tcp}/"),
+        &[
+            "-R",
+            "1000",
+            "-n",
+            "9",
+            "-c",
+            "3",
+            "-t",
+            "1",
+            "--timeout",
+            "50ms",
+            "--drain-timeout",
+            "5s",
+            "-H",
+            "x-rate-test-delay-ms: 300",
+        ],
+    );
+    assert_eq!(report["requests"]["total"], 9, "{report}");
+    assert_eq!(report["requests"]["errors"], 9, "{report}");
+    assert_eq!(report["rate"]["issued"], 9, "{report}");
+    assert_eq!(report["rate"]["queuedAtExit"], 0, "{report}");
+}

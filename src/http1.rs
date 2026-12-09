@@ -29,6 +29,7 @@ use self::parse::Parser;
 use crate::budget::{Budget, Counted, RunBudget, Timed};
 use crate::buf_ring::BufRing;
 use crate::rate::{Pacer, Unlimited};
+use crate::ready::ReadySlots;
 use crate::stats::Stats;
 use crate::target::Target;
 use crate::tls::{TlsSession, TlsSetup};
@@ -420,6 +421,13 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
         conns.push(conn);
     }
 
+    let mut idle = P::ENABLED.then(|| {
+        let mut slots = ReadySlots::new(connections);
+        for index in 0..connections {
+            slots.set(index, true);
+        }
+        slots
+    });
     let mut wait_timer = P::ENABLED.then(uring::wait::Wait::default);
     let mut ring = uring::build_worker_ring(connections)?;
     // Kept alive so that enter can use the registered ring fd; submitter, sq
@@ -488,10 +496,14 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
             if pace.expired() {
                 break;
             }
-            for (conn_idx, conn) in conns.iter_mut().enumerate() {
-                if conn.active || !pace.ready() || !budget.may_start(started) {
-                    continue;
+            let idle = idle.as_mut().unwrap();
+            while let Some(conn_idx) = idle.next(0) {
+                if !budget.may_start(started) || !pace.ready() {
+                    break;
                 }
+                idle.set(conn_idx, false);
+                let conn = &mut conns[conn_idx];
+                debug_assert!(!conn.active);
                 pace.claim(conn_idx, 0);
                 started += 1;
                 conn.begin_request(timeout);
@@ -554,6 +566,9 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
                     pace.clear(conn_idx);
                     retire(&submitter, &mut sq, conn_idx, conn)?;
                     conn.parser.reset();
+                    if P::ENABLED {
+                        idle.as_mut().unwrap().set(conn_idx, true);
+                    }
                     if P::ENABLED || stop || !budget.may_start(started) {
                         continue;
                     }
@@ -771,6 +786,9 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
                 let conn = &mut conns[conn_idx];
                 conn.end_request();
                 pace.clear(conn_idx);
+                if P::ENABLED {
+                    idle.as_mut().unwrap().set(conn_idx, true);
+                }
                 if !P::ENABLED && !stop && budget.may_start(started) {
                     started += 1;
                     pace.claim(conn_idx, 0);
