@@ -6,7 +6,7 @@
 //! so it never mutates a dynamic table and the same bytes stay valid forever.
 //! The peer's decoder does not know that, though: when it lowers the table
 //! size it expects the encoder to say it has shrunk to fit, and
-//! [`size_update`] is that one statement.
+//! [`size_update_bytes`] is that one statement.
 //!
 //! Responses go the other way: the client advertises
 //! `SETTINGS_HEADER_TABLE_SIZE = 0`, which forbids the peer's encoder from
@@ -50,6 +50,25 @@ fn encode_str(out: &mut Vec<u8>, s: &[u8]) {
     out.extend_from_slice(s);
 }
 
+/// A table update fits in six bytes, including the five-bit prefix.
+pub fn size_update_bytes(size: u32) -> ([u8; 6], usize) {
+    let mut bytes = [0u8; 6];
+    if size < 31 {
+        bytes[0] = 0x20 | size as u8;
+        return (bytes, 1);
+    }
+    bytes[0] = 0x3f;
+    let mut value = size - 31;
+    let mut len = 1;
+    while value >= 128 {
+        bytes[len] = value as u8 | 0x80;
+        value >>= 7;
+        len += 1;
+    }
+    bytes[len] = value as u8;
+    (bytes, len + 1)
+}
+
 /// A literal field whose name is in the static table, without indexing
 fn literal_indexed_name(out: &mut Vec<u8>, name_index: u32, value: &[u8]) {
     encode_int(out, 4, 0x00, name_index);
@@ -65,8 +84,10 @@ const IDX_AUTHORITY: u32 = 1;
 /// `SETTINGS_HEADER_TABLE_SIZE` below what the encoder was entitled to is
 /// owed this at the start of the next header block all the same (Section
 /// 4.2), and nghttp2 refuses the block if it is missing.
+#[cfg(test)]
 pub fn size_update(out: &mut Vec<u8>, size: u32) {
-    encode_int(out, 5, 0x20, size);
+    let (bytes, len) = size_update_bytes(size);
+    out.extend_from_slice(&bytes[..len]);
 }
 
 /// A literal field with both parts spelled out, without indexing
@@ -151,12 +172,12 @@ fn static_name_index(name: &str) -> Option<u32> {
 /// tried, and takes a request from 28 bytes to 13, but it measured within
 /// noise on loopback and OpenLiteSpeed fails to decode the reference — a bad
 /// trade for a benchmarker, whose job is to work against whatever is there.
-pub fn encode_request(
+pub fn encode_request<N: AsRef<str>, V: AsRef<str>>(
     method: &str,
     scheme: &str,
     authority: &str,
     path: &str,
-    headers: &[(String, String)],
+    headers: &[(N, V)],
     body_len: usize,
 ) -> Vec<u8> {
     let mut out = Vec::with_capacity(64 + headers.len() * 32);
@@ -183,6 +204,7 @@ pub fn encode_request(
     }
 
     for (name, value) in headers {
+        let (name, value) = (name.as_ref(), value.as_ref());
         if let Some(index) = static_name_index(name) {
             literal_indexed_name(&mut out, index, value.as_bytes());
         } else {
@@ -547,7 +569,14 @@ mod tests {
 
     #[test]
     fn get_request_uses_static_entries() {
-        let block = encode_request("GET", "http", "127.0.0.1:80", "/", &[], 0);
+        let block = encode_request(
+            "GET",
+            "http",
+            "127.0.0.1:80",
+            "/",
+            &[] as &[(String, String)],
+            0,
+        );
         // :method GET, :scheme http, :path / are one byte each
         assert_eq!(block[0], 0x82);
         assert_eq!(block[1], 0x86);
@@ -560,7 +589,14 @@ mod tests {
     /// block keeps working for the life of the connection.
     #[test]
     fn nothing_asks_the_peer_to_index() {
-        let block = encode_request("GET", "http", "127.0.0.1:8080", "/x", &[], 0);
+        let block = encode_request(
+            "GET",
+            "http",
+            "127.0.0.1:8080",
+            "/x",
+            &[] as &[(String, String)],
+            0,
+        );
         let mut want = vec![
             0x82, // :method GET, static index 2
             0x86, // :scheme http, static index 6
@@ -575,7 +611,7 @@ mod tests {
 
     #[test]
     fn a_body_adds_content_length() {
-        let block = encode_request("POST", "https", "h", "/", &[], 1234);
+        let block = encode_request("POST", "https", "h", "/", &[] as &[(String, String)], 1234);
         assert!(
             block.windows(4).any(|w| w == b"1234"),
             "content-length is spelled out"
@@ -584,7 +620,7 @@ mod tests {
 
     #[test]
     fn indexed_names_preserve_plain_values_and_duplicate_order() {
-        let headers = [
+        let headers: [(String, String); 4] = [
             ("accept-encoding".into(), "br".into()),
             ("x-custom".into(), "one".into()),
             ("accept-encoding".into(), "".into()),
@@ -601,7 +637,7 @@ mod tests {
 
     #[test]
     fn indexed_name_at_prefix_boundary_does_not_change_body_length() {
-        let headers = [("accept-charset".into(), "utf-8".into())];
+        let headers: [(String, String); 1] = [("accept-charset".into(), "utf-8".into())];
         let block = encode_request("POST", "https", "h", "/", &headers, 1234);
         // Index 15 needs the zero continuation byte after the 4-bit prefix.
         assert_eq!(

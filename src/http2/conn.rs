@@ -245,43 +245,37 @@ impl Connection {
         let end_stream = if body.is_empty() { FLAG_END_STREAM } else { 0 };
         let max = self.peer_max_frame as usize;
 
-        // A shrink the peer is owed goes in front of this block and no other,
-        // so the join is paid once per SETTINGS change rather than per request
-        let shrunk;
-        let block = match self.table_size_update.take() {
-            Some(size) => {
-                let mut joined = Vec::with_capacity(4 + block.len());
-                hpack::size_update(&mut joined, size);
-                joined.extend_from_slice(block);
-                shrunk = joined;
-                &shrunk[..]
+        let (prefix, prefix_len) = self
+            .table_size_update
+            .take()
+            .map(hpack::size_update_bytes)
+            .unwrap_or(([0; 6], 0));
+        let total = prefix_len + block.len();
+        let mut pos = 0;
+        loop {
+            let end = (pos + max).min(total);
+            let first = pos == 0;
+            let flags = if end == total { FLAG_END_HEADERS } else { 0 }
+                | if first { end_stream } else { 0 };
+            self.out.reserve(FRAME_HEADER_LEN + end - pos);
+            self.frame_header(
+                end - pos,
+                if first { HEADERS } else { CONTINUATION },
+                flags,
+                id,
+            );
+            if pos < prefix_len {
+                self.out
+                    .extend_from_slice(&prefix[pos..end.min(prefix_len)]);
             }
-            None => block,
-        };
-
-        if block.len() <= max {
-            // What every request the run sends looks like: one HEADERS frame
-            // carrying the whole block. Growing the buffer once for the header
-            // and the block together keeps it to a single capacity check.
-            self.out.reserve(FRAME_HEADER_LEN + block.len());
-            self.frame_header(block.len(), HEADERS, FLAG_END_HEADERS | end_stream, id);
-            self.out.extend_from_slice(block);
-        } else {
-            // A header block longer than one frame continues in CONTINUATION,
-            // and only the last of them carries END_HEADERS
-            let mut chunks = block.chunks(max).peekable();
-            let mut first = true;
-            while let Some(chunk) = chunks.next() {
-                let last = chunks.peek().is_none();
-                let kind = if first { HEADERS } else { CONTINUATION };
-                let mut flags = if last { FLAG_END_HEADERS } else { 0 };
-                if first {
-                    flags |= end_stream;
-                }
-                self.frame_header(chunk.len(), kind, flags, id);
-                self.out.extend_from_slice(chunk);
-                first = false;
+            if end > prefix_len {
+                self.out
+                    .extend_from_slice(&block[pos.saturating_sub(prefix_len)..end - prefix_len]);
             }
+            if end == total {
+                break;
+            }
+            pos = end;
         }
 
         self.open.push(
@@ -406,27 +400,33 @@ impl Connection {
     }
 
     /// Consume received bytes, appending what happened to `events`
-    pub fn feed(&mut self, data: &[u8], events: &mut Vec<Event>) -> Result<()> {
-        if self.pending.is_empty() {
-            // Fast path: read frames straight out of the receive buffer and
-            // keep only a trailing partial frame
-            let used = self.run(data, events)?;
-            if used < data.len() {
-                self.pending.extend_from_slice(&data[used..]);
-            }
-            return Ok(());
-        }
-        let mut buf = std::mem::take(&mut self.pending);
-        buf.extend_from_slice(data);
-        let used = self.run(&buf, events);
-        match used {
-            Ok(used) => {
-                buf.drain(..used);
+    pub fn feed(&mut self, mut data: &[u8], events: &mut Vec<Event>) -> Result<()> {
+        if !self.pending.is_empty() {
+            let mut buf = std::mem::take(&mut self.pending);
+            let n = FRAME_HEADER_LEN.saturating_sub(buf.len()).min(data.len());
+            buf.extend_from_slice(&data[..n]);
+            data = &data[n..];
+            // Validate even an incomplete payload before trusting its length.
+            let used = self.run(&buf, events)?;
+            if used == 0 && buf.len() >= FRAME_HEADER_LEN {
+                let len = ((buf[0] as usize) << 16) | ((buf[1] as usize) << 8) | buf[2] as usize;
+                let n = (FRAME_HEADER_LEN + len - buf.len()).min(data.len());
+                buf.extend_from_slice(&data[..n]);
+                data = &data[n..];
+                if self.run(&buf, events)? == 0 {
+                    self.pending = buf;
+                    return Ok(());
+                }
+            } else if used == 0 {
                 self.pending = buf;
-                Ok(())
+                return Ok(());
             }
-            Err(e) => Err(e),
+            buf.clear();
+            self.pending = buf;
         }
+        let used = self.run(data, events)?;
+        self.pending.extend_from_slice(&data[used..]);
+        Ok(())
     }
 
     /// Read as many whole frames from `buf` as possible, returning how many
@@ -1185,6 +1185,23 @@ mod tests {
         assert_eq!(events.len(), 2, "{events:?}");
         assert!(matches!(events[0], Event::Status { status: 200, .. }));
         assert!(matches!(events[1], Event::End { .. }));
+    }
+
+    #[test]
+    fn partial_frame_does_not_stage_following_frames() {
+        let mut c = connected();
+        let id = c.start_stream(&[0x82], b"").unwrap();
+        let mut bytes = frame(HEADERS, FLAG_END_HEADERS, id, &[0x88]);
+        for _ in 0..4 {
+            bytes.extend_from_slice(&frame(DATA, 0, id, &[0; 4096]));
+        }
+        bytes.extend_from_slice(&frame(DATA, FLAG_END_STREAM, id, &[]));
+        let mut events = Vec::new();
+        c.feed(&bytes[..1], &mut events).unwrap();
+        c.feed(&bytes[1..], &mut events).unwrap();
+        assert!(events.iter().any(|e| matches!(e, Event::End { .. })));
+        assert!(c.pending.is_empty());
+        assert!(c.pending.capacity() < 1024);
     }
 
     #[test]

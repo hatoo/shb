@@ -44,22 +44,22 @@ const SETTINGS_QPACK_BLOCKED_STREAMS: u64 = 0x07;
 /// `QPACK_MAX_TABLE_CAPACITY: 0` is what forbids the peer from inserting into
 /// the dynamic table, which in turn lets [`qpack::decode_response`] stay stateless
 /// and never block on an unreceived insert.
-pub fn control_stream_prelude() -> Vec<u8> {
-    let mut settings = Vec::new();
-    for (id, value) in [
-        (SETTINGS_QPACK_MAX_TABLE_CAPACITY, 0u64),
-        (SETTINGS_QPACK_BLOCKED_STREAMS, 0),
-        (SETTINGS_MAX_FIELD_SECTION_SIZE, 1 << 20),
-    ] {
-        put_varint(&mut settings, id);
-        put_varint(&mut settings, value);
-    }
-    let mut out = Vec::with_capacity(settings.len() + 8);
-    put_varint(&mut out, STREAM_CONTROL);
-    put_varint(&mut out, FRAME_SETTINGS);
-    put_varint(&mut out, settings.len() as u64);
-    out.extend_from_slice(&settings);
-    out
+pub fn control_stream_prelude() -> &'static [u8] {
+    // SETTINGS payload is nine bytes; the final integer is 1 MiB.
+    &[
+        STREAM_CONTROL as u8,
+        FRAME_SETTINGS as u8,
+        9,
+        SETTINGS_QPACK_MAX_TABLE_CAPACITY as u8,
+        0,
+        SETTINGS_QPACK_BLOCKED_STREAMS as u8,
+        0,
+        SETTINGS_MAX_FIELD_SECTION_SIZE as u8,
+        0x80,
+        0x10,
+        0,
+        0,
+    ]
 }
 
 /// A request: one HEADERS frame, then a DATA frame when there is a body
@@ -122,25 +122,39 @@ impl ResponseReader {
     }
 
     /// Consume stream data
-    pub fn feed(&mut self, data: &[u8]) -> Result<()> {
-        if self.pending.is_empty() {
-            let used = self.run(data)?;
-            if used < data.len() {
-                self.pending.extend_from_slice(&data[used..]);
+    pub fn feed(&mut self, mut data: &[u8]) -> Result<()> {
+        if !self.pending.is_empty() {
+            let mut buf = std::mem::take(&mut self.pending);
+            loop {
+                let needed = match get_varint(&buf) {
+                    None => 1usize << (buf[0] >> 6),
+                    Some((kind, n1)) => match get_varint(&buf[n1..]) {
+                        None if buf.len() == n1 => n1 + 1,
+                        None => n1 + (1usize << (buf[n1] >> 6)),
+                        Some((len, n2)) => {
+                            // run checks the HEADERS limit before any allocation.
+                            if self.run(&buf)? != 0 {
+                                break;
+                            }
+                            debug_assert_eq!(kind, FRAME_HEADERS);
+                            n1 + n2 + len as usize
+                        }
+                    },
+                };
+                let n = (needed - buf.len()).min(data.len());
+                if n == 0 {
+                    self.pending = buf;
+                    return Ok(());
+                }
+                buf.extend_from_slice(&data[..n]);
+                data = &data[n..];
             }
-            return Ok(());
+            buf.clear();
+            self.pending = buf;
         }
-        let mut buf = std::mem::take(&mut self.pending);
-        buf.extend_from_slice(data);
-        let result = self.run(&buf);
-        match result {
-            Ok(used) => {
-                buf.drain(..used);
-                self.pending = buf;
-                Ok(())
-            }
-            Err(e) => Err(e),
-        }
+        let used = self.run(data)?;
+        self.pending.extend_from_slice(&data[used..]);
+        Ok(())
     }
 
     fn run(&mut self, buf: &[u8]) -> Result<usize> {
@@ -244,21 +258,33 @@ impl UniReader {
             )
     }
 
-    pub fn feed(&mut self, data: &[u8]) -> Result<()> {
-        self.pending.extend_from_slice(data);
-        let mut pos = 0;
+    pub fn feed(&mut self, mut data: &[u8]) -> Result<()> {
+        if self.kind.is_some_and(|kind| kind != STREAM_CONTROL) {
+            return Ok(());
+        }
         if self.kind.is_none() {
-            let Some((kind, n)) = get_varint(&self.pending) else {
+            if self.pending.is_empty() && !data.is_empty() {
+                self.pending.push(data[0]);
+                data = &data[1..];
+            }
+            let Some(&first) = self.pending.first() else {
+                return Ok(());
+            };
+            let width = 1usize << (first >> 6);
+            let n = (width - self.pending.len()).min(data.len());
+            self.pending.extend_from_slice(&data[..n]);
+            data = &data[n..];
+            let Some((kind, _)) = get_varint(&self.pending) else {
                 return Ok(());
             };
             self.kind = Some(kind);
-            pos = n;
-        }
-        if self.kind != Some(STREAM_CONTROL) {
-            // Nothing to interpret; drop what arrived
             self.pending.clear();
-            return Ok(());
+            if kind != STREAM_CONTROL {
+                return Ok(());
+            }
         }
+        self.pending.extend_from_slice(data);
+        let mut pos = 0;
         loop {
             if self.skip > 0 {
                 let take = self.skip.min((self.pending.len() - pos) as u64);
@@ -513,6 +539,32 @@ mod tests {
         stream.extend_from_slice(&frame(FRAME_DATA, b"hello world!!"));
         r.feed(&stream).unwrap();
         assert_eq!(r.status(), 200);
+    }
+
+    #[test]
+    fn partial_headers_do_not_stage_following_body() {
+        let stream = response(25, None, &[42; 65536]);
+        for split in 1..5 {
+            let mut r = ResponseReader::default();
+            r.feed(&stream[..split]).unwrap();
+            r.feed(&stream[split..]).unwrap();
+            assert!(r.complete());
+            assert!(r.pending.capacity() < 1024);
+        }
+    }
+
+    #[test]
+    fn ignored_uni_stream_does_not_stage_payload() {
+        let mut r = UniReader::default();
+        // An eight-byte encoding exercises a fragmented stream type.
+        r.feed(&[0xc0, 0, 0]).unwrap();
+        let mut tail = vec![0, 0, 0, 0, STREAM_QPACK_ENCODER as u8];
+        tail.extend_from_slice(&[42; 65536]);
+        r.feed(&tail).unwrap();
+        r.feed(&tail).unwrap();
+        assert_eq!(r.kind, Some(STREAM_QPACK_ENCODER));
+        assert!(r.pending.is_empty());
+        assert!(r.pending.capacity() <= 8);
     }
 
     #[test]

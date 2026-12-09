@@ -16,17 +16,16 @@ fn connection(window: u64) -> Conn {
     conn
 }
 
-fn flush(conn: &mut Conn) {
+fn flush(conn: &mut Conn, request: &[u8]) {
     flush_unsent(
         conn.quic.as_mut().unwrap(),
         &mut conn.streams,
         &mut conn.has_unsent,
+        request,
     );
     assert_eq!(
         conn.has_unsent,
-        conn.streams
-            .iter()
-            .any(|request| !request.unsent.is_empty())
+        conn.streams.iter().any(|request| request.unsent.is_some())
     );
 }
 
@@ -46,7 +45,8 @@ fn fill(conn: &mut Conn, request: &[u8], parallel: usize, started: &mut u64) {
 fn fully_accepted_requests_leave_the_gate_clear() {
     let mut conn = connection(1024);
     let mut started = 0;
-    flush(&mut conn);
+    let request = b"request";
+    flush(&mut conn, request.as_slice());
     fill(&mut conn, b"request", 128, &mut started);
     assert_eq!(started, 128);
     assert!(!conn.has_unsent);
@@ -55,7 +55,7 @@ fn fully_accepted_requests_leave_the_gate_clear() {
         conn.streams.take(id * 4).unwrap();
     }
     for _ in 0..16 {
-        flush(&mut conn);
+        flush(&mut conn, request.as_slice());
         for id in [0, 508] {
             assert_eq!(
                 conn.quic.as_ref().unwrap().test_buffered_request(id),
@@ -75,8 +75,8 @@ fn zero_and_incremental_credit_preserve_every_byte_and_fin() {
     fill(&mut conn, request, 3, &mut started);
     assert!(conn.has_unsent);
     for _ in 0..4 {
-        flush(&mut conn);
-        assert!(conn.streams.iter().all(|s| s.unsent == request));
+        flush(&mut conn, request.as_slice());
+        assert!(conn.streams.iter().all(|s| s.unsent == Some(0)));
     }
     for limit in [1, 1, 3, 2, 19, request.len()] {
         for id in [8, 0, 4] {
@@ -87,11 +87,14 @@ fn zero_and_incremental_credit_preserve_every_byte_and_fin() {
                     id,
                     limit: limit as u64,
                 });
-            flush(&mut conn);
+            flush(&mut conn, request.as_slice());
             let inflight = conn.streams.get_mut(id).unwrap();
-            let accepted = request.len() - inflight.unsent.len();
+            let accepted = inflight.unsent.unwrap_or(request.len());
             assert!(accepted >= limit);
-            assert_eq!(inflight.unsent, request[accepted..]);
+            assert_eq!(
+                inflight.unsent,
+                (accepted < request.len()).then_some(accepted)
+            );
             assert_eq!(
                 conn.quic.as_ref().unwrap().test_buffered_request(id),
                 Some((&request[..accepted], accepted == request.len()))
@@ -103,7 +106,7 @@ fn zero_and_incremental_credit_preserve_every_byte_and_fin() {
     // Opening another blocked stream must set the flag again.
     fill(&mut conn, request, 4, &mut started);
     assert!(conn.has_unsent);
-    assert_eq!(conn.streams.get_mut(12).unwrap().unsent, request);
+    assert_eq!(conn.streams.get_mut(12).unwrap().unsent, Some(0));
 }
 
 #[test]
@@ -131,7 +134,7 @@ fn stopped_and_reset_requests_do_not_keep_the_gate_set() {
     assert!(drive(
         &mut conn,
         &mut stats,
-        b"",
+        b"long request",
         3,
         &mut started,
         Budget::Requests(3),
@@ -140,7 +143,7 @@ fn stopped_and_reset_requests_do_not_keep_the_gate_set() {
     assert!(conn.has_unsent, "the third request still needs credit");
     assert_eq!(stats.errors, 1);
     assert!(stats.latencies_ns.is_empty());
-    assert!(conn.streams.get_mut(0).unwrap().unsent.is_empty());
+    assert!(conn.streams.get_mut(0).unwrap().unsent.is_none());
     assert_eq!(conn.streams.get_mut(0).unwrap().start, starts[0]);
     assert_eq!(conn.streams.get_mut(8).unwrap().start, starts[2]);
     conn.quic
@@ -153,7 +156,7 @@ fn stopped_and_reset_requests_do_not_keep_the_gate_set() {
     assert!(drive(
         &mut conn,
         &mut stats,
-        b"",
+        b"long request",
         3,
         &mut started,
         Budget::Requests(3),
@@ -185,7 +188,7 @@ fn rejected_goaway_and_failed_requests_clear_pending_state_before_reconnect() {
     assert!(drive(
         &mut conn,
         &mut stats,
-        b"",
+        b"request",
         4,
         &mut started,
         Budget::Requests(4),
@@ -203,7 +206,7 @@ fn rejected_goaway_and_failed_requests_clear_pending_state_before_reconnect() {
     conn.h3_ready = true;
     fill(&mut conn, b"request", 1, &mut started);
     assert!(!conn.has_unsent);
-    assert_eq!(conn.streams.get_mut(0).unwrap().unsent, b"");
+    assert_eq!(conn.streams.get_mut(0).unwrap().unsent, None);
     // close itself must clear pending state, without relying on fail_inflight.
     conn.quic.as_mut().unwrap().test_send_limits(1024, 0);
     fill(&mut conn, b"request", 2, &mut started);
@@ -252,12 +255,15 @@ fn pending_gate_matches_an_independent_credit_model_across_sparse_retirement() {
                     });
             }
         }
-        flush(&mut conn);
+        flush(&mut conn, request.as_slice());
         assert_eq!(conn.streams.len(), expected.len(), "step {step}");
         for (&id, &(accepted, start)) in &expected {
             let inflight = conn.streams.get_mut(id).unwrap();
             assert_eq!(inflight.start, start);
-            assert_eq!(inflight.unsent, request[accepted..]);
+            assert_eq!(
+                inflight.unsent,
+                (accepted < request.len()).then_some(accepted)
+            );
             let sent = conn.quic.as_ref().unwrap().test_buffered_request(id);
             assert_eq!(
                 sent,

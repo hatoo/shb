@@ -4,6 +4,16 @@
 //! ID, a frame type and a packet length. HTTP/3 and QPACK reuse it, which is
 //! why it lives here rather than beside either of them.
 
+/// Number of bytes used by a QUIC variable-length integer.
+pub const fn encoded_len(value: u64) -> usize {
+    match value {
+        0..=0x3f => 1,
+        0x40..=0x3fff => 2,
+        0x4000..=0x3fff_ffff => 4,
+        _ => 8,
+    }
+}
+
 /// Append a variable-length integer
 #[inline]
 pub fn put_varint(out: &mut Vec<u8>, value: u64) {

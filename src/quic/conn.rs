@@ -706,9 +706,9 @@ impl Connection {
                 dcid: self.peer_cid,
                 scid: self.local_cid,
                 token: if space == Space::Initial {
-                    self.retry_token.clone()
+                    &self.retry_token
                 } else {
-                    Vec::new()
+                    &[]
                 },
             }),
         };
@@ -1179,8 +1179,7 @@ impl Connection {
             Incoming::Retry {
                 dcid, scid, token, ..
             } => {
-                let token = token.to_vec();
-                self.on_retry(dcid, scid, &token, buf)?;
+                self.on_retry(dcid, scid, token, buf)?;
                 return Ok((0, false));
             }
             Incoming::Long {
@@ -2976,7 +2975,7 @@ mod tests {
                 ] {
                     let id = conn.open_uni().expect("the server allows three");
                     let prelude = if kind == proto::STREAM_CONTROL {
-                        proto::control_stream_prelude()
+                        proto::control_stream_prelude().to_vec()
                     } else {
                         let mut v = Vec::new();
                         crate::quic::varint::put_varint(&mut v, kind);
@@ -2991,7 +2990,14 @@ mod tests {
                 && request.is_none()
                 && let Some(id) = conn.open_bi()
             {
-                let block = qpack::encode_request("GET", "https", "localhost", "/", &[], 0);
+                let block = qpack::encode_request(
+                    "GET",
+                    "https",
+                    "localhost",
+                    "/",
+                    &[] as &[(String, String)],
+                    0,
+                );
                 let bytes = proto::request_bytes(&block, b"");
                 assert_eq!(conn.write(id, &bytes), bytes.len());
                 conn.finish(id);

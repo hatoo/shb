@@ -75,9 +75,19 @@ const GSO_MAX_PAYLOAD: usize = 65_507;
 
 /// One outgoing UDP send: either a single datagram (segment_size == 0) or a
 /// GSO batch of equally sized segments with a shorter tail
+#[derive(Default)]
 struct Datagram {
     buf: Vec<u8>,
     segment_size: usize,
+    offset: usize,
+    /// An oversized final packet shares the allocation and is sent after this prefix.
+    split: Option<usize>,
+}
+
+impl Datagram {
+    fn payload(&self) -> &[u8] {
+        &self.buf[self.offset..self.split.unwrap_or(self.buf.len())]
+    }
 }
 
 /// Pinned storage for a sendmsg SQE (msghdr + iovec + GSO cmsg); must stay at
@@ -234,31 +244,31 @@ struct InFlight {
     start: Instant,
     /// Response frame reader for this stream
     reader: ResponseReader,
-    /// Request bytes not yet accepted by the QUIC stream
-    unsent: Vec<u8>,
+    /// Offset into the shared request; None once all bytes have been accepted.
+    unsent: Option<usize>,
 }
 
 /// Three critical streams, kept open after their prefixes have been queued.
 /// Only a flow-controlled startup retains this state between drive calls.
 struct H3Init {
     ids: [u64; 3],
-    preludes: [Vec<u8>; 3],
+    preludes: [&'static [u8]; 3],
     written: [usize; 3],
 }
 
 impl H3Init {
     fn new(quic: &mut Connection) -> Result<Self> {
-        let mut encoder = Vec::new();
-        proto::put_varint(&mut encoder, proto::STREAM_QPACK_ENCODER);
-        let mut decoder = Vec::new();
-        proto::put_varint(&mut decoder, proto::STREAM_QPACK_DECODER);
         let mut ids = [0; 3];
         for id in &mut ids {
             *id = quic.open_uni().context("the peer allowed no uni streams")?;
         }
         Ok(Self {
             ids,
-            preludes: [proto::control_stream_prelude(), encoder, decoder],
+            preludes: [
+                proto::control_stream_prelude(),
+                &[proto::STREAM_QPACK_ENCODER as u8],
+                &[proto::STREAM_QPACK_DECODER as u8],
+            ],
             written: [0; 3],
         })
     }
@@ -434,15 +444,21 @@ impl Conn {
 /// A fresh stream has its whole window free and requests are tiny, so this
 /// normally moves nothing; it exists so a peer with a small
 /// `initial_max_stream_data` cannot lose a request.
-fn flush_unsent(quic: &mut Connection, streams: &mut H3Ring<InFlight>, has_unsent: &mut bool) {
+fn flush_unsent(
+    quic: &mut Connection,
+    streams: &mut H3Ring<InFlight>,
+    has_unsent: &mut bool,
+    request: &[u8],
+) {
     if !*has_unsent {
         return;
     }
     let mut remaining = false;
-    for inflight in streams.iter_mut().filter(|s| !s.unsent.is_empty()) {
-        let n = quic.write(inflight.stream_id, &inflight.unsent);
-        inflight.unsent.drain(..n);
-        if inflight.unsent.is_empty() {
+    for inflight in streams.iter_mut().filter(|s| s.unsent.is_some()) {
+        let offset = inflight.unsent.unwrap();
+        let offset = offset + quic.write(inflight.stream_id, &request[offset..]);
+        inflight.unsent = (offset < request.len()).then_some(offset);
+        if inflight.unsent.is_none() {
             quic.finish(inflight.stream_id);
         } else {
             remaining = true;
@@ -511,7 +527,7 @@ fn fill_streams_paced<P: Pacer, B: RunBudget>(
                 stream_id: qsid,
                 start: request_start,
                 reader: ResponseReader::new(conn.is_head),
-                unsent: request[sent..].to_vec(),
+                unsent: (sent < request.len()).then_some(sent),
             },
         );
         *started += 1;
@@ -534,8 +550,8 @@ fn push_front_send(
     if front.segment_size > 0 {
         unsafe {
             let state = &mut *conn.msg_state;
-            state.iov.iov_base = front.buf.as_ptr() as *mut libc::c_void;
-            state.iov.iov_len = front.buf.len();
+            state.iov.iov_base = front.payload().as_ptr() as *mut libc::c_void;
+            state.iov.iov_len = front.payload().len();
             state.msg = std::mem::zeroed();
             state.msg.msg_iov = &mut state.iov;
             state.msg.msg_iovlen = 1;
@@ -557,7 +573,7 @@ fn push_front_send(
             uring::push_sqe(submitter, sq, entry)?;
         }
     } else {
-        uring::push_send_slice(submitter, sq, conn_idx, conn.generation, &front.buf)?;
+        uring::push_send_slice(submitter, sq, conn_idx, conn.generation, front.payload())?;
     }
     Ok(())
 }
@@ -565,6 +581,13 @@ fn push_front_send(
 /// Retire the datagram at the front of the queue, keeping its buffer to fill
 /// again. A couple of spares is all one connection ever needs at once.
 fn recycle(conn: &mut Conn) {
+    if let Some(front) = conn.out_queue.front_mut()
+        && let Some(split) = front.split.take()
+    {
+        front.offset = split;
+        front.segment_size = 0;
+        return;
+    }
     const SPARES: usize = 2;
     if let Some(sent) = conn.out_queue.pop_front()
         && conn.spare.len() < SPARES
@@ -738,7 +761,7 @@ fn pump_transmits(
             } else if n > segment_size {
                 // Padding cannot shrink a packet, so this one cannot be a
                 // segment of this batch. It leaves on its own, behind it.
-                oversize = Some(transmit_buf.split_off(before));
+                oversize = Some(before);
                 break;
             }
             count += 1;
@@ -751,12 +774,8 @@ fn pump_transmits(
             conn.out_queue.push_back(Datagram {
                 buf: std::mem::replace(transmit_buf, empty),
                 segment_size: if count > 1 { segment_size } else { 0 },
-            });
-        }
-        if let Some(buf) = oversize {
-            conn.out_queue.push_back(Datagram {
-                buf,
-                segment_size: 0,
+                offset: 0,
+                split: oversize,
             });
         }
     }
@@ -858,7 +877,7 @@ fn drive_paced<P: Pacer, B: RunBudget>(
                 // still answers is for the stream's end to say
                 QuicEvent::Stopped(id) => {
                     if let Some(inflight) = conn.streams.get_mut(id) {
-                        inflight.unsent.clear();
+                        inflight.unsent = None;
                     }
                 }
                 QuicEvent::Finished { id, .. } if id & 3 == 3 => {
@@ -1000,7 +1019,7 @@ fn drive_paced<P: Pacer, B: RunBudget>(
             conn.h3_init = None;
             conn.h3_ready = true;
         }
-        flush_unsent(quic, &mut conn.streams, &mut conn.has_unsent);
+        flush_unsent(quic, &mut conn.streams, &mut conn.has_unsent, request);
         // Back where the next pass will find them, with the capacity they grew
         conn.readable = readable;
         conn.finished = finished;
@@ -1101,8 +1120,13 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
         );
     }
 
-    let field_section = build_field_section(target);
-    let request = proto::request_bytes(&field_section, &target.body);
+    let request = target
+        .h3_request
+        .get_or_init(|| {
+            let field_section = build_field_section(target);
+            proto::request_bytes(&field_section, &target.body)
+        })
+        .as_slice();
     let tls_config = crate::tls::client_config(b"h3")?;
     let gso = probe_gso(&target.addr);
 
@@ -1287,7 +1311,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                 let alive = drive_paced(
                     conn,
                     &mut stats,
-                    &request,
+                    request,
                     parallel,
                     &mut started,
                     budget,
@@ -1473,7 +1497,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
             let alive = drive_paced(
                 conn,
                 &mut stats,
-                &request,
+                request,
                 parallel,
                 &mut started,
                 budget,

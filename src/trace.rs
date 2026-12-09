@@ -194,10 +194,12 @@ fn write_chunk(
     records: &[Record],
 ) -> Result<()> {
     let mut group = writer.next_row_group()?;
+    let mut values = Vec::with_capacity(records.len());
+    let mut levels = Vec::with_capacity(records.len());
     for index in 0..14 {
         let optional = !matches!(index, 0 | 1 | 9);
-        let mut values = Vec::with_capacity(records.len());
-        let mut levels = Vec::with_capacity(records.len());
+        values.clear();
+        levels.clear();
         for r in records {
             let value = match index {
                 0 => worker,
@@ -237,7 +239,26 @@ fn write_chunk(
         )?;
         column.close()?;
     }
-    let outcomes: Vec<ByteArray> = records.iter().map(|r| r.outcome.name().into()).collect();
+    static OUTCOMES: std::sync::OnceLock<[ByteArray; 10]> = std::sync::OnceLock::new();
+    let names = OUTCOMES.get_or_init(|| {
+        [
+            Outcome::Success,
+            Outcome::Error,
+            Outcome::Timeout,
+            Outcome::ConnectError,
+            Outcome::Reset,
+            Outcome::Rejected,
+            Outcome::Unresolved,
+            Outcome::Cancelled,
+            Outcome::Aborted,
+            Outcome::Queued,
+        ]
+        .map(|outcome| ByteArray::from(outcome.name()))
+    });
+    let outcomes: Vec<ByteArray> = records
+        .iter()
+        .map(|r| names[r.outcome as usize].clone())
+        .collect();
     let mut column = group.next_column()?.unwrap();
     column
         .typed::<ByteArrayType>()

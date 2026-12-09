@@ -61,6 +61,7 @@ impl Fixture {
         self.conns[index].out_queue.push_back(Datagram {
             buf: bytes.to_vec(),
             segment_size,
+            ..Datagram::default()
         });
         let (submitter, mut sq, _) = self.ring.split();
         push_front_send(&submitter, &mut sq, index, &mut self.conns[index]).unwrap();
@@ -124,7 +125,7 @@ fn final_singleton_and_gso_sends_match_socket_bytes_without_changing_samples() {
                             stream_id: 0,
                             start,
                             reader: ResponseReader::default(),
-                            unsent: Vec::new(),
+                            unsent: None,
                         },
                     );
                     f.queue(index, b"abcdEFGHij", segment_size);
@@ -132,6 +133,7 @@ fn final_singleton_and_gso_sends_match_socket_bytes_without_changing_samples() {
                     f.conns[index].out_queue.push_back(Datagram {
                         buf: b"unscheduled".to_vec(),
                         segment_size: 0,
+                        ..Datagram::default()
                     });
                 }
                 f.finish(&mut stats);
@@ -192,6 +194,7 @@ fn final_blocked_send_is_cancelled_without_sending_or_counting_it() {
     f.conns[0].out_queue.push_back(Datagram {
         buf: b"blocked".to_vec(),
         segment_size: 0,
+        ..Datagram::default()
     });
     f.conns[0].sending = true;
     let (submitter, mut sq, _) = f.ring.split();
@@ -295,4 +298,81 @@ fn final_receives_and_deadlines_are_recycled_without_processing_responses() {
     );
     assert!(stats.latencies_ns.is_empty() && !f.conns[0].pending);
     drop(deadline);
+}
+
+#[test]
+fn split_batch_reuses_buffer_for_both_socket_sends() {
+    let mut f = Fixture::new(1, "127.0.0.1:0", false);
+    if !probe_gso(&f.peer.local_addr().unwrap()) {
+        return;
+    }
+    let bytes = b"abcdEFGHlonger-tail";
+    f.conns[0].out_queue.push_back(Datagram {
+        buf: bytes.to_vec(),
+        segment_size: 4,
+        offset: 0,
+        split: Some(8),
+    });
+    let ptr = f.conns[0].out_queue[0].buf.as_ptr();
+    for expected in [&bytes[..8], &bytes[8..]] {
+        let (submitter, mut sq, mut cq) = f.ring.split();
+        push_front_send(&submitter, &mut sq, 0, &mut f.conns[0]).unwrap();
+        sq.sync();
+        submitter.submit_and_wait(1).unwrap();
+        cq.sync();
+        assert_eq!(cq.next().unwrap().result(), expected.len() as i32);
+        drop((sq, cq));
+        let segment = f.conns[0].out_queue[0].segment_size;
+        for packet in expected.chunks(if segment == 0 {
+            expected.len()
+        } else {
+            segment
+        }) {
+            f.receive(packet);
+        }
+        assert_eq!(f.conns[0].out_queue[0].buf.as_ptr(), ptr);
+        recycle(&mut f.conns[0]);
+        f.conns[0].sending = false;
+    }
+    assert!(f.conns[0].out_queue.is_empty());
+    assert_eq!(f.conns[0].spare[0].as_ptr(), ptr);
+}
+
+#[test]
+fn closing_split_batch_keeps_only_the_submitted_range_alive() {
+    for suffix_in_flight in [false, true] {
+        let mut f = Fixture::new(1, "127.0.0.1:0", false);
+        f.conns[0].out_queue.push_back(Datagram {
+            buf: b"prefixTAIL".to_vec(),
+            split: Some(6),
+            ..Datagram::default()
+        });
+        if suffix_in_flight {
+            let (submitter, mut sq, mut cq) = f.ring.split();
+            push_front_send(&submitter, &mut sq, 0, &mut f.conns[0]).unwrap();
+            sq.sync();
+            submitter.submit_and_wait(1).unwrap();
+            cq.sync();
+            assert_eq!(cq.next().unwrap().result(), 6);
+            drop((sq, cq));
+            f.receive(b"prefix");
+            recycle(&mut f.conns[0]);
+            f.conns[0].sending = false;
+        }
+        let (submitter, mut sq, _) = f.ring.split();
+        push_front_send(&submitter, &mut sq, 0, &mut f.conns[0]).unwrap();
+        sq.sync();
+        submitter.submit().unwrap();
+        drop(sq);
+        // The fixture owns the socket; close only the connection state.
+        f.conns[0].fd = -1;
+        f.conns[0].close(0, &mut f.retired);
+        let mut stats = Stats::default();
+        f.finish(&mut stats);
+        let expected: &[u8] = if suffix_in_flight { b"TAIL" } else { b"prefix" };
+        f.receive(expected);
+        assert_eq!(stats.bytes_sent, expected.len() as u64);
+        assert!(f.retired.is_empty());
+        assert!(f.conns[0].out_queue.is_empty());
+    }
 }
