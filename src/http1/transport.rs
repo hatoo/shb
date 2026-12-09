@@ -7,7 +7,6 @@ pub(super) trait Transport: Default + Sized {
     /// Worker-local receive storage; plaintext needs none.
     type Scratch;
     fn new_scratch() -> Self::Scratch;
-    const TLS: bool;
     // Called after TCP Connect succeeds, before any send/receive processing.
     fn connect(&mut self, setup: &Self::Setup) -> Result<()>;
     fn outbound<'a>(&'a self, request: &'a [u8]) -> &'a [u8];
@@ -43,7 +42,6 @@ impl Transport for Plaintext {
     type Setup = ();
     type Scratch = ();
     fn new_scratch() {}
-    const TLS: bool = false;
     fn connect(&mut self, _: &()) -> Result<()> {
         Ok(())
     }
@@ -134,7 +132,6 @@ impl Transport for Tls {
     fn new_scratch() -> Self::Scratch {
         vec![0; 32 * 1024]
     }
-    const TLS: bool = true;
     fn connect(&mut self, setup: &TlsSetup) -> Result<()> {
         self.session = Some(TlsSession::new(setup)?);
         Ok(())
