@@ -79,6 +79,10 @@ fn rate_scheduled_latency_includes_waiting_for_a_busy_stream() {
 
 #[test]
 fn rate_queue_time_does_not_expire_the_response_timeout() {
+    // A real response deadline must tolerate concurrent CI traffic. Keep
+    // responses at 40ms, but queue enough serial requests that the last ones
+    // wait longer than the full 1s timeout. Including queue time in a response
+    // deadline must still fail; scheduler jitter alone should not do so.
     for (proto, url) in targets() {
         let report = run(
             &proto,
@@ -87,7 +91,7 @@ fn rate_queue_time_does_not_expire_the_response_timeout() {
                 "-R",
                 "1000",
                 "-n",
-                "8",
+                "32",
                 "-c",
                 "1",
                 "-t",
@@ -95,14 +99,14 @@ fn rate_queue_time_does_not_expire_the_response_timeout() {
                 "--latency-from",
                 "scheduled",
                 "--timeout",
-                "150ms",
+                "1s",
                 "-H",
                 "x-rate-test-delay-ms: 40",
             ],
         );
-        assert_all_ok(&report, 8, "200");
+        assert_all_ok(&report, 32, "200");
         assert!(
-            report["rate"]["queueDelaySeconds"]["max"].as_f64().unwrap() > 0.2,
+            report["rate"]["queueDelaySeconds"]["max"].as_f64().unwrap() > 1.0,
             "{report}"
         );
     }
