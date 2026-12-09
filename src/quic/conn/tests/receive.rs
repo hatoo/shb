@@ -50,7 +50,7 @@ fn seal(
             space,
             dcid: conn.local_cid,
             scid: ConnectionId::new(&[7; 8]).unwrap(),
-            token: Vec::new(),
+            token: &[],
         }
         .put(&mut out, 4, 4 + payload.len() + TAG_LEN);
     }

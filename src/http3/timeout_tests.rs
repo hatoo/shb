@@ -12,7 +12,7 @@ fn push(conn: &mut Conn, id: u64, start: Instant) {
             stream_id: id,
             start,
             reader: ResponseReader::default(),
-            unsent: Vec::new(),
+            unsent: None,
         },
     );
 }
@@ -54,7 +54,7 @@ fn a_held_oldest_request_survives_holes_compaction_and_partial_sends() {
     for n in 0..4096 {
         push(&mut conn, 4 * n, at(n));
     }
-    conn.streams.get_mut(0).unwrap().unsent = vec![1; 128];
+    conn.streams.get_mut(0).unwrap().unsent = Some(0);
     for n in 1..4000 {
         conn.streams.take(4 * n).unwrap();
     }

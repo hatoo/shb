@@ -52,15 +52,15 @@ fn exercise(address: &str, gso: bool, probe: bool) {
             break;
         };
         let segment = if front.segment_size == 0 {
-            front.buf.len()
+            front.payload().len()
         } else {
             front.segment_size
         };
-        let count = front.buf.len().div_ceil(segment);
+        let count = front.payload().len().div_ceil(segment);
         assert!(
-            front.buf.len() <= 65_507,
+            front.payload().len() <= 65_507,
             "GSO message has {} bytes",
-            front.buf.len()
+            front.payload().len()
         );
         assert!(count <= 64);
         if !gso {
@@ -78,11 +78,11 @@ fn exercise(address: &str, gso: bool, probe: bool) {
         let completion = cq.next().unwrap();
         assert_eq!(
             completion.result(),
-            front.buf.len() as i32,
+            front.payload().len() as i32,
             "kernel rejected the GSO message"
         );
         assert!(cq.next().is_none());
-        for expected in front.buf.chunks(segment) {
+        for expected in front.payload().chunks(segment) {
             let mut datagram = [0u8; 2048];
             let size = receiver.recv(&mut datagram).unwrap();
             assert_eq!(&datagram[..size], expected);

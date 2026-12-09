@@ -375,6 +375,7 @@ fn grace_expiry_binds_queued_plain_and_gso_sends_to_the_retired_socket() {
         f.conn.out_queue.push_back(Datagram {
             buf: payload.to_vec(),
             segment_size,
+            ..Datagram::default()
         });
         let (submitter, mut sq, _) = f.ring.split();
         push_front_send(&submitter, &mut sq, 0, &mut f.conn).unwrap();

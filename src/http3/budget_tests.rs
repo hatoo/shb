@@ -59,6 +59,7 @@ impl Fixture {
         self.conn.out_queue.push_back(Datagram {
             buf: vec![1, 2, 3],
             segment_size: 0,
+            ..Datagram::default()
         });
         let (submitter, mut sq, _) = self.ring.split();
         push_front_send(&submitter, &mut sq, 0, &mut self.conn).unwrap();

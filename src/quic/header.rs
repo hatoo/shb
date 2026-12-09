@@ -158,14 +158,14 @@ pub fn decode_header(buf: &[u8], local_cid_len: usize) -> Result<Incoming<'_>> {
 
 /// Write a long header up to but not including the length field, returning
 /// where the length varint has to go
-pub struct LongHeader {
+pub struct LongHeader<'a> {
     pub space: Space,
     pub dcid: ConnectionId,
     pub scid: ConnectionId,
-    pub token: Vec<u8>,
+    pub token: &'a [u8],
 }
 
-impl LongHeader {
+impl LongHeader<'_> {
     /// Append the header. `payload_len` counts the packet number and the
     /// encrypted payload, since that is what the length field covers.
     pub fn put(&self, out: &mut Vec<u8>, pn_len: usize, payload_len: usize) {
@@ -184,7 +184,7 @@ impl LongHeader {
         out.extend_from_slice(self.scid.as_slice());
         if self.space == Space::Initial {
             put_varint(out, self.token.len() as u64);
-            out.extend_from_slice(&self.token);
+            out.extend_from_slice(self.token);
         }
         put_varint_fixed4(out, payload_len as u64);
     }
@@ -288,7 +288,7 @@ mod tests {
             space: Space::Handshake,
             dcid: ConnectionId::new(&[1, 2, 3, 4]).unwrap(),
             scid: ConnectionId::new(&[5, 6]).unwrap(),
-            token: Vec::new(),
+            token: &[],
         };
         let mut out = Vec::new();
         h.put(&mut out, 2, 100);
@@ -316,7 +316,7 @@ mod tests {
             space: Space::Initial,
             dcid: ConnectionId::new(&[1, 2]).unwrap(),
             scid: ConnectionId::new(&[3]).unwrap(),
-            token: vec![7, 7, 7],
+            token: &[7, 7, 7],
         };
         let mut out = Vec::new();
         h.put(&mut out, 1, 50);
@@ -342,7 +342,7 @@ mod tests {
                             space,
                             dcid: ConnectionId::new(&[0xa1; 20][..cid_len]).unwrap(),
                             scid: ConnectionId::new(&[0xb2; 20][..20 - cid_len]).unwrap(),
-                            token: token.clone(),
+                            token: &token,
                         };
                         let mut expected = vec![0xcc; 13];
                         expected.extend_from_slice(&[
@@ -454,7 +454,7 @@ mod tests {
             space: Space::Handshake,
             dcid: ConnectionId::new(&[1]).unwrap(),
             scid: ConnectionId::new(&[2]).unwrap(),
-            token: Vec::new(),
+            token: &[],
         };
         let mut out = Vec::new();
         h.put(&mut out, 1, 9999);

@@ -188,10 +188,8 @@ impl LocalParams {
         let mut out = Vec::with_capacity(64);
         let mut put = |id: u64, value: u64| {
             put_varint(&mut out, id);
-            let mut tmp = Vec::with_capacity(8);
-            put_varint(&mut tmp, value);
-            put_varint(&mut out, tmp.len() as u64);
-            out.extend_from_slice(&tmp);
+            put_varint(&mut out, super::varint::encoded_len(value) as u64);
+            put_varint(&mut out, value);
         };
         put(INITIAL_MAX_DATA, self.initial_max_data);
         put(

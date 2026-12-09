@@ -79,7 +79,7 @@ use clap::Parser;
 use crate::budget::Budget;
 use crate::report::{print_json_report, print_report};
 use crate::stats::Stats;
-use crate::target::parse_target;
+use crate::target::parse_target_owned;
 
 /// Is this an interim response that does not finish the message?
 ///
@@ -268,12 +268,13 @@ fn main() -> Result<()> {
         .clone()
         .unwrap_or_else(|| if args.body.is_some() { "POST" } else { "GET" }.to_string());
     let body = resolve_body(args.body.as_deref())?;
-    let target = parse_target(
+    let target = parse_target_owned(
         &args.url,
         &method,
         &args.headers,
-        body.as_deref(),
+        body,
         args.disable_keepalive,
+        !args.http2 && !args.http3,
     )?;
 
     // Print the report even when interrupted with Ctrl-C: the handler sets a

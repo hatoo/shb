@@ -116,11 +116,13 @@ impl Transport for Tls {
     fn prepare_output(&mut self, h2: &mut Connection, out: &mut Vec<u8>) -> Result<bool> {
         let tls = self.session.as_mut().expect("connected TLS session");
         if let Some(buf) = h2.take_output() {
-            tls.write_plaintext(&buf)?;
+            let result = tls.write_plaintext_and_take_ciphertext(&buf, out);
             h2.recycle(buf);
+            result?;
+        } else {
+            // Handshake messages and older backlog can exist without h2 output.
+            tls.take_ciphertext_into(out)?;
         }
-        // Handshake messages can be pending even without h2 output.
-        tls.take_ciphertext_into(out)?;
         Ok(!out.is_empty())
     }
     fn recycle_output(&mut self, _: &mut Connection, _: &mut Vec<u8>) {}

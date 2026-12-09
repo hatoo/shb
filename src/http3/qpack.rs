@@ -106,12 +106,12 @@ fn literal(out: &mut Vec<u8>, name: &[u8], value: &[u8]) {
 /// Build the field section sent for every request
 ///
 /// Header names must already be lower-cased.
-pub fn encode_request(
+pub fn encode_request<N: AsRef<str>, V: AsRef<str>>(
     method: &str,
     scheme: &str,
     authority: &str,
     path: &str,
-    headers: &[(String, String)],
+    headers: &[(N, V)],
     body_len: usize,
 ) -> Vec<u8> {
     let mut out = Vec::with_capacity(64 + headers.len() * 32);
@@ -135,6 +135,7 @@ pub fn encode_request(
         literal(&mut out, b":path", path.as_bytes());
     }
     for (name, value) in headers {
+        let (name, value) = (name.as_ref(), value.as_ref());
         literal(&mut out, name.as_bytes(), value.as_bytes());
     }
     if body_len > 0 {
@@ -463,7 +464,14 @@ mod tests {
 
     #[test]
     fn get_request_uses_static_entries() {
-        let block = encode_request("GET", "https", "example.com", "/", &[], 0);
+        let block = encode_request(
+            "GET",
+            "https",
+            "example.com",
+            "/",
+            &[] as &[(String, String)],
+            0,
+        );
         assert_eq!(&block[..2], &[0x00, 0x00], "prefix references nothing");
         assert_eq!(block[2], 0xc0 | 17, ":method GET");
         assert_eq!(block[3], 0xc0 | 23, ":scheme https");
@@ -496,7 +504,7 @@ mod tests {
 
         // 4.5.1 field section prefix: both parts zero, since nothing here
         // references the dynamic table
-        let block = encode_request("GET", "https", "h", "/", &[], 0);
+        let block = encode_request("GET", "https", "h", "/", &[] as &[(String, String)], 0);
         assert_eq!(&block[..2], &[0x00, 0x00]);
     }
 
