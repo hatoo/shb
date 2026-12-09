@@ -452,12 +452,14 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
     }
     let mut started: u64 = 0;
 
-    // Held for its lifetime: the SQE points at it until the run is over
-    let _deadline = uring::arm_deadline(
-        &submitter,
-        &mut sq,
-        if P::ENABLED { None } else { budget.deadline() },
-    )?;
+    // Keep the SQE's timespec alive across deferred submission.
+    let _deadline = if !P::ENABLED
+        && let Some(after) = budget.deadline()
+    {
+        Some(uring::arm_deadline(&submitter, &mut sq, after)?)
+    } else {
+        None
+    };
 
     // Kick off the initial requests (connection setup is async via io_uring too)
     for (i, conn) in conns.iter_mut().enumerate() {

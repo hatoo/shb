@@ -268,7 +268,7 @@ fn final_receives_and_deadlines_are_recycled_without_processing_responses() {
         unsafe { std::ptr::read_volatile(io_uring::types::BufRingEntry::tail(f.buffers.ring_ptr)) };
     let (submitter, mut sq, _) = f.ring.split();
     f.conns[0].arm_recv(&submitter, &mut sq, 0, &f.msg).unwrap();
-    let deadline = uring::arm_deadline(&submitter, &mut sq, Some(Duration::from_secs(10))).unwrap();
+    let deadline = uring::arm_deadline(&submitter, &mut sq, Duration::from_secs(10)).unwrap();
     f.peer
         .send_to(b"unprocessed response", f.senders[0].local_addr().unwrap())
         .unwrap();
