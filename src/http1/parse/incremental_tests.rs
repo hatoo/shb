@@ -193,3 +193,126 @@ fn errors_still_arrive_at_the_end_of_the_invalid_line() {
         assert!(p.feed(b"\n").is_err());
     }
 }
+
+#[test]
+fn fused_fields_match_reference_at_receive_boundaries() {
+    let values: &[&[u8]] = &[
+        b"",
+        b" ",
+        b"\t",
+        b"0",
+        b" 0 \t",
+        b"13",
+        b" 13\t",
+        b"1 3",
+        b"1\t3",
+        b"+1",
+        b"-1",
+        b"0x10",
+        b"fF",
+        b"00",
+        b";x",
+        b" \t;ignored",
+        b"d;x=\";\"",
+        b" d \t;anything",
+        b"d ;ignored\r",
+        b"d \tx;bad",
+        b"18446744073709551615",
+        b"18446744073709551616",
+        b"ffffffffffffffff",
+        b"10000000000000000",
+        b"999999999999999999999x",
+        b"\r",
+        b"1\r ",
+        b"1\xff",
+        b"1\x0b",
+        b"1\x0c",
+    ];
+    for value in values {
+        for chunked in [false, true] {
+            let mut wire = if chunked {
+                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec()
+            } else {
+                b"HTTP/1.1 200 OK\r\nContent-Length:".to_vec()
+            };
+            wire.extend_from_slice(value);
+            wire.extend_from_slice(b"\r\n\r\n");
+            for split in 0..=wire.len() {
+                compare(&wire, &[split], false);
+            }
+        }
+    }
+    let alphabet = b"01aF ;,\t\r\xff";
+    let mut seed = 42;
+    for _ in 0..4096 {
+        let mut value = Vec::new();
+        for _ in 0..random(&mut seed) % 24 {
+            value.push(alphabet[random(&mut seed) as usize % alphabet.len()]);
+        }
+        for prefix in [
+            &b"HTTP/1.1 200 OK\r\nContent-Length:"[..],
+            &b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"[..],
+        ] {
+            let mut wire = prefix.to_vec();
+            wire.extend_from_slice(&value);
+            wire.extend_from_slice(b"\r\n\r\n");
+            compare(&wire, &[wire.len() / 2], false);
+        }
+    }
+}
+
+#[test]
+fn fused_token_lists_match_reference() {
+    let values: &[&[u8]] = &[
+        b"",
+        b" \t",
+        b",,,",
+        b"keep-alive",
+        b" KEEP-ALIVE ",
+        b"close",
+        b"close, keep-alive",
+        b"closex,keep-alivex",
+        b"close x, keep-alive x",
+        b"keep-alive,close,keep-alive",
+        b"chunked",
+        b" CHUNKED \t",
+        b"chunked,",
+        b"chunked,, \t",
+        b"chunked,gzip",
+        b"gzip,chunked",
+        b"gzip; p=\"a,chunked\"",
+        b"gzip;p=\"a\\\",b\",chunked",
+        b"gzip;p=\"open",
+        b"chunked; p=x",
+        b"chun ked",
+        b"chunked\r",
+        b"\xff,chunked",
+        b"chunked,\xff",
+        b"\"\",chunked",
+    ];
+    for value in values {
+        for header in [b"Connection:".as_slice(), b"Transfer-Encoding:".as_slice()] {
+            let mut wire = b"HTTP/1.0 200 OK\r\nContent-Length: 0\r\n".to_vec();
+            wire.extend_from_slice(header);
+            wire.extend_from_slice(value);
+            wire.extend_from_slice(b"\r\n\r\n0\r\n\r\n");
+            for split in 0..=wire.len() {
+                compare(&wire, &[split], false);
+            }
+        }
+    }
+    let alphabet = b"chunkedCLOSEkeep-alive, ;=\"\\ \t\xff";
+    let mut seed = 123;
+    for _ in 0..4096 {
+        let mut value = Vec::new();
+        for _ in 0..random(&mut seed) % 48 {
+            value.push(alphabet[random(&mut seed) as usize % alphabet.len()]);
+        }
+        for name in ["Connection", "Transfer-Encoding"] {
+            let mut wire = format!("HTTP/1.0 200 OK\r\nContent-Length: 0\r\n{name}:").into_bytes();
+            wire.extend_from_slice(&value);
+            wire.extend_from_slice(b",chunked\r\n\r\n0\r\n\r\n");
+            compare(&wire, &[wire.len() / 2], false);
+        }
+    }
+}
