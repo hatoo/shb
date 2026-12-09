@@ -35,6 +35,7 @@ use crate::buf_ring::BufRing;
 use crate::inflight::H3Ring;
 use crate::quic::conn::{Connection, Event as QuicEvent, LocalParamsInput};
 use crate::rate::{Pacer, Unlimited};
+use crate::ready::ReadySlots;
 use crate::stats::Stats;
 use crate::target::Target;
 use crate::uring::{self, CONN_IDX_BITS, OP_RECV, OP_SEND, TIMEOUT_USER_DATA};
@@ -1171,6 +1172,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
     // stays: it is what found a probe being sent on every pass rather than
     // once per timeout
     let mut last_dump = Instant::now();
+    let mut pending = ReadySlots::new(connections);
 
     loop {
         pace.begin_turn();
@@ -1415,8 +1417,13 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                 }
                 OP_RECV => {
                     let conn = &mut conns[conn_idx];
+                    let was_pending = conn.pending;
                     conn_broken =
                         recv::complete(conn, &mut stats, now, res, flags, &mut buf_ring, &recv_msg);
+                    // One mark per receive batch, regardless of datagram count.
+                    if conn.pending && !was_pending {
+                        pending.set(conn_idx, true);
+                    }
                     if !conn_broken {
                         conn.arm_recv(&submitter, &mut sq, conn_idx, &recv_msg)?;
                     }
@@ -1451,7 +1458,11 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
 
         // Turn the state machines once for the whole batch of datagrams
         let now = Instant::now();
-        for (conn_idx, conn) in conns.iter_mut().enumerate() {
+        let mut cursor = 0;
+        while let Some(conn_idx) = pending.next(cursor) {
+            cursor = conn_idx + 1;
+            pending.set(conn_idx, false);
+            let conn = &mut conns[conn_idx];
             if !conn.pending || conn.closing.is_some() {
                 conn.pending = false;
                 continue;

@@ -21,6 +21,7 @@ use crate::budget::{Budget, Counted, RunBudget, Timed};
 use crate::buf_ring::BufRing;
 use crate::inflight::H2Ring;
 use crate::rate::{Pacer, Unlimited};
+use crate::ready::ReadySlots;
 use crate::stats::Stats;
 use crate::target::Target;
 use crate::tls::{TlsSession, TlsSetup};
@@ -408,6 +409,16 @@ fn retire<T: Transport>(
     Ok(())
 }
 
+/// Admission changes only when this connection handles I/O, times out, or
+/// opens streams. Body/window progress is still processed on receive events.
+fn ready_to_start<T: Transport>(conn: &Conn<T>, parallel: usize) -> bool {
+    conn.fd < 0
+        || (!conn.transport.is_handshaking()
+            && !conn.goaway
+            && conn.streams.len() < parallel
+            && conn.h2.as_ref().is_some_and(Connection::can_open))
+}
+
 /// Move pending h2 output into the send buffer and submit it, unless a send
 /// is already in flight
 fn flush<T: Transport>(
@@ -759,6 +770,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
     // One bit per slot, reused across batches without allocation.
     let mut pending_flush = PendingFlush::new(connections);
 
+    let mut ready = P::ENABLED.then(|| ReadySlots::new(connections));
     let mut wait_timer = P::ENABLED.then(uring::wait::Wait::default);
     let mut ring = uring::build_worker_ring(connections)?;
     // Kept alive so that enter can use the registered ring fd; submitter, sq
@@ -810,6 +822,12 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
         )?;
     }
 
+    if let Some(ready) = &mut ready {
+        for (index, conn) in conns.iter().enumerate() {
+            ready.set(index, ready_to_start(conn, parallel));
+        }
+    }
+
     // Reusable buffer for decrypted plaintext (TLS mode)
     let mut scratch = T::new_scratch();
     // How many completions one wait should collect before returning
@@ -837,8 +855,15 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
             if pace.expired() {
                 break;
             }
-            for (conn_idx, conn) in conns.iter_mut().enumerate() {
-                if conn.fd < 0 && pace.ready() && control.may_start(started) {
+            let ready = ready.as_mut().unwrap();
+            let mut cursor = 0;
+            while let Some(conn_idx) = ready.next(cursor) {
+                if !control.may_start(started) || !pace.ready() {
+                    break;
+                }
+                cursor = conn_idx + 1;
+                let conn = &mut conns[conn_idx];
+                if conn.fd < 0 {
                     conn.fd = uring::start_connect(
                         &submitter,
                         &mut sq,
@@ -863,6 +888,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
                 if started != before {
                     pending_flush.mark(conn_idx);
                 }
+                ready.set(conn_idx, ready_to_start(conn, parallel));
             }
             flush_pending::<T>(&submitter, &mut sq, &mut conns, &mut pending_flush)?;
         }
@@ -958,6 +984,12 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
                             break 'outer;
                         }
                     }
+                }
+                if P::ENABLED {
+                    ready
+                        .as_mut()
+                        .unwrap()
+                        .set(conn_idx, ready_to_start(conn, parallel));
                 }
             }
         }
@@ -1230,6 +1262,12 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
                         }
                     }
                 }
+            }
+            if P::ENABLED {
+                ready
+                    .as_mut()
+                    .unwrap()
+                    .set(conn_idx, ready_to_start(&conns[conn_idx], parallel));
             }
         }
 
