@@ -392,25 +392,21 @@ pub fn register_worker<'ring>(
     Ok(submitter)
 }
 
-/// Arm the deadline a duration-mode run ends on, which is how the workers
-/// learn the run is over: nothing else watches the clock
+/// Arm the timeout that tells an unpaced duration-mode worker to stop.
 ///
-/// The returned Timespec has to stay alive, because the SQE points at it until
-/// then. A run bounded by a request count has no deadline and gets `None`.
+/// The SQE points at the returned Timespec, so keep it alive until the request
+/// has been submitted. Callers retain it for the worker's scope for simplicity.
 pub fn arm_deadline(
     submitter: &Submitter<'_>,
     sq: &mut squeue::SubmissionQueue<'_>,
-    deadline: Option<Duration>,
-) -> Result<Option<Box<types::Timespec>>> {
-    let Some(after) = deadline else {
-        return Ok(None);
-    };
+    after: Duration,
+) -> Result<Box<types::Timespec>> {
     let ts = Box::new(types::Timespec::from(after));
     let entry = opcode::Timeout::new(&*ts as *const types::Timespec)
         .build()
         .user_data(TIMEOUT_USER_DATA);
     push_sqe(submitter, sq, entry)?;
-    Ok(Some(ts))
+    Ok(ts)
 }
 
 pub fn push_sqe(
