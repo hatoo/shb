@@ -164,15 +164,13 @@ impl SentPackets {
     /// Move the packets the peer has acknowledged out of flight and into
     /// `acked`, which the caller reuses rather than allocating one a time
     pub fn drain_acked(&mut self, ranges: &[(u64, u64)], acked: &mut Vec<SentPacket>) {
-        let mut i = 0;
-        while i < self.packets.len() {
-            let n = self.packets[i].number;
-            if ranges.iter().any(|&(lo, hi)| n >= lo && n <= hi) {
-                acked.push(self.packets.remove(i));
-            } else {
-                i += 1;
-            }
-        }
+        // Preserve packet order while compacting survivors only once. Repeated
+        // Vec::remove shifts the same suffix for every acknowledged packet.
+        acked.extend(self.packets.extract_if(.., |p| {
+            ranges
+                .iter()
+                .any(|&(lo, hi)| p.number >= lo && p.number <= hi)
+        }));
         if let Some(max) = acked.iter().map(|p| p.number).max() {
             self.largest_acked = Some(match self.largest_acked {
                 Some(prev) => prev.max(max),
@@ -191,27 +189,26 @@ impl SentPackets {
         let Some(largest_acked) = self.largest_acked else {
             return (Vec::new(), None);
         };
-        let mut lost = Vec::new();
         let mut next_deadline: Option<Instant> = None;
-        let mut i = 0;
-        while i < self.packets.len() {
-            let p = &self.packets[i];
-            if p.number > largest_acked {
-                i += 1;
-                continue;
-            }
-            let by_reorder = largest_acked >= p.number + REORDER_THRESHOLD;
-            let deadline = p.time_sent + loss_delay;
-            if by_reorder || deadline <= now {
-                lost.push(self.packets.remove(i));
-            } else {
-                next_deadline = Some(match next_deadline {
-                    Some(d) => d.min(deadline),
-                    None => deadline,
-                });
-                i += 1;
-            }
-        }
+        let lost = self
+            .packets
+            .extract_if(.., |p| {
+                if p.number > largest_acked {
+                    return false;
+                }
+                let by_reorder = largest_acked >= p.number + REORDER_THRESHOLD;
+                let deadline = p.time_sent + loss_delay;
+                if by_reorder || deadline <= now {
+                    true
+                } else {
+                    next_deadline = Some(match next_deadline {
+                        Some(d) => d.min(deadline),
+                        None => deadline,
+                    });
+                    false
+                }
+            })
+            .collect();
         (lost, next_deadline)
     }
 
@@ -433,6 +430,103 @@ mod tests {
             ack_eliciting,
             frames: Vec::new(),
         }
+    }
+
+    #[test]
+    fn ack_and_loss_batches_preserve_packet_order_and_flight_accounting() {
+        let at = Instant::now();
+        let mut packets = SentPackets::default();
+        let mut live: Vec<u64> = (0..257).collect();
+        for &number in &live {
+            let mut packet = sent(
+                number,
+                at + Duration::from_micros(number * 10),
+                number % 3 != 0,
+            );
+            packet.size = 900 + number as usize;
+            packet.frames.push(SentFrame::Stream {
+                id: number,
+                offset: number * 2,
+                len: 7,
+                fin: true,
+            });
+            packets.push(packet);
+        }
+        let mut largest = None;
+        let mut acked = Vec::new();
+        for round in 0..8 {
+            // Include gaps, overlapping ranges and repeats of earlier ACKs.
+            let ranges = [
+                (round * 29, round * 29 + 11),
+                (3, 9),
+                (round * 29 + 7, round * 29 + 15),
+            ];
+            let expected: Vec<_> = live
+                .iter()
+                .copied()
+                .filter(|n| ranges.iter().any(|(lo, hi)| n >= lo && n <= hi))
+                .collect();
+            acked.clear();
+            packets.drain_acked(&ranges, &mut acked);
+            assert_eq!(acked.iter().map(|p| p.number).collect::<Vec<_>>(), expected);
+            live.retain(|n| !expected.contains(n));
+            for packet in &acked {
+                assert_eq!(
+                    packet.frames,
+                    [SentFrame::Stream {
+                        id: packet.number,
+                        offset: packet.number * 2,
+                        len: 7,
+                        fin: true,
+                    }]
+                );
+            }
+            largest = largest.max(expected.iter().copied().max());
+            assert_eq!(packets.largest_acked, largest);
+            let now = at + Duration::from_micros(round * 350);
+            let delay = Duration::from_micros(400);
+            let expected_lost: Vec<_> = live
+                .iter()
+                .copied()
+                .filter(|&n| {
+                    largest.is_some_and(|hi| {
+                        n <= hi
+                            && (hi - n >= 3 || at + Duration::from_micros(n * 10) + delay <= now)
+                    })
+                })
+                .collect();
+            let (lost, deadline) = packets.detect_lost(now, delay);
+            assert_eq!(
+                lost.iter().map(|p| p.number).collect::<Vec<_>>(),
+                expected_lost
+            );
+            live.retain(|n| !expected_lost.contains(n));
+            let expected_deadline = live
+                .iter()
+                .copied()
+                .filter(|&n| largest.is_some_and(|hi| n <= hi))
+                .map(|n| at + Duration::from_micros(n * 10) + delay)
+                .min();
+            assert_eq!(deadline, expected_deadline);
+            assert_eq!(
+                packets.packets.iter().map(|p| p.number).collect::<Vec<_>>(),
+                live
+            );
+            let bytes: usize = live
+                .iter()
+                .filter(|&&n| n % 3 != 0)
+                .map(|&n| 900 + n as usize)
+                .sum();
+            assert_eq!(packets.bytes_in_flight(), bytes);
+        }
+        acked.clear();
+        packets.drain_acked(&[(0, u64::MAX)], &mut acked);
+        assert_eq!(acked.iter().map(|p| p.number).collect::<Vec<_>>(), live);
+        assert_eq!(packets.bytes_in_flight(), 0);
+        assert!(!packets.any_ack_eliciting());
+        packets.push(sent(300, at, false));
+        packets.push(sent(301, at, true));
+        assert_eq!(packets.bytes_in_flight(), 1200);
     }
 
     /// RFC 9002 Section 5.3: the first sample is taken as-is and the variance

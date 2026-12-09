@@ -893,8 +893,8 @@ impl Connection {
                 break;
             }
             let offset = s.crypto_sent as u64;
-            let data: Vec<u8> = s.crypto_out[s.crypto_sent..s.crypto_sent + len].to_vec();
-            frame::put_crypto(out, offset, &data);
+            let data = &s.crypto_out[s.crypto_sent..s.crypto_sent + len];
+            frame::put_crypto(out, offset, data);
             frames.push(SentFrame::Crypto { offset, len });
             ack_eliciting = true;
             self.spaces[space as usize].crypto_sent += len;
