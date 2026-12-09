@@ -69,17 +69,12 @@ jobs:
       # port puts a proxy in front of the socket that breaks up the GSO batches
       # HTTP/3 sends in, and a profile taken through that would describe a send
       # path the real one never takes.
+      - name: Test PGO startup recovery
+        run: python3 -m unittest discover -s scripts -p test_pgo_startup.py -v
+
       - name: Start the server to profile against
-        run: |
-          docker compose -f docker/pgo.yml up -d
-          for _ in $(seq 30); do
-            if curl -fsk https://127.0.0.1/ > /dev/null; then
-              exit 0
-            fi
-            sleep 1
-          done
-          echo "nginx never came up"
-          exit 1
+        timeout-minutes: 5
+        run: scripts/start-pgo-server.sh
 
       - name: Build an instrumented binary
         run: |
@@ -142,6 +137,22 @@ jobs:
           file: target/${{ matrix.target }}/dist/shb
           asset_name: ${{ matrix.release_name }}
           tag: ${{ github.ref }}
+
+      - name: Retain PGO server diagnostics and stop the server
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/shb-pgo"
+          docker compose -p shb-pgo -f docker/pgo.yml ps --all > "$RUNNER_TEMP/shb-pgo/final-state.log" 2>&1 || true
+          docker compose -p shb-pgo -f docker/pgo.yml logs --no-color > "$RUNNER_TEMP/shb-pgo/final-server.log" 2>&1 || true
+          docker compose -p shb-pgo -f docker/pgo.yml down || true
+
+      - name: Upload PGO server diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pgo-server-${{ matrix.release_name }}
+          path: ${{ runner.temp }}/shb-pgo
+          if-no-files-found: ignore
 
   # One image carrying both binaries' architectures, assembled from what the
   # jobs above built rather than compiled again: they are static musl binaries,
