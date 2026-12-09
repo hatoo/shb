@@ -426,14 +426,9 @@ fn scan_head(buf: &[u8], partial: &mut Option<Head>) -> Result<(usize, Option<Re
                 head.content_length = Some(n);
             }
             b'c' if ci_prefix(line, b"connection:") => {
-                for token in line[11..].split(|&b| b == b',') {
-                    let token = trim_ows(token);
-                    if ci_eq(token, b"close") {
-                        head.close = true;
-                    } else if ci_eq(token, b"keep-alive") {
-                        head.keep_alive_token = true;
-                    }
-                }
+                let (close, keep_alive) = connection_tokens(&line[11..]);
+                head.close |= close;
+                head.keep_alive_token |= keep_alive;
             }
             b't' if ci_prefix(line, b"transfer-encoding:") => {
                 // Repeated fields concatenate, so the last one decides whether
@@ -475,21 +470,30 @@ fn parse_u64(b: &[u8]) -> Result<u64> {
 }
 
 /// Hex chunk size, ignoring any `;ext=...` suffix
-fn parse_chunk_size(b: &[u8]) -> Result<u64> {
-    let b = match memchr(b';', b) {
-        Some(i) => &b[..i],
-        None => b,
-    };
-    let b = trim_ows(b);
-    if b.is_empty() {
+fn parse_chunk_size(mut b: &[u8]) -> Result<u64> {
+    while let [b' ' | b'\t', rest @ ..] = b {
+        b = rest;
+    }
+    if b.is_empty() || b[0] == b';' {
         bail!("empty chunk size");
     }
     let mut n: u64 = 0;
-    for &c in b {
+    for (i, &c) in b.iter().enumerate() {
         let d = match c {
             b'0'..=b'9' => c - b'0',
             b'a'..=b'f' => c - b'a' + 10,
             b'A'..=b'F' => c - b'A' + 10,
+            b';' => return Ok(n),
+            b' ' | b'\t' => {
+                for &tail in &b[i + 1..] {
+                    match tail {
+                        b';' => return Ok(n),
+                        b' ' | b'\t' => {}
+                        _ => bail!("invalid chunk size"),
+                    }
+                }
+                return Ok(n);
+            }
             _ => bail!("invalid chunk size"),
         };
         n = n
@@ -515,6 +519,47 @@ fn trim_ows(mut b: &[u8]) -> &[u8] {
         b = rest;
     }
     b
+}
+
+/// Recognize known Connection tokens before searching an unknown token's end.
+fn connection_tokens(mut value: &[u8]) -> (bool, bool) {
+    let mut close = false;
+    let mut keep_alive = false;
+    loop {
+        while let [b' ' | b'\t', rest @ ..] = value {
+            value = rest;
+        }
+        if value.is_empty() {
+            break;
+        }
+        let len = if ci_prefix(value, b"close") {
+            5
+        } else if ci_prefix(value, b"keep-alive") {
+            10
+        } else {
+            0
+        };
+        if len != 0 {
+            let mut tail = &value[len..];
+            while let [b' ' | b'\t', rest @ ..] = tail {
+                tail = rest;
+            }
+            if tail.is_empty() || tail[0] == b',' {
+                close |= len == 5;
+                keep_alive |= len == 10;
+                if tail.is_empty() {
+                    break;
+                }
+                value = &tail[1..];
+                continue;
+            }
+        }
+        let Some(comma) = memchr(b',', value) else {
+            break;
+        };
+        value = &value[comma + 1..];
+    }
+    (close, keep_alive)
 }
 
 /// Case-insensitive equality over ASCII
