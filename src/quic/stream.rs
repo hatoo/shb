@@ -81,32 +81,22 @@ pub struct SendStream {
 }
 
 impl SendStream {
-    /// Start a stream on a buffer that an earlier one has already grown. A
-    /// stream lives for one request, so a fresh buffer each time is an
-    /// allocation per request on each side.
-    pub fn with_buf(limit: u64, mut buf: Vec<u8>) -> Self {
-        buf.clear();
-        buf.shrink_to(POOLED_CAPACITY);
-        Self {
-            buf,
-            buf_start: 0,
-            base_offset: 0,
-            sent: 0,
-            lost: Vec::new(),
-            acked: Vec::new(),
-            limit,
-            fin: false,
-            fin_sent: false,
-            fin_acked: false,
-            reset: false,
-            reset_acked: false,
-        }
-    }
-
-    /// Give the buffer back for the next stream to use
-    pub fn take_buf(&mut self) -> Vec<u8> {
+    /// Start a new stream in the same allocation, preserving only a bounded
+    /// payload buffer. Recovery state belongs to the old stream ID.
+    pub(super) fn reinitialize(&mut self, limit: u64) {
+        self.buf.clear();
+        self.buf.shrink_to(POOLED_CAPACITY);
         self.buf_start = 0;
-        std::mem::take(&mut self.buf)
+        self.base_offset = 0;
+        self.sent = 0;
+        self.lost = Vec::new();
+        self.acked = Vec::new();
+        self.limit = limit;
+        self.fin = false;
+        self.fin_sent = false;
+        self.fin_acked = false;
+        self.reset = false;
+        self.reset_acked = false;
     }
 
     pub fn new(limit: u64) -> Self {
@@ -456,8 +446,8 @@ impl Default for RecvStream {
 }
 
 impl RecvStream {
-    /// The receiving half of [`SendStream::with_buf`]. `window` is what the
-    /// transport parameters promised the peer for a stream.
+    /// Start on an existing buffer. `window` is the per-stream limit
+    /// advertised in the transport parameters.
     pub fn with_buf(window: u64, mut ready: Vec<u8>) -> Self {
         ready.clear();
         ready.shrink_to(POOLED_CAPACITY);
@@ -469,6 +459,18 @@ impl RecvStream {
             received: 0,
             max_data: window,
         }
+    }
+
+    /// Reset offsets, final size and flow control before reusing a receive
+    /// stream. Drop out-of-order payloads immediately when it is retired.
+    pub(super) fn reinitialize(&mut self, window: u64) {
+        self.ready.clear();
+        self.ready.shrink_to(POOLED_CAPACITY);
+        self.pending = Vec::new();
+        self.read_offset = 0;
+        self.final_size = None;
+        self.received = 0;
+        self.max_data = window;
     }
 
     pub fn new(window: u64) -> Self {
@@ -489,10 +491,6 @@ impl RecvStream {
     pub fn grant(&mut self, window: u64) -> u64 {
         self.max_data = self.max_data.max(self.read_offset + window);
         self.max_data
-    }
-
-    pub fn take_buf(&mut self) -> Vec<u8> {
-        std::mem::take(&mut self.ready)
     }
 
     /// Take a STREAM frame. Returns how many new bytes of stream this covered,

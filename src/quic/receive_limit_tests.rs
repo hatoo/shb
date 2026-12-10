@@ -127,7 +127,8 @@ fn receive_limits_grants_are_monotonic_and_pool_reuse_starts_fresh() {
     assert_eq!(recv.grant(8), 12);
     assert_eq!(recv.grant(1), 12);
     assert_eq!(recv.push_with_credit(4, b"efghijkl", true, 8), Ok(8));
-    let mut reused = RecvStream::with_buf(2, recv.take_buf());
+    recv.reinitialize(2);
+    let reused = &mut recv;
     assert_eq!(reused.push(2, b"c", false), Err(RecvError::FlowControl));
     assert_eq!(reused.push(0, b"ab", true), Ok(2));
     assert_eq!(reused.ready, b"ab");
@@ -166,4 +167,21 @@ fn receive_limits_crypto_reassembly_does_not_use_application_credit() {
         .unwrap(),
         16384
     );
+}
+
+#[test]
+fn reinitializing_receive_stream_discards_gaps_fin_and_credit() {
+    let mut recv = RecvStream::new(16384);
+    recv.push(0, &vec![1; 8192], false).unwrap();
+    recv.consume(|_| Ok(())).unwrap();
+    recv.grant(16384);
+    recv.push(9000, b"old tail", true).unwrap();
+    assert!(!recv.pending.is_empty());
+    recv.reinitialize(2);
+    assert!(recv.ready.capacity() <= super::POOLED_CAPACITY);
+    assert!(recv.pending.is_empty());
+    assert!(!recv.size_known());
+    assert_eq!(recv.push(2, b"x", false), Err(RecvError::FlowControl));
+    assert_eq!(recv.push(0, b"ab", true), Ok(2));
+    assert_eq!(recv.ready, b"ab");
 }
