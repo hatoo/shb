@@ -168,3 +168,26 @@ fn invalid_ignored_huffman_fails_the_connection_without_false_samples() {
         stats.finish_requests(started, 0).unwrap();
     }
 }
+
+#[test]
+fn malformed_combined_completion_is_parsed_before_any_success_is_counted() {
+    for bad_id in [0, 4] {
+        let (mut conn, mut stats, mut started) = fixture();
+        for id in [0, 4] {
+            // SETTINGS is forbidden on a request stream. A feed error differs
+            // from an incomplete body at FIN, which fails just that request.
+            let bytes = if id == bad_id {
+                b"\x04\x00".as_slice()
+            } else {
+                VALID
+            };
+            stream(&mut conn, id, bytes, true);
+        }
+        assert!(!step(&mut conn, &mut stats, &mut started));
+        assert_eq!((stats.completed, stats.errors), (0, 0));
+        assert_eq!(conn.streams.len(), 4);
+        conn.fail_inflight(&mut stats, false);
+        assert_eq!((stats.completed, stats.errors), (0, 4));
+        assert!(stats.latencies_ns.is_empty());
+    }
+}

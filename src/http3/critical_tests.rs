@@ -236,3 +236,29 @@ fn critical_closure_settles_undecided_goaway_give_backs_once() {
     f.stream(3, 6, &[], true);
     f.assert_closed(0);
 }
+
+#[test]
+fn combined_completion_keeps_parse_order_before_new_critical_stream_closure() {
+    for response_first in [false, true] {
+        let mut f = Fixture::new();
+        if response_first {
+            f.stream(0, 0, RESPONSE, true);
+        }
+        // Its type becomes known only when the readable event is consumed.
+        f.stream(3, 0, &[2], true);
+        if !response_first {
+            f.stream(0, 0, RESPONSE, true);
+        }
+        assert!(!f.step());
+        assert_eq!(f.stats.completed, 0);
+        assert_eq!(
+            f.conn.quic.as_ref().unwrap().test_close_code(),
+            Some((proto::H3_CLOSED_CRITICAL_STREAM, true))
+        );
+        assert_eq!(
+            f.conn.streams.get_mut(0).unwrap().reader.status(),
+            if response_first { 200 } else { 0 },
+            "preserve which response status was observed before the fatal parse error"
+        );
+    }
+}

@@ -1,0 +1,69 @@
+use super::*;
+
+fn fixture() -> (Connection, u64, u64) {
+    let mut conn = client();
+    conn.max_streams_bidi = 2;
+    let a = conn.open_bi().unwrap();
+    let b = conn.open_bi().unwrap();
+    (conn, a, b)
+}
+
+fn events(conn: &mut Connection) -> Vec<Event> {
+    std::iter::from_fn(|| conn.poll_event()).collect()
+}
+
+#[test]
+fn adjacent_data_and_fin_share_one_notification_without_losing_bytes() {
+    let (mut conn, id, _) = fixture();
+    conn.on_stream(id, 0, b"headers", false).unwrap();
+    conn.on_stream(id, 7, b"body", true).unwrap();
+    // A retransmission must neither replace the terminal event nor add one.
+    conn.on_stream(id, 7, b"body", true).unwrap();
+    assert_eq!(events(&mut conn), [Event::ReadableFinished(id)]);
+    conn.consume(id, |bytes| {
+        assert_eq!(bytes, b"headersbody");
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(conn.unanswered, 1);
+}
+
+#[test]
+fn interleaved_streams_keep_each_others_notifications() {
+    let (mut conn, a, b) = fixture();
+    conn.on_stream(a, 0, b"a", false).unwrap();
+    conn.on_stream(b, 0, b"b", false).unwrap();
+    conn.on_stream(a, 1, b"A", true).unwrap();
+    conn.on_stream(b, 1, b"B", true).unwrap();
+    assert_eq!(
+        events(&mut conn),
+        [
+            Event::Readable(a),
+            Event::Readable(b),
+            Event::ReadableFinished(a),
+            Event::ReadableFinished(b),
+        ]
+    );
+    for (id, expected) in [(a, b"aA"), (b, b"bB")] {
+        conn.consume(id, |bytes| {
+            assert_eq!(bytes, expected);
+            Ok(())
+        })
+        .unwrap();
+    }
+}
+
+#[test]
+fn filling_a_gap_completes_once_but_empty_fin_after_consumption_stays_separate() {
+    let (mut conn, a, b) = fixture();
+    conn.on_stream(a, 1, b"b", true).unwrap();
+    assert!(events(&mut conn).is_empty());
+    conn.on_stream(a, 0, b"a", false).unwrap();
+    assert_eq!(events(&mut conn), [Event::ReadableFinished(a)]);
+    conn.on_stream(b, 0, b"c", false).unwrap();
+    assert_eq!(events(&mut conn), [Event::Readable(b)]);
+    conn.consume(b, |_| Ok(())).unwrap();
+    conn.on_stream(b, 1, b"", true).unwrap();
+    assert_eq!(events(&mut conn), [Event::Finished { id: b, reset: None }]);
+    assert_eq!(conn.unanswered, 0);
+}

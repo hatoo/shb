@@ -277,6 +277,15 @@ impl H3Init {
     }
 }
 
+// Keep stream notifications in receive order. Responses and peer streams are
+// parsed in the first pass; only then may the second pass count completions.
+#[derive(Clone, Copy)]
+enum StreamEvent {
+    Readable(u64),
+    ReadableFinished(u64),
+    Finished { id: u64, reset: Option<u64> },
+}
+
 struct Conn {
     fd: RawFd,
     is_head: bool,
@@ -300,10 +309,8 @@ struct Conn {
     /// is up to 64 segments, so building one from an empty Vec means growing
     /// it back to seventy kilobytes every time.
     spare: Vec<Vec<u8>>,
-    /// Scratch for one pass of the event loop, kept so that a pass does not
-    /// begin by allocating the two lists it is about to fill
-    readable: Vec<u64>,
-    finished: Vec<(u64, Option<u64>)>,
+    /// Reused scratch for parsing notifications before accounting completions.
+    stream_events: Vec<StreamEvent>,
     /// Pinned sendmsg bookkeeping for GSO sends
     msg_state: Box<MsgState>,
     sending: bool,
@@ -338,8 +345,7 @@ impl Conn {
             goaway: None,
             out_queue: VecDeque::new(),
             spare: Vec::new(),
-            readable: Vec::new(),
-            finished: Vec::new(),
+            stream_events: Vec::new(),
             msg_state: Box::new(unsafe { std::mem::zeroed() }),
             sending: false,
             recv_armed: false,
@@ -833,10 +839,8 @@ fn drive_paced<P: Pacer, B: RunBudget>(
             return Ok(true);
         };
         let mut alive = true;
-        let mut readable = std::mem::take(&mut conn.readable);
-        let mut finished = std::mem::take(&mut conn.finished);
-        readable.clear();
-        finished.clear();
+        let mut stream_events = std::mem::take(&mut conn.stream_events);
+        stream_events.clear();
 
         while let Some(event) = quic.poll_event() {
             match event {
@@ -857,7 +861,12 @@ fn drive_paced<P: Pacer, B: RunBudget>(
                     }
                     alive = false;
                 }
-                QuicEvent::Readable(id) | QuicEvent::Opened(id) => readable.push(id),
+                QuicEvent::Readable(id) | QuicEvent::Opened(id) => {
+                    stream_events.push(StreamEvent::Readable(id));
+                }
+                QuicEvent::ReadableFinished(id) => {
+                    stream_events.push(StreamEvent::ReadableFinished(id));
+                }
                 // The rest of the request stays unsent; whether the server
                 // still answers is for the stream's end to say
                 QuicEvent::Stopped(id) => {
@@ -876,14 +885,19 @@ fn drive_paced<P: Pacer, B: RunBudget>(
                 // Collected rather than acted on: the same datagram that ends
                 // a stream usually carries the response, and completing it
                 // here would retire the stream before its body is read
-                QuicEvent::Finished { id, reset } => finished.push((id, reset)),
+                QuicEvent::Finished { id, reset } => {
+                    stream_events.push(StreamEvent::Finished { id, reset });
+                }
             }
         }
 
         // Not deduplicated: the connection already drops the repeat that
         // back-to-back frames would cause, and reading a stream that has
         // nothing ready costs less than sorting the list would.
-        for &id in &readable {
+        for &event in &stream_events {
+            let (StreamEvent::Readable(id) | StreamEvent::ReadableFinished(id)) = event else {
+                continue;
+            };
             if let Some(inflight) = conn.streams.get_mut(id) {
                 let reader = &mut inflight.reader;
                 quic.consume(id, |data| reader.feed(data))?;
@@ -902,7 +916,12 @@ fn drive_paced<P: Pacer, B: RunBudget>(
             }
         }
 
-        for &(id, reset) in &finished {
+        for &event in &stream_events {
+            let (id, reset) = match event {
+                StreamEvent::ReadableFinished(id) => (id, None),
+                StreamEvent::Finished { id, reset } => (id, reset),
+                StreamEvent::Readable(_) => continue,
+            };
             let Some(inflight) = conn.streams.take(id) else {
                 continue;
             };
@@ -1005,9 +1024,8 @@ fn drive_paced<P: Pacer, B: RunBudget>(
             conn.h3_ready = true;
         }
         flush_unsent(quic, &mut conn.streams, &mut conn.has_unsent, request);
-        // Back where the next pass will find them, with the capacity they grew
-        conn.readable = readable;
-        conn.finished = finished;
+        // Back where the next pass will find it, with the capacity it grew.
+        conn.stream_events = stream_events;
         fill_streams_paced(
             conn, request, parallel, started, budget, stop, pace, conn_idx,
         )?;

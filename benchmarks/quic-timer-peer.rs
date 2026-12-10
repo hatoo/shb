@@ -116,20 +116,29 @@ fn main() -> Result<()> {
         let mut events = Vec::new();
         while let Some(event) = conn.poll_event() {
             ensure!(events.len() < 256, "event limit");
-            events.push(match event {
+            let output = match event {
                 Event::Connected => json!({"type": "connected"}),
-                Event::Readable(id) => {
+                Event::Readable(id) | Event::ReadableFinished(id) => {
+                    let ended = matches!(event, Event::ReadableFinished(_));
                     let mut data = Vec::new();
                     conn.consume(id, |chunk| {
                         data.extend_from_slice(chunk);
                         Ok(())
                     })?;
                     ensure!(data.len() <= 65536, "response too large");
-                    json!({"type": "data", "sid": id, "data": hex(&data)})
+                    let data = json!({"type": "data", "sid": id, "data": hex(&data)});
+                    if ended {
+                        ensure!(events.len() + 2 <= 256, "event limit");
+                        events.push(data);
+                        json!({"type": "fin", "sid": id})
+                    } else {
+                        data
+                    }
                 }
                 Event::Finished { id, reset: None } => json!({"type": "fin", "sid": id}),
                 other => bail!("unexpected event: {other:?}"),
-            });
+            };
+            events.push(output);
         }
         let probing = conn.probing();
         let mut datagrams = Vec::new();
