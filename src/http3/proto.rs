@@ -375,6 +375,40 @@ mod tests {
     }
 
     #[test]
+    fn response_frame_headers_work_at_every_varint_width_and_split() {
+        fn wide(value: u8, width: usize) -> Vec<u8> {
+            let mut out = vec![0; width];
+            out[width - 1] = value;
+            out[0] |= match width {
+                1 => 0,
+                2 => 0x40,
+                4 => 0x80,
+                8 => 0xc0,
+                _ => unreachable!(),
+            };
+            out
+        }
+        for type_width in [1, 2, 4, 8] {
+            for length_width in [1, 2, 4, 8] {
+                let mut wire = Vec::new();
+                for (kind, payload) in [(1, b"\0\0\xd9\x54\x013".as_slice()), (0, b"abc")] {
+                    wire.extend(wide(kind, type_width));
+                    wire.extend(wide(payload.len() as u8, length_width));
+                    wire.extend_from_slice(payload);
+                }
+                check_splits(&wire, false, true);
+                for end in 0..wire.len() {
+                    check_splits(&wire[..end], false, false);
+                }
+                // A forbidden frame still fails on both the short and wide paths.
+                wire.extend(wide(4, type_width));
+                wire.extend(wide(0, length_width));
+                check_splits(&wire, false, false);
+            }
+        }
+    }
+
+    #[test]
     fn invalid_ignored_huffman_is_rejected_at_every_response_split() {
         let bad = b"\x56\x84\xff\xff\xff\xff"; // server: EOS
         for prefix in [b"\0\0\xd9".as_slice(), b"\0\0\xd8", b"\0\0"] {
