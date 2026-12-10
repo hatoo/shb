@@ -168,6 +168,6 @@ fn credit_retirement_and_sparse_send_acks_do_not_poison_reused_buffers() {
         conn.on_frame_lost(Space::Data, SentFrame::MaxStreamData { id, limit: 64 });
         assert!(flush(&mut conn, 1200).is_empty());
         assert!(conn.credit_pending.is_empty());
-        assert_eq!(conn.spare_bufs.len(), 1, "cycle {n}");
+        assert_eq!(conn.spare_streams.len(), 1, "cycle {n}");
     }
 }

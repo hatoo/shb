@@ -243,7 +243,8 @@ fn sparse_acks_survive_append_compaction_and_reset_discards_them() {
     assert!(!s.is_settled());
     s.on_reset_acked();
     assert!(s.is_settled());
-    let mut replacement = SendStream::with_buf(3, s.take_buf());
+    s.reinitialize(3);
+    let replacement = &mut s;
     replacement.write(b"new");
     replacement.finish();
     assert_eq!(replacement.next_send(3, 3), Some((0, &b"new"[..], true)));
@@ -344,7 +345,8 @@ fn reset_after_prefix_release_preserves_final_size_and_pool_reuse() {
     assert_eq!(s.next_send(usize::MAX, u64::MAX), None);
     s.on_reset_acked();
     assert!(s.is_settled());
-    let mut replacement = SendStream::with_buf(5, s.take_buf());
+    s.reinitialize(5);
+    let replacement = &mut s;
     assert_eq!(replacement.write(b"fresh"), 5);
     replacement.finish();
     assert_eq!(replacement.next_send(5, 5), Some((0, &b"fresh"[..], true)));
@@ -356,9 +358,34 @@ fn recycling_a_partially_acked_buffer_discards_its_prefix_and_suffix() {
     s.write(&body(8192));
     s.on_sent(0, 4096, false);
     s.on_acked(0, 1024, false);
-    let mut replacement = SendStream::with_buf(3, s.take_buf());
+    s.reinitialize(3);
+    let replacement = &mut s;
     assert_eq!(replacement.writable(), 3);
     assert_eq!(replacement.write(b"new"), 3);
     replacement.finish();
     assert_eq!(replacement.next_send(3, 3), Some((0, &b"new"[..], true)));
+}
+
+#[test]
+fn reinitializing_send_stream_discards_recovery_and_terminal_state() {
+    let mut send = SendStream::new(8192);
+    send.write(&body(8192));
+    send.finish();
+    send.on_sent(0, 8192, true);
+    send.on_lost(0, 4096, false);
+    send.on_acked(4096, 4096, true);
+    send.reset();
+    send.on_reset_acked();
+    send.reinitialize(3);
+    assert!(send.buf.capacity() <= super::POOLED_CAPACITY);
+    assert_eq!(send.writable(), 3);
+    assert!(!send.is_reset());
+    assert!(!send.is_settled());
+    assert_eq!(send.next_send(8192, u64::MAX), None);
+    assert_eq!(send.write(b"new!"), 3);
+    send.finish();
+    assert_eq!(send.next_send(8192, u64::MAX), Some((0, &b"new"[..], true)));
+    send.on_sent(0, 3, true);
+    send.on_acked(0, 3, true);
+    assert!(send.is_settled());
 }

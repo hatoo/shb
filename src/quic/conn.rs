@@ -174,11 +174,10 @@ pub struct Connection {
     prev_1rtt_remote: Option<Box<dyn rustls::quic::PacketKey>>,
     /// Which generation is in use: the bit the peer flips to update its keys
     key_phase: bool,
-    /// Buffers from streams whose request has finished, kept for the next
-    /// one: they are the two allocations a request otherwise makes. Only the
-    /// buffers are pooled, not the whole stream - a stream pair is 168 bytes
-    /// and moving one in and out cost more than the allocation saved.
-    spare_bufs: Vec<(Vec<u8>, Vec<u8>)>,
+    /// Reuse entire stream allocations; moving a box between the active ring
+    /// and pool does not copy the stream's state. The pool is bounded in settle.
+    #[allow(clippy::vec_box)]
+    spare_streams: Vec<Box<StreamPair>>,
     /// Somewhere to put the ranges an incoming ACK covers, and the packets it
     /// acknowledged. Reused: one arrives for every batch of requests.
     ack_ranges: Vec<(u64, u64)>,
@@ -272,7 +271,7 @@ pub struct Connection {
     next_uni: u64,
 
     /// Client-initiated bidirectional streams, indexed by number from `base`
-    streams: VecDeque<Option<StreamPair>>,
+    streams: VecDeque<Option<Box<StreamPair>>>,
     /// Streams with something to send, in the order they became ready. A
     /// request is written once and then only waits, so walking every open
     /// stream to build each packet is work proportional to the streams in
@@ -377,7 +376,7 @@ impl Connection {
             next_1rtt: None,
             prev_1rtt_remote: None,
             key_phase: false,
-            spare_bufs: Vec::new(),
+            spare_streams: Vec::new(),
             ack_ranges: Vec::new(),
             acked: Vec::new(),
             spare_frames: Vec::new(),
@@ -1980,7 +1979,7 @@ impl Connection {
     #[cfg(test)]
     fn stream_mut(&mut self, id: u64) -> Option<&mut StreamPair> {
         let i = self.stream_index(id)?;
-        self.streams[i].as_mut()
+        self.streams[i].as_deref_mut()
     }
 
     /// The send half of a stream, wherever it lives
@@ -2025,14 +2024,16 @@ impl Connection {
         self.next_bidi += 1;
         self.unanswered += 1;
         let limit = self.params.initial_max_stream_data_bidi_remote;
-        let (send_buf, recv_buf) = self.spare_bufs.pop().unwrap_or_default();
-        self.streams.push_back(Some(StreamPair {
-            send: SendStream::with_buf(limit, send_buf),
-            recv: RecvStream::with_buf(self.stream_window, recv_buf),
-            finished: false,
-            retired: false,
-            queued: false,
-        }));
+        let pair = self.spare_streams.pop().unwrap_or_else(|| {
+            Box::new(StreamPair {
+                send: SendStream::new(limit),
+                recv: RecvStream::new(self.stream_window),
+                finished: false,
+                retired: false,
+                queued: false,
+            })
+        });
+        self.streams.push_back(Some(pair));
         Some(id)
     }
 
@@ -2185,10 +2186,18 @@ impl Connection {
             return;
         }
         if let Some(mut pair) = self.streams[i].take()
-            && self.spare_bufs.len() < SPARES
+            && self.spare_streams.len() < SPARES
         {
-            self.spare_bufs
-                .push((pair.send.take_buf(), pair.recv.take_buf()));
+            // Initial per-stream limits are fixed for this connection. Reset
+            // now so a pooled stream retains neither reassembly gaps nor large
+            // buffers while it waits to be reused.
+            pair.send
+                .reinitialize(self.params.initial_max_stream_data_bidi_remote);
+            pair.recv.reinitialize(self.stream_window);
+            pair.finished = false;
+            pair.retired = false;
+            pair.queued = false;
+            self.spare_streams.push(pair);
         }
         // Trim the front so the ring does not grow for the life of the run
         while matches!(self.streams.front(), Some(None)) {
@@ -3993,9 +4002,23 @@ mod tests {
         let body: Vec<_> = (0..8192).map(|i| (i ^ (i >> 8)) as u8).collect();
         let now = Instant::now();
         let ack_at = now + Duration::from_millis(10);
+        let mut allocation = None;
         for n in 0..256 {
             let (id, written) = conn.send_oneshot(&body).unwrap();
             assert_eq!(written, body.len());
+            let pointer = std::ptr::from_mut(conn.stream_mut(id).unwrap());
+            if let Some(previous) = allocation {
+                assert_eq!(pointer, previous, "the stream allocation is reused");
+                // A late ACK for the old stream must not settle its replacement.
+                conn.on_frame_acked(SentFrame::Stream {
+                    id: id - 4,
+                    offset: 0,
+                    len: body.len(),
+                    fin: true,
+                });
+                assert!(!conn.send_mut(id).unwrap().is_settled());
+            }
+            allocation = Some(pointer);
             for (number, offset) in [(n * 2, 0), (n * 2 + 1, 4096)] {
                 let fin = offset == 4096;
                 let send = conn.send_mut(id).unwrap();
@@ -4032,7 +4055,7 @@ mod tests {
                 conn.streams.is_empty(),
                 "all request bytes and FIN were acknowledged"
             );
-            assert_eq!(conn.spare_bufs.len(), 1, "the same buffers are reused");
+            assert_eq!(conn.spare_streams.len(), 1, "the same buffers are reused");
             assert!(conn.reset_pending.is_empty());
             conn.send_queue.clear();
             while conn.poll_event().is_some() {}
@@ -4063,7 +4086,7 @@ mod tests {
             assert!(conn.stream_mut(id).is_none());
             assert_eq!(conn.streams.iter().flatten().count(), 1);
         }
-        assert_eq!(conn.spare_bufs.len(), 1);
+        assert_eq!(conn.spare_streams.len(), 1);
         conn.on_frame_acked(SentFrame::Stream {
             id: 0,
             offset: 0,
@@ -4071,7 +4094,7 @@ mod tests {
             fin: true,
         });
         assert!(conn.streams.is_empty());
-        assert_eq!(conn.spare_bufs.len(), 2);
+        assert_eq!(conn.spare_streams.len(), 2);
         assert_eq!(conn.unanswered, 0);
     }
 
