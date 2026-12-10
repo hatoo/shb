@@ -107,8 +107,10 @@ fn check(tls: bool, head: bool) {
         setup.as_ref(),
         1,
         Budget::Requests(8),
+        crate::uring::BatchConfig::default(),
         Duration::from_secs(5),
         Some(Duration::from_secs(5)),
+        false,
     )
     .unwrap();
     peer.join().unwrap();

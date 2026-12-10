@@ -276,7 +276,12 @@ fn final_receives_and_deadlines_are_recycled_without_processing_responses() {
         .send_to(b"unprocessed response", f.senders[0].local_addr().unwrap())
         .unwrap();
     sq.sync();
-    uring::submit_and_wait_timeout(&submitter, Duration::from_secs(1), 1).unwrap();
+    uring::submit_and_wait_timeout(
+        &submitter,
+        Duration::from_secs(1),
+        crate::uring::Batch::SINGLE,
+    )
+    .unwrap();
     drop(sq);
     let mut stats = Stats::default();
     f.finish(&mut stats);

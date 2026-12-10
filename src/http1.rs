@@ -291,21 +291,26 @@ fn push_recv<T: Transport>(
 ///
 /// Owns a dedicated io_uring and set of connections; shares no state with
 /// other threads.
+#[allow(clippy::too_many_arguments)]
 pub fn run_worker(
     target: &Target,
     tls_setup: Option<&TlsSetup>,
     connections: usize,
     budget: Budget,
+    batch_config: uring::BatchConfig,
     connect_timeout: Duration,
     timeout: Option<Duration>,
+    busy_poll: bool,
 ) -> Result<Stats> {
     run_worker_paced(
         target,
         tls_setup,
         connections,
         budget,
+        batch_config,
         connect_timeout,
         timeout,
+        busy_poll,
         Unlimited,
     )
 }
@@ -319,8 +324,10 @@ pub fn run_worker_paced<P: Pacer>(
     tls_setup: Option<&TlsSetup>,
     connections: usize,
     budget: Budget,
+    batch_config: uring::BatchConfig,
     connect_timeout: Duration,
     timeout: Option<Duration>,
+    busy_poll: bool,
     pace: P,
 ) -> Result<Stats> {
     if let Some(setup) = tls_setup {
@@ -329,8 +336,10 @@ pub fn run_worker_paced<P: Pacer>(
             setup,
             connections,
             budget,
+            batch_config,
             connect_timeout,
             timeout,
+            busy_poll,
             pace,
         )
     } else {
@@ -339,8 +348,10 @@ pub fn run_worker_paced<P: Pacer>(
             &(),
             connections,
             budget,
+            batch_config,
             connect_timeout,
             timeout,
+            busy_poll,
             pace,
         )
     }
@@ -353,8 +364,10 @@ fn run_worker_with_transport<P: Pacer, T: Transport>(
     setup: &T::Setup,
     connections: usize,
     budget: Budget,
+    batch_config: uring::BatchConfig,
     connect_timeout: Duration,
     timeout: Option<Duration>,
+    busy_poll: bool,
     pace: P,
 ) -> Result<Stats> {
     match pace.budget(budget) {
@@ -363,8 +376,10 @@ fn run_worker_with_transport<P: Pacer, T: Transport>(
             setup,
             connections,
             Counted(n),
+            batch_config,
             connect_timeout,
             timeout,
+            busy_poll,
             pace,
         ),
         Budget::Duration(d) => run_worker_with_budget::<P, _, T>(
@@ -372,8 +387,10 @@ fn run_worker_with_transport<P: Pacer, T: Transport>(
             setup,
             connections,
             Timed(d),
+            batch_config,
             connect_timeout,
             timeout,
+            busy_poll,
             pace,
         ),
     }
@@ -388,8 +405,10 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
     setup: &T::Setup,
     connections: usize,
     budget: B,
+    batch_config: uring::BatchConfig,
     connect_timeout: Duration,
     timeout: Option<Duration>,
+    busy_poll: bool,
     mut pace: P,
 ) -> Result<Stats> {
     if connections == 0 || budget.is_empty() {
@@ -430,6 +449,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
     });
     let mut wait_timer = P::ENABLED.then(uring::wait::Wait::default);
     let mut ring = uring::build_worker_ring(connections)?;
+    let batch = batch_config.for_connections(connections, ring.params().is_feature_min_timeout());
     // Kept alive so that enter can use the registered ring fd; submitter, sq
     // and cq are disjoint borrows, and the ring is not touched from here on
     let (submitter, mut sq, mut cq) = ring.split();
@@ -483,8 +503,6 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
     let mut stop = false;
     // Transport-specific storage, reused across receives in this worker.
     let mut scratch = T::new_scratch();
-    // How many completions one wait should collect before returning
-    let batch = uring::batch_size(connections);
 
     'outer: loop {
         pace.begin_turn();
@@ -533,8 +551,8 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
                 }
             }
         }
-        // Pacing has its own compile-time wait path. Unlimited retains the
-        // original submission/wait behavior and never enters timer management.
+        // Pacing has its own compile-time wait path. Unlimited selects batch
+        // waiting or busy polling without entering timer management.
         if P::ENABLED {
             let mut deadline = pace.deadline();
             if timeout.is_some() {
@@ -549,6 +567,8 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
                 .arm(&submitter, &mut sq, deadline)?;
             sq.sync();
             uring::wait::submit(&submitter, batch)?;
+        } else if busy_poll {
+            uring::submit_nonblocking(&submitter, &mut sq)?;
         } else {
             sq.sync();
             uring::submit_and_wait_timeout(&submitter, uring::WAIT_TIMEOUT, batch)?;

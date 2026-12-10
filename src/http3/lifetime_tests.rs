@@ -129,7 +129,12 @@ impl Fixture {
     fn completions(&mut self) -> Vec<io_uring::cqueue::Entry> {
         let (submitter, mut sq, mut cq) = self.ring.split();
         sq.sync();
-        uring::submit_and_wait_timeout(&submitter, Duration::from_millis(20), 1).unwrap();
+        uring::submit_and_wait_timeout(
+            &submitter,
+            Duration::from_millis(20),
+            crate::uring::Batch::SINGLE,
+        )
+        .unwrap();
         cq.sync();
         cq.collect()
     }
@@ -230,7 +235,12 @@ fn queued_receive_cannot_steal_replacement_socket_datagrams() {
         while received.is_empty() {
             assert!(std::time::Instant::now() < deadline, "receive deadline");
             sq.sync();
-            uring::submit_and_wait_timeout(&submitter, Duration::from_millis(20), 1).unwrap();
+            uring::submit_and_wait_timeout(
+                &submitter,
+                Duration::from_millis(20),
+                crate::uring::Batch::SINGLE,
+            )
+            .unwrap();
             cq.sync();
             for cqe in &mut cq {
                 if let Some(bid) = io_uring::cqueue::buffer_select(cqe.flags()) {

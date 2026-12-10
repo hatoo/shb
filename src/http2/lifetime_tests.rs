@@ -59,7 +59,12 @@ impl<T: Transport> TransportFixture<T> {
     fn completions(&mut self) -> Vec<io_uring::cqueue::Entry> {
         let (submitter, mut sq, mut cq) = self.ring.split();
         sq.sync();
-        uring::submit_and_wait_timeout(&submitter, Duration::from_millis(20), 1).unwrap();
+        uring::submit_and_wait_timeout(
+            &submitter,
+            Duration::from_millis(20),
+            crate::uring::Batch::SINGLE,
+        )
+        .unwrap();
         cq.sync();
         cq.collect()
     }
@@ -126,7 +131,12 @@ impl<T: Transport> TransportFixture<T> {
     fn finish_sends(&mut self, stats: &mut Stats) {
         let (submitter, mut sq, mut cq) = self.ring.split();
         sq.sync();
-        uring::submit_and_wait_timeout(&submitter, Duration::from_secs(1), 1).unwrap();
+        uring::submit_and_wait_timeout(
+            &submitter,
+            Duration::from_secs(1),
+            crate::uring::Batch::SINGLE,
+        )
+        .unwrap();
         cq.sync();
         assert!(!cq.is_empty(), "expected a real kernel completion");
         drain_final_completions(
@@ -680,6 +690,7 @@ fn goaway_worker(tls: bool) {
         setup.as_ref(),
         1,
         Budget::Requests(4),
+        crate::uring::BatchConfig::default(),
         Timeouts {
             connect: Duration::from_secs(1),
             request: Some(Duration::from_secs(2)),

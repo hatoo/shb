@@ -189,6 +189,14 @@ pub struct Args {
     #[arg(long, value_name = "MICROSECONDS", default_value_t = uring::DEFAULT_BATCH_LINGER, value_parser = clap::builder::RangedU64ValueParser::<u32>::new().range(1..=1_000_000))]
     pub batch_linger: u32,
 
+    /// Poll continuously for HTTP/1.1 completions instead of sleeping
+    ///
+    /// May improve throughput at the cost of keeping every worker CPU busy,
+    /// including while the server is idle or slow. Applies to HTTP/1.1 only,
+    /// without --rate; replaces --batch-size and --batch-linger waiting.
+    #[arg(long, conflicts_with_all = ["proto", "rate", "batch_size", "batch_linger"])]
+    pub busy_poll: bool,
+
     /// Number of worker threads
     #[arg(short = 't', long, default_value_t = default_threads(), value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..))]
     pub threads: usize,
@@ -260,8 +268,10 @@ fn strip_body_newlines(data: &mut Vec<u8>) {
 
 fn main() -> Result<()> {
     let args = Args::parse();
-    uring::set_batch_linger(args.batch_linger);
-    uring::set_batch_size(args.batch_size);
+    let batch_config = uring::BatchConfig {
+        size: args.batch_size,
+        linger: args.batch_linger,
+    };
     // curl semantics: -d implies POST unless a method was given explicitly
     let method = args
         .method
@@ -335,6 +345,7 @@ fn main() -> Result<()> {
                 let budget = budget_per_thread[i];
                 let connect_timeout = args.connect_timeout;
                 let timeout = args.timeout;
+                let busy_poll = args.busy_poll;
                 let drain_timeout = args.drain_timeout;
                 let http2 = args.http2;
                 let http3 = args.http3;
@@ -362,6 +373,7 @@ fn main() -> Result<()> {
                                     target,
                                     connections,
                                     budget,
+                                    batch_config,
                                     connect_timeout,
                                     timeout,
                                     parallel,
@@ -373,6 +385,7 @@ fn main() -> Result<()> {
                                     tls,
                                     connections,
                                     budget,
+                                    batch_config,
                                     http2::Timeouts {
                                         connect: connect_timeout,
                                         request: timeout,
@@ -391,8 +404,10 @@ fn main() -> Result<()> {
                                     tls,
                                     connections,
                                     budget,
+                                    batch_config,
                                     connect_timeout,
                                     timeout,
+                                    busy_poll,
                                     pace,
                                 );
                             }
@@ -418,6 +433,7 @@ fn main() -> Result<()> {
                             target,
                             connections,
                             budget,
+                            batch_config,
                             connect_timeout,
                             timeout,
                             parallel,
@@ -428,6 +444,7 @@ fn main() -> Result<()> {
                             tls,
                             connections,
                             budget,
+                            batch_config,
                             http2::Timeouts {
                                 connect: connect_timeout,
                                 request: timeout,
@@ -441,8 +458,10 @@ fn main() -> Result<()> {
                             tls,
                             connections,
                             budget,
+                            batch_config,
                             connect_timeout,
                             timeout,
+                            busy_poll,
                         )
                     }
                 })

@@ -18,6 +18,9 @@ use axum::body::Bytes;
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::routing::any;
 
+#[path = "support/busy_poll.rs"]
+mod busy_poll;
+
 #[path = "support/wakeup.rs"]
 mod wakeup;
 

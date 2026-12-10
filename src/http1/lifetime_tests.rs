@@ -58,7 +58,12 @@ impl<T: Transport> TransportFixture<T> {
     fn completions(&mut self) -> Vec<io_uring::cqueue::Entry> {
         let (submitter, mut sq, mut cq) = self.ring.split();
         sq.sync();
-        uring::submit_and_wait_timeout(&submitter, Duration::from_millis(20), 1).unwrap();
+        uring::submit_and_wait_timeout(
+            &submitter,
+            Duration::from_millis(20),
+            crate::uring::Batch::SINGLE,
+        )
+        .unwrap();
         cq.sync();
         cq.collect()
     }
@@ -507,8 +512,10 @@ fn close_worker(tls: bool, expire_first: bool, disable_keepalive: bool) {
         setup.as_ref(),
         1,
         Budget::Requests(4),
+        crate::uring::BatchConfig::default(),
         Duration::from_secs(1),
         Some(Duration::from_millis(if expire_first { 500 } else { 5000 })),
+        false,
     )
     .unwrap();
     server.join().unwrap();
@@ -627,8 +634,10 @@ fn partial_tls_upload_timeout(established: bool) {
         Some(&setup),
         1,
         Budget::Requests(2 + u64::from(established)),
+        crate::uring::BatchConfig::default(),
         Duration::from_secs(5),
         Some(Duration::from_secs(1)),
+        false,
     )
     .unwrap();
     server.join().unwrap();
@@ -700,8 +709,10 @@ fn early_responses_preserve_complete_plain_and_tls_upload_order() {
             setup.as_ref(),
             1,
             Budget::Requests(3),
+            crate::uring::BatchConfig::default(),
             Duration::from_secs(5),
             Some(Duration::from_secs(5)),
+            false,
         )
         .unwrap();
         server.join().unwrap();
@@ -913,8 +924,10 @@ fn complete_tls_uploads_preserve_keepalive_bytes_and_every_sample() {
                 Some(&setup),
                 1,
                 Budget::Requests(3),
+                crate::uring::BatchConfig::default(),
                 Duration::from_secs(5),
                 Some(Duration::from_secs(5)),
+                false,
             )
             .unwrap();
             server.join().unwrap();

@@ -129,11 +129,11 @@ impl Wait {
 }
 
 /// No polling timeout: I/O, a deadline CQE or shutdown wakes the worker.
-pub fn submit(submitter: &Submitter<'_>, min_complete: usize) -> Result<()> {
-    let want = min_complete.max(1);
+pub fn submit(submitter: &Submitter<'_>, batch: Batch) -> Result<()> {
+    let want = batch.completions;
     let mut args = types::SubmitArgs::new();
     if want > 1 {
-        args = args.min_wait_usec(BATCH_LINGER.load(std::sync::atomic::Ordering::Relaxed));
+        args = args.min_wait_usec(batch.linger);
     }
     match submitter.submit_with_args(want, &args) {
         Ok(_) => Ok(()),
@@ -178,8 +178,12 @@ mod tests {
         let mut timer_cqes = 0;
         let mut updates = 0;
         for _ in 0..10 {
-            super::super::submit_and_wait_timeout(&submitter, Duration::from_millis(100), 1)
-                .unwrap();
+            super::super::submit_and_wait_timeout(
+                &submitter,
+                Duration::from_millis(100),
+                crate::uring::Batch::SINGLE,
+            )
+            .unwrap();
             cq.sync();
             for cqe in &mut cq {
                 assert!(timer.completion(cqe.user_data(), cqe.result()).unwrap());
@@ -197,7 +201,12 @@ mod tests {
             .arm(&submitter, &mut sq, Some(Instant::now()))
             .unwrap();
         sq.sync();
-        super::super::submit_and_wait_timeout(&submitter, Duration::from_secs(1), 1).unwrap();
+        super::super::submit_and_wait_timeout(
+            &submitter,
+            Duration::from_secs(1),
+            crate::uring::Batch::SINGLE,
+        )
+        .unwrap();
         cq.sync();
         let events: Vec<_> = cq.map(|cqe| (cqe.user_data(), cqe.result())).collect();
         assert_eq!(events, vec![(TIMER, -libc::ETIME)]);
