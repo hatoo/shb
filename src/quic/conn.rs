@@ -1711,17 +1711,28 @@ impl Connection {
                 len,
                 fin,
             } => {
-                if let Some(send) = self.send_mut(id) {
-                    send.on_acked(offset, len, fin);
-                }
-                self.settle(id);
+                self.acknowledge_stream(id, |send| send.on_acked(offset, len, fin));
             }
             SentFrame::ResetStream { id, .. } => {
-                if let Some(send) = self.send_mut(id) {
-                    send.on_reset_acked();
-                }
-                self.settle(id);
+                self.acknowledge_stream(id, SendStream::on_reset_acked);
             }
+        }
+    }
+
+    // ACKs update the send side and may release a retired request. Keep the
+    // stream lookup and settlement check together instead of looking up the
+    // same stream again in settle(). Control streams are never retired.
+    fn acknowledge_stream(&mut self, id: u64, acknowledge: impl FnOnce(&mut SendStream)) {
+        if let Some(i) = self.stream_index(id) {
+            let Some(pair) = self.streams[i].as_mut() else {
+                return;
+            };
+            acknowledge(&mut pair.send);
+            if pair.retired && pair.send.is_settled() {
+                self.recycle_stream(i);
+            }
+        } else if let Some(send) = self.send_mut(id) {
+            acknowledge(send);
         }
     }
 
@@ -2170,12 +2181,6 @@ impl Connection {
     /// Drop a retired stream once its send side has settled, releasing
     /// its slot
     fn settle(&mut self, id: u64) {
-        // One pass of the loop retires everything that finished and then
-        // opens that many again, so the pool has to cover a whole pass to save
-        // anything. It cannot grow past the streams that were open at once,
-        // which is what bounds it: the cap is only there for a peer that
-        // allows an unreasonable number.
-        const SPARES: usize = 256;
         let Some(i) = self.stream_index(id) else {
             return;
         };
@@ -2185,6 +2190,16 @@ impl Connection {
         {
             return;
         }
+        self.recycle_stream(i);
+    }
+
+    fn recycle_stream(&mut self, i: usize) {
+        // One pass of the loop retires everything that finished and then
+        // opens that many again, so the pool has to cover a whole pass to save
+        // anything. It cannot grow past the streams that were open at once,
+        // which is what bounds it: the cap is only there for a peer that
+        // allows an unreasonable number.
+        const SPARES: usize = 256;
         if let Some(mut pair) = self.streams[i].take()
             && self.spare_streams.len() < SPARES
         {
