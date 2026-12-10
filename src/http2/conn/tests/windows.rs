@@ -180,7 +180,7 @@ fn window_changes_match_eager_credit_through_open_reset_and_slot_reuse() {
                 )
                 .unwrap();
                 assert!(
-                    matches!(events.as_slice(), [Event::Status { stream_id, status: 200 }, Event::End { stream_id: ended }] if *stream_id == id && *ended == id)
+                    matches!(events.as_slice(), [Event::Status { stream_id, status: 200 }, Event::End { stream_id: ended, .. }] if *stream_id == id && *ended == id)
                 );
                 events.clear();
             }
@@ -284,7 +284,7 @@ fn unchanged_windows_preserve_negative_credit_holes_and_later_settings() {
             )
             .unwrap();
             assert!(
-                matches!(events.as_slice(), [Event::Status { stream_id, status: 200 }, Event::End { stream_id: ended }] if *stream_id == id && *ended == id)
+                matches!(events.as_slice(), [Event::Status { stream_id, status: 200 }, Event::End { stream_id: ended, .. }] if *stream_id == id && *ended == id)
             );
             events.clear();
         }

@@ -48,8 +48,8 @@ fn refused_requests_and_held_retries_are_charged_once_when_issuing_ends() {
         let start = Instant::now();
         conn.answered = answered;
         conn.held = 2;
-        conn.streams.push(1, InFlight { start, status: 200 });
-        conn.streams.push(3, InFlight { start, status: 0 });
+        conn.streams.push(1, InFlight { start });
+        conn.streams.push(3, InFlight { start });
         let mut stats = Stats::default();
         let mut started = 4;
         control.stop(std::slice::from_mut(&mut conn), &mut stats);
@@ -60,7 +60,10 @@ fn refused_requests_and_held_retries_are_charged_once_when_issuing_ends() {
             &mut conn,
             &[
                 Event::Unprocessed { stream_id: 3 },
-                Event::End { stream_id: 1 },
+                Event::End {
+                    stream_id: 1,
+                    status: 200,
+                },
             ],
             &mut stats,
             &mut started,
@@ -70,7 +73,10 @@ fn refused_requests_and_held_retries_are_charged_once_when_issuing_ends() {
             &mut conn,
             &[
                 Event::Unprocessed { stream_id: 3 },
-                Event::End { stream_id: 1 },
+                Event::End {
+                    stream_id: 1,
+                    status: 200,
+                },
             ],
             &mut stats,
             &mut started,
@@ -91,7 +97,7 @@ fn drain_expiry_accounts_for_unsent_requests_without_success_samples() {
     let mut conn = Conn::<Plaintext>::new();
     let start = Instant::now();
     for id in [1, 3, 5] {
-        conn.streams.push(id, InFlight { start, status: 200 });
+        conn.streams.push(id, InFlight { start });
     }
     // Neither receipt of headers nor bytes left in a partial Send completes a
     // response. The same accounting applies to requests not yet on the wire.

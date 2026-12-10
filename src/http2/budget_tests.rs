@@ -22,7 +22,10 @@ fn answer(conn: &mut Conn, stats: &mut Stats, started: &mut u64, stream_id: u32)
                 stream_id,
                 status: 200,
             },
-            Event::End { stream_id },
+            Event::End {
+                stream_id,
+                status: 200,
+            },
         ],
         stats,
         started,

@@ -171,8 +171,6 @@ fn warn_once(what: &str) {
 /// An in-flight request (one open stream)
 struct InFlight {
     start: Instant,
-    /// Status code from :status (0 = not received yet)
-    status: u16,
 }
 
 struct Conn<T: Transport = Plaintext> {
@@ -356,7 +354,6 @@ fn fill_streams_paced<P: Pacer, B: RunBudget, T: Transport>(
             stream_id as u64,
             InFlight {
                 start: request_start,
-                status: 0,
             },
         );
         *started += 1;
@@ -562,33 +559,18 @@ fn process_events_paced<P: Pacer, T: Transport>(
     for event in events {
         match *event {
             Event::Status { stream_id, status } => {
-                if let Some(inflight) = conn.streams.get_mut(stream_id as u64) {
-                    inflight.status = status;
+                if P::TRACE && conn.streams.get_mut(stream_id as u64).is_some() {
                     pace.trace_status(conn_idx, stream_id as u64, status);
                 }
             }
-            Event::End { stream_id } => {
+            Event::End { stream_id, status } => {
                 if let Some(inflight) = conn.streams.take(stream_id as u64) {
-                    if inflight.status == 0 {
-                        // Every response begins with HEADERS carrying :status
-                        // (RFC 9113 Section 8.1). A stream that ends without
-                        // one is not a response, and counting it as a success
-                        // would report a request that never got an answer
-                        stats.errors += 1;
-                    } else {
-                        pace.record(
-                            stats,
-                            inflight.status,
-                            inflight.start,
-                            conn_idx,
-                            stream_id as u64,
-                        );
-                        conn.answered += 1;
-                        // The connection does answer, so what it gave back
-                        // before this can go and be sent again
-                        *started -= conn.held;
-                        conn.held = 0;
-                    }
+                    pace.record(stats, status, inflight.start, conn_idx, stream_id as u64);
+                    conn.answered += 1;
+                    // The connection does answer, so what it gave back
+                    // before this can go and be sent again.
+                    *started -= conn.held;
+                    conn.held = 0;
                 }
             }
             Event::Reset { stream_id } => {
@@ -614,7 +596,7 @@ fn process_events_paced<P: Pacer, T: Transport>(
             Event::Goaway => conn.goaway = true,
         }
         match *event {
-            Event::End { stream_id }
+            Event::End { stream_id, .. }
             | Event::Reset { stream_id }
             | Event::Unprocessed { stream_id } => pace.discard(conn_idx, stream_id as u64),
             _ => {}
@@ -1377,7 +1359,6 @@ mod tests {
                 id as u64,
                 InFlight {
                     start: Instant::now(),
-                    status: 0,
                 },
             );
             started += 1;
@@ -1391,7 +1372,10 @@ mod tests {
                 stream_id: id,
                 status: 200,
             },
-            Event::End { stream_id: id },
+            Event::End {
+                stream_id: id,
+                status: 200,
+            },
         ]
     }
 

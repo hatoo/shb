@@ -108,7 +108,7 @@ fn preceding_complete_response_is_preserved_on_oversized_frame() {
             status: 200
         }
     ));
-    assert!(matches!(events[1], Event::End { stream_id: 1 }));
+    assert!(matches!(events[1], Event::End { stream_id: 1, .. }));
     assert_eq!(c.open.len(), 1);
     assert!(c.open.get_mut(3).is_some());
 }
@@ -133,7 +133,7 @@ fn exact_limit_frames_and_larger_fragmented_responses_remain_valid() {
             c.feed(part, &mut events).unwrap();
         }
         assert_eq!(events.len(), 2);
-        assert!(matches!(events[1], Event::End { stream_id: 1 }));
+        assert!(matches!(events[1], Event::End { stream_id: 1, .. }));
         assert!(c.pending.is_empty());
         assert!(c.open.is_empty());
         assert_eq!(c.recv_consumed, 32768);

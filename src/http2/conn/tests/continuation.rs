@@ -16,7 +16,7 @@ fn events(events: &[Event]) -> Vec<(u32, Option<u16>)> {
         .iter()
         .map(|event| match *event {
             Event::Status { stream_id, status } => (stream_id, Some(status)),
-            Event::End { stream_id } => (stream_id, None),
+            Event::End { stream_id, .. } => (stream_id, None),
             _ => panic!("unexpected {event:?}"),
         })
         .collect()

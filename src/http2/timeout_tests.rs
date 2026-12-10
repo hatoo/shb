@@ -2,7 +2,7 @@ use super::*;
 use std::collections::BTreeMap;
 
 fn push(conn: &mut Conn, id: u32, start: Instant) {
-    conn.streams.push(id as u64, InFlight { start, status: 0 });
+    conn.streams.push(id as u64, InFlight { start });
 }
 
 fn start_at(n: u64) -> Instant {
@@ -164,7 +164,10 @@ fn timeout_decisions_and_accounting_match_a_full_scan_model() {
                                 stream_id: id,
                                 status: 200,
                             },
-                            Event::End { stream_id: id },
+                            Event::End {
+                                stream_id: id,
+                                status: 200,
+                            },
                         ]
                     }
                 };

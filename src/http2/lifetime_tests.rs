@@ -162,7 +162,7 @@ fn final_send_completions_count_only_the_completed_bytes_once() {
     f.conn.out = b"partial send".to_vec();
     f.conn.sending = true;
     let start = Instant::now();
-    f.conn.streams.push(1, InFlight { start, status: 200 });
+    f.conn.streams.push(1, InFlight { start });
     let mut stats = Stats {
         bytes_sent: 123,
         bytes_received: 456,
@@ -561,7 +561,6 @@ fn blocked_send_retirement(draining: bool) {
             1,
             InFlight {
                 start: Instant::now(),
-                status: 0,
             },
         );
         f.conn.held = 1;

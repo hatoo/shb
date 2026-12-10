@@ -269,7 +269,7 @@ fn read_str<'a>(buf: &'a [u8], pos: &mut usize) -> Result<(&'a [u8], bool)> {
 /// Metadata needed to validate response completion. Invalid HTTP values are
 /// stream errors; malformed HPACK remains a connection error. Keep walking
 /// after a bad value so compression errors cannot hide behind it.
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct ResponseHeaders {
     pub status: Option<u16>,
     pub length: Option<u64>,

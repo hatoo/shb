@@ -7,6 +7,32 @@ fn ignored(bad: &[u8]) -> Vec<u8> {
 }
 
 #[test]
+fn cached_headers_use_exact_bytes_and_keep_stream_validation() {
+    let mut c = connected();
+    let mut events = Vec::new();
+    let headers = b"\x88\x0f\x0d\x011";
+    for (id, body) in [(1, b"x".as_slice()), (3, b""), (5, b"x")] {
+        assert_eq!(c.start_stream(&[0x82], b""), Some(id));
+        c.feed(&frame(HEADERS, FLAG_END_HEADERS, id, headers), &mut events)
+            .unwrap();
+        c.feed(&frame(DATA, FLAG_END_STREAM, id, body), &mut events)
+            .unwrap();
+    }
+    assert!(matches!(events[1], Event::End { stream_id: 1, .. }));
+    assert!(matches!(events[3], Event::Reset { stream_id: 3 }));
+    assert!(matches!(events[5], Event::End { stream_id: 5, .. }));
+
+    assert_eq!(c.start_stream(&[0x82], b""), Some(7));
+    let mut changed = headers.to_vec();
+    changed.extend_from_slice(&ignored(b"\xfe")[1..]);
+    assert!(
+        c.feed(&frame(HEADERS, FLAG_END_HEADERS, 7, &changed), &mut events)
+            .is_err()
+    );
+    assert_eq!(events.len(), 6);
+}
+
+#[test]
 fn invalid_ignored_huffman_never_completes_at_any_transport_or_header_cut() {
     for bad in [
         b"\xff\xff\xff\xff".as_slice(),
@@ -63,7 +89,7 @@ fn invalid_huffman_trailer_preserves_only_previously_completed_streams() {
         let ends: Vec<_> = events
             .iter()
             .filter_map(|e| match e {
-                Event::End { stream_id } => Some(*stream_id),
+                Event::End { stream_id, .. } => Some(*stream_id),
                 _ => None,
             })
             .collect();
