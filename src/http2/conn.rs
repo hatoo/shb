@@ -231,6 +231,12 @@ impl Connection {
             && (self.open.len() as u32) < self.max_concurrent
     }
 
+    pub fn refill_ready(&self, parallel: usize, divisor: usize) -> bool {
+        let limit = parallel.min(self.max_concurrent as usize);
+        let open = self.open.len();
+        open == 0 || limit.saturating_sub(open) >= (limit / divisor).max(1)
+    }
+
     /// No id is left to hand out, so this connection cannot carry another
     /// request. RFC 9113 Section 5.1.1: open a new one.
     pub fn stream_ids_exhausted(&self) -> bool {

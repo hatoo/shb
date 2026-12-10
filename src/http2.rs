@@ -745,6 +745,10 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
     }
 
     let header_block = build_header_block(target);
+    let refill_divisor = std::env::var("SHB_EXPERIMENT_REFILL_DIVISOR")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|&value| value != 0);
     // Reused across receives so events never allocate on the hot path
     let mut events: Vec<Event> = Vec::with_capacity(64);
 
@@ -1191,16 +1195,26 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
                             // gained by waiting for it to close
                             Ok(()) if conn.goaway && conn.streams.is_empty() => conn_broken = true,
                             Ok(()) => {
-                                fill_streams_paced::<_, _, T>(
-                                    conn,
-                                    &header_block,
-                                    &target.body,
-                                    parallel,
-                                    &mut started,
-                                    &control,
-                                    &mut pace,
-                                    conn_idx,
-                                );
+                                let refill_ready = P::ENABLED
+                                    || P::TRACE
+                                    || !target.body.is_empty()
+                                    || refill_divisor.is_none_or(|divisor| {
+                                        conn.h2
+                                            .as_ref()
+                                            .is_none_or(|h2| h2.refill_ready(parallel, divisor))
+                                    });
+                                if refill_ready {
+                                    fill_streams_paced::<_, _, T>(
+                                        conn,
+                                        &header_block,
+                                        &target.body,
+                                        parallel,
+                                        &mut started,
+                                        &control,
+                                        &mut pace,
+                                        conn_idx,
+                                    );
+                                }
                                 // Window updates / ACKs / new request HEADERS
                                 // go out in the flush pass below
                                 pending_flush.mark(conn_idx);
