@@ -152,7 +152,12 @@ fn complete_pair(
     let mut result = Vec::new();
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     while result.len() < 3 && std::time::Instant::now() < deadline {
-        submit_and_wait_timeout(submitter, Duration::from_millis(20), 1).unwrap();
+        submit_and_wait_timeout(
+            submitter,
+            Duration::from_millis(20),
+            crate::uring::Batch::SINGLE,
+        )
+        .unwrap();
         cq.sync();
         result.extend(cq.map(|c| (c.user_data(), c.result())));
     }

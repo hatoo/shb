@@ -268,8 +268,10 @@ fn strip_body_newlines(data: &mut Vec<u8>) {
 
 fn main() -> Result<()> {
     let args = Args::parse();
-    uring::set_batch_linger(args.batch_linger);
-    uring::set_batch_size(args.batch_size);
+    let batch_config = uring::BatchConfig {
+        size: args.batch_size,
+        linger: args.batch_linger,
+    };
     // curl semantics: -d implies POST unless a method was given explicitly
     let method = args
         .method
@@ -371,6 +373,7 @@ fn main() -> Result<()> {
                                     target,
                                     connections,
                                     budget,
+                                    batch_config,
                                     connect_timeout,
                                     timeout,
                                     parallel,
@@ -382,6 +385,7 @@ fn main() -> Result<()> {
                                     tls,
                                     connections,
                                     budget,
+                                    batch_config,
                                     http2::Timeouts {
                                         connect: connect_timeout,
                                         request: timeout,
@@ -400,6 +404,7 @@ fn main() -> Result<()> {
                                     tls,
                                     connections,
                                     budget,
+                                    batch_config,
                                     connect_timeout,
                                     timeout,
                                     busy_poll,
@@ -428,6 +433,7 @@ fn main() -> Result<()> {
                             target,
                             connections,
                             budget,
+                            batch_config,
                             connect_timeout,
                             timeout,
                             parallel,
@@ -438,6 +444,7 @@ fn main() -> Result<()> {
                             tls,
                             connections,
                             budget,
+                            batch_config,
                             http2::Timeouts {
                                 connect: connect_timeout,
                                 request: timeout,
@@ -451,6 +458,7 @@ fn main() -> Result<()> {
                             tls,
                             connections,
                             budget,
+                            batch_config,
                             connect_timeout,
                             timeout,
                             busy_poll,

@@ -175,6 +175,7 @@ fn check(invalid: Option<&'static [u8]>) {
         &target,
         1,
         crate::budget::Budget::Requests(count),
+        crate::uring::BatchConfig::default(),
         WAIT,
         Some(WAIT),
         4,

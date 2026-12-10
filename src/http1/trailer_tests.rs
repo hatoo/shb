@@ -131,6 +131,7 @@ fn check(tls: bool) {
         setup.as_ref(),
         1,
         Budget::Requests(3),
+        crate::uring::BatchConfig::default(),
         Duration::from_secs(5),
         Some(Duration::from_secs(5)),
         false,

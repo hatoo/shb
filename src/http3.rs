@@ -682,7 +682,7 @@ fn finish_io(
     let mut wait = Duration::ZERO;
     loop {
         // DEFER_TASKRUN needs an enter with GETEVENTS to publish deferred CQEs.
-        uring::submit_and_wait_timeout(submitter, wait, 1)?;
+        uring::submit_and_wait_timeout(submitter, wait, crate::uring::Batch::SINGLE)?;
         drain_final_completions(cq, conns, retired, buf_ring, stats);
         if !conns.iter().any(|conn| conn.sending) && retired.is_empty() {
             break;
@@ -1045,6 +1045,7 @@ pub fn run_worker(
     target: &Target,
     connections: usize,
     budget: Budget,
+    batch_config: uring::BatchConfig,
     connect_timeout: Duration,
     timeout: Option<Duration>,
     parallel: usize,
@@ -1053,6 +1054,7 @@ pub fn run_worker(
         target,
         connections,
         budget,
+        batch_config,
         connect_timeout,
         timeout,
         parallel,
@@ -1068,6 +1070,7 @@ pub fn run_worker_paced<P: Pacer>(
     target: &Target,
     connections: usize,
     budget: Budget,
+    batch_config: uring::BatchConfig,
     connect_timeout: Duration,
     timeout: Option<Duration>,
     parallel: usize,
@@ -1078,6 +1081,7 @@ pub fn run_worker_paced<P: Pacer>(
             target,
             connections,
             Counted(n),
+            batch_config,
             connect_timeout,
             timeout,
             parallel,
@@ -1087,6 +1091,7 @@ pub fn run_worker_paced<P: Pacer>(
             target,
             connections,
             Timed(d),
+            batch_config,
             connect_timeout,
             timeout,
             parallel,
@@ -1103,6 +1108,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
     target: &Target,
     connections: usize,
     budget: B,
+    batch_config: uring::BatchConfig,
     connect_timeout: Duration,
     timeout: Option<Duration>,
     parallel: usize,
@@ -1146,6 +1152,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
 
     let mut wait_timer = P::ENABLED.then(uring::wait::Wait::default);
     let mut ring = uring::build_worker_ring(connections)?;
+    let batch = batch_config.for_connections(connections, ring.params().is_feature_min_timeout());
     // Kept alive so that enter can use the registered ring fd; submitter, sq
     // and cq are disjoint borrows, and the ring is not touched from here on
     let (submitter, mut sq, mut cq) = ring.split();
@@ -1193,8 +1200,6 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
     }
 
     let mut stop = false;
-    // How many completions one wait should collect before returning
-    let batch = uring::batch_size(connections);
     // stays: it is what found a probe being sent on every pass rather than
     // once per timeout
     let mut last_dump = Instant::now();
@@ -1858,6 +1863,7 @@ mod tests {
             &target,
             2,
             Budget::Requests(257),
+            crate::uring::BatchConfig::default(),
             Duration::from_secs(5),
             Some(Duration::from_secs(2)),
             64,
@@ -1884,6 +1890,7 @@ mod tests {
             &target,
             1,
             Budget::Requests(12),
+            crate::uring::BatchConfig::default(),
             Duration::from_secs(5),
             Some(Duration::from_millis(20)),
             2,

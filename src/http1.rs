@@ -291,11 +291,13 @@ fn push_recv<T: Transport>(
 ///
 /// Owns a dedicated io_uring and set of connections; shares no state with
 /// other threads.
+#[allow(clippy::too_many_arguments)]
 pub fn run_worker(
     target: &Target,
     tls_setup: Option<&TlsSetup>,
     connections: usize,
     budget: Budget,
+    batch_config: uring::BatchConfig,
     connect_timeout: Duration,
     timeout: Option<Duration>,
     busy_poll: bool,
@@ -305,6 +307,7 @@ pub fn run_worker(
         tls_setup,
         connections,
         budget,
+        batch_config,
         connect_timeout,
         timeout,
         busy_poll,
@@ -321,6 +324,7 @@ pub fn run_worker_paced<P: Pacer>(
     tls_setup: Option<&TlsSetup>,
     connections: usize,
     budget: Budget,
+    batch_config: uring::BatchConfig,
     connect_timeout: Duration,
     timeout: Option<Duration>,
     busy_poll: bool,
@@ -332,6 +336,7 @@ pub fn run_worker_paced<P: Pacer>(
             setup,
             connections,
             budget,
+            batch_config,
             connect_timeout,
             timeout,
             busy_poll,
@@ -343,6 +348,7 @@ pub fn run_worker_paced<P: Pacer>(
             &(),
             connections,
             budget,
+            batch_config,
             connect_timeout,
             timeout,
             busy_poll,
@@ -358,6 +364,7 @@ fn run_worker_with_transport<P: Pacer, T: Transport>(
     setup: &T::Setup,
     connections: usize,
     budget: Budget,
+    batch_config: uring::BatchConfig,
     connect_timeout: Duration,
     timeout: Option<Duration>,
     busy_poll: bool,
@@ -369,6 +376,7 @@ fn run_worker_with_transport<P: Pacer, T: Transport>(
             setup,
             connections,
             Counted(n),
+            batch_config,
             connect_timeout,
             timeout,
             busy_poll,
@@ -379,6 +387,7 @@ fn run_worker_with_transport<P: Pacer, T: Transport>(
             setup,
             connections,
             Timed(d),
+            batch_config,
             connect_timeout,
             timeout,
             busy_poll,
@@ -396,6 +405,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
     setup: &T::Setup,
     connections: usize,
     budget: B,
+    batch_config: uring::BatchConfig,
     connect_timeout: Duration,
     timeout: Option<Duration>,
     busy_poll: bool,
@@ -439,6 +449,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
     });
     let mut wait_timer = P::ENABLED.then(uring::wait::Wait::default);
     let mut ring = uring::build_worker_ring(connections)?;
+    let batch = batch_config.for_connections(connections, ring.params().is_feature_min_timeout());
     // Kept alive so that enter can use the registered ring fd; submitter, sq
     // and cq are disjoint borrows, and the ring is not touched from here on
     let (submitter, mut sq, mut cq) = ring.split();
@@ -492,8 +503,6 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
     let mut stop = false;
     // Transport-specific storage, reused across receives in this worker.
     let mut scratch = T::new_scratch();
-    // How many completions one wait should collect before returning
-    let batch = uring::batch_size(connections);
 
     'outer: loop {
         pace.begin_turn();

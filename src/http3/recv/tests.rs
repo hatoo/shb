@@ -204,8 +204,12 @@ fn kernel_gro_and_plain_udp_preserve_datagrams_and_recycle_buffers_ipv4_ipv6() {
                 while datagrams.len() < 7 {
                     assert!(Instant::now() < deadline, "receive deadline");
                     sq.sync();
-                    uring::submit_and_wait_timeout(&submitter, Duration::from_millis(20), 1)
-                        .unwrap();
+                    uring::submit_and_wait_timeout(
+                        &submitter,
+                        Duration::from_millis(20),
+                        crate::uring::Batch::SINGLE,
+                    )
+                    .unwrap();
                     cq.sync();
                     for cqe in &mut cq {
                         assert!(
@@ -275,7 +279,12 @@ fn exhausted_multishot_rearms_once_and_delivers_every_datagram_after_recycling()
     while got.len() < 5 {
         assert!(Instant::now() < deadline, "receive deadline");
         sq.sync();
-        uring::submit_and_wait_timeout(&submitter, Duration::from_millis(20), 1).unwrap();
+        uring::submit_and_wait_timeout(
+            &submitter,
+            Duration::from_millis(20),
+            crate::uring::Batch::SINGLE,
+        )
+        .unwrap();
         cq.sync();
         for cqe in &mut cq {
             if !io_uring::cqueue::more(cqe.flags()) {
@@ -333,7 +342,12 @@ fn a_queued_old_generation_keeps_its_template_until_submission_and_recycles_stal
     // The old SQE has not even been submitted when close bumps the generation.
     sender.send(b"stale").unwrap();
     sq.sync();
-    uring::submit_and_wait_timeout(&submitter, Duration::from_secs(1), 1).unwrap();
+    uring::submit_and_wait_timeout(
+        &submitter,
+        Duration::from_secs(1),
+        crate::uring::Batch::SINGLE,
+    )
+    .unwrap();
     cq.sync();
     let completion = cq.next().expect("old receive");
     assert_eq!(
@@ -353,7 +367,12 @@ fn a_queued_old_generation_keeps_its_template_until_submission_and_recycles_stal
     let deadline = Instant::now() + Duration::from_secs(3);
     while cancelled < 2 {
         assert!(Instant::now() < deadline, "cancel deadline");
-        uring::submit_and_wait_timeout(&submitter, Duration::from_millis(20), 1).unwrap();
+        uring::submit_and_wait_timeout(
+            &submitter,
+            Duration::from_millis(20),
+            crate::uring::Batch::SINGLE,
+        )
+        .unwrap();
         cq.sync();
         for cqe in &mut cq {
             assert!(cqe.result() == 0 || cqe.result() == -libc::ECANCELED);
@@ -363,7 +382,12 @@ fn a_queued_old_generation_keeps_its_template_until_submission_and_recycles_stal
     conn.arm_recv(&submitter, &mut sq, 0, &msg).unwrap();
     sender.send(b"current").unwrap();
     sq.sync();
-    uring::submit_and_wait_timeout(&submitter, Duration::from_secs(1), 1).unwrap();
+    uring::submit_and_wait_timeout(
+        &submitter,
+        Duration::from_secs(1),
+        crate::uring::Batch::SINGLE,
+    )
+    .unwrap();
     cq.sync();
     let cqe = cq.find(|cqe| cqe.result() > 0).expect("new receive");
     assert_eq!(
@@ -397,7 +421,12 @@ fn a_full_size_udp_payload_fits_and_a_truncated_one_is_rejected_then_recycled() 
         let payload: Vec<_> = (0..65507).map(|i| i as u8).collect();
         assert_eq!(sender.send(&payload).unwrap(), payload.len());
         sq.sync();
-        uring::submit_and_wait_timeout(&submitter, Duration::from_secs(1), 1).unwrap();
+        uring::submit_and_wait_timeout(
+            &submitter,
+            Duration::from_secs(1),
+            crate::uring::Batch::SINGLE,
+        )
+        .unwrap();
         cq.sync();
         let cqe = cq.next().expect("aggregate");
         assert!(cqe.result() > 0);
@@ -431,7 +460,12 @@ fn a_full_size_udp_payload_fits_and_a_truncated_one_is_rejected_then_recycled() 
         loop {
             assert!(Instant::now() < deadline, "reuse deadline");
             sq.sync();
-            uring::submit_and_wait_timeout(&submitter, Duration::from_millis(20), 1).unwrap();
+            uring::submit_and_wait_timeout(
+                &submitter,
+                Duration::from_millis(20),
+                crate::uring::Batch::SINGLE,
+            )
+            .unwrap();
             cq.sync();
             let mut received_ok = false;
             for cqe in &mut cq {
@@ -478,7 +512,12 @@ fn large_gso_sends_keep_all_original_boundaries_across_multiple_completions() {
     while datagrams.len() < 64 {
         assert!(Instant::now() < deadline, "large GSO receive deadline");
         sq.sync();
-        uring::submit_and_wait_timeout(&submitter, Duration::from_millis(20), 1).unwrap();
+        uring::submit_and_wait_timeout(
+            &submitter,
+            Duration::from_millis(20),
+            crate::uring::Batch::SINGLE,
+        )
+        .unwrap();
         cq.sync();
         for cqe in &mut cq {
             if cqe.result() == -libc::ENOBUFS {
@@ -537,7 +576,12 @@ fn successful_terminal_completions_rearm_after_cq_pressure_without_losing_bytes(
     while got.len() < 32 {
         assert!(Instant::now() < deadline, "CQ pressure receive deadline");
         sq.sync();
-        uring::submit_and_wait_timeout(&submitter, Duration::from_millis(20), 1).unwrap();
+        uring::submit_and_wait_timeout(
+            &submitter,
+            Duration::from_millis(20),
+            crate::uring::Batch::SINGLE,
+        )
+        .unwrap();
         cq.sync();
         for cqe in &mut cq {
             if cqe.result() >= 0 {
@@ -601,7 +645,12 @@ fn truncated_kernel_completion_returns_its_buffer_without_counting_partial_bytes
             "truncation/recycle receive deadline"
         );
         sq.sync();
-        uring::submit_and_wait_timeout(&submitter, Duration::from_millis(20), 1).unwrap();
+        uring::submit_and_wait_timeout(
+            &submitter,
+            Duration::from_millis(20),
+            crate::uring::Batch::SINGLE,
+        )
+        .unwrap();
         cq.sync();
         for cqe in &mut cq {
             let broken = complete(

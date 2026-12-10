@@ -80,7 +80,7 @@ pub const WAIT_TIMEOUT: Duration = Duration::from_millis(100);
 const MAX_BATCH: usize = 8;
 
 /// The ceiling for HTTP/2, where waiting pays off for longer. See
-/// [`batch_size_multiplexed`].
+/// [`BatchConfig::for_streams`].
 const MAX_BATCH_MULTIPLEXED: usize = 32;
 
 /// How long the kernel may linger collecting a batch before returning with
@@ -94,50 +94,50 @@ const MAX_BATCH_MULTIPLEXED: usize = 32;
 /// batched away. Against one that answers instantly it is the whole limit:
 /// measured against a server costing 0.05us a request, 500us held a run to
 /// 1.7M requests a second where 10us reached 10M, for 6% more CPU a request.
-/// Which of those a run is in is not something a worker can tell, so it is
-/// [`set_batch_linger`] and the default is the one that suits a real server.
+/// Which of those a run is in is not something a worker can tell, so
+/// [`BatchConfig::linger`] is configurable; the default suits a real server.
 ///
 /// It only bites where the batch cannot be filled at once, so what decides
-/// whether it is felt is [`batch_size_multiplexed`] and [`batch_size`] rather
-/// than the protocol. Measured against the same fast server at 32 connections
+/// whether it is felt is the batch selected by [`BatchConfig::for_streams`]
+/// or [`BatchConfig::for_connections`], rather than the protocol. Measured against the same fast server at 32 connections
 /// over 16 workers: at a batch of 2 the range from 500us to 10us moves
 /// throughput 14%, at 16 it moves it 5.8x, at 32 it moves it 2.4x. HTTP/1.1
 /// and HTTP/3 never hold out for more than eight, and eight arrive together.
 pub const DEFAULT_BATCH_LINGER: u32 = 500;
 
-static BATCH_LINGER: std::sync::atomic::AtomicU32 =
-    std::sync::atomic::AtomicU32::new(DEFAULT_BATCH_LINGER);
-
-/// Set before any worker starts; read once per wait, not once per request
-pub fn set_batch_linger(microseconds: u32) {
-    BATCH_LINGER.store(microseconds, std::sync::atomic::Ordering::Relaxed);
+/// Immutable CLI batching settings, copied into each worker.
+#[derive(Clone, Copy, Debug)]
+pub struct BatchConfig {
+    /// Zero selects the protocol's automatic completion count.
+    pub size: usize,
+    /// Maximum time spent collecting a batch, in microseconds.
+    pub linger: u32,
 }
 
-/// How many completions a worker holds out for, when a run has said rather
-/// than left it to be worked out. Zero means the rules below.
-static BATCH_OVERRIDE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-/// Set before any worker starts. Zero restores the derived size.
-pub fn set_batch_size(completions: usize) {
-    BATCH_OVERRIDE.store(completions, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// What a run asked for, if it asked, and if the kernel can hold out at all
-///
-/// Without `min_wait_usec`, an unfilled batch waits for the unpaced polling
-/// bound or a paced deadline. Fall back to a single event on those kernels.
-fn batch_override() -> Option<usize> {
-    if !MIN_TIMEOUT_OK.load(std::sync::atomic::Ordering::Relaxed) {
-        return None;
-    }
-    match BATCH_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed) {
-        0 => None,
-        n => Some(n),
+impl Default for BatchConfig {
+    fn default() -> Self {
+        Self {
+            size: 0,
+            linger: DEFAULT_BATCH_LINGER,
+        }
     }
 }
 
-/// Whether the kernel supports `min_wait_usec` (IORING_FEAT_MIN_TIMEOUT, 6.12+)
-static MIN_TIMEOUT_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// A worker's resolved wait settings. A batch is always at least one CQE;
+/// larger batches are only selected when this ring supports min_wait_usec.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Batch {
+    completions: usize,
+    linger: u32,
+}
+
+impl Batch {
+    /// Control/cleanup waits need one completion and no batching delay.
+    pub const SINGLE: Self = Self {
+        completions: 1,
+        linger: 0,
+    };
+}
 
 /// Share of a worker's connections one wait may hold out for
 ///
@@ -149,60 +149,65 @@ static MIN_TIMEOUT_OK: std::sync::atomic::AtomicBool = std::sync::atomic::Atomic
 /// connections a worker and 10% ahead at 6, and within noise from 12 up, where
 /// the cap of 8 applies either way. It was 7-14% against nginx, so the rule
 /// holds either side of the trade below - this is what a run gets when it says
-/// nothing, and [`set_batch_size`] is how it says otherwise.
+/// nothing, and [`BatchConfig::size`] is how it says otherwise.
 const BATCH_SHARE: usize = 4;
 
-/// How many CQEs one io_uring_enter should wait for
-///
-/// Without `min_wait_usec` support, an unfilled batch waits for the unpaced
-/// polling bound or a paced deadline. Fall back to the first completion.
-pub fn batch_size(connections: usize) -> usize {
-    if let Some(n) = batch_override() {
-        return n;
+impl BatchConfig {
+    /// How many CQEs one io_uring_enter should wait for
+    ///
+    /// Without `min_wait_usec` support, an unfilled batch waits for the unpaced
+    /// polling bound or a paced deadline. Fall back to the first completion.
+    pub fn for_connections(self, connections: usize, min_timeout: bool) -> Batch {
+        self.resolve((connections / BATCH_SHARE).clamp(1, MAX_BATCH), min_timeout)
     }
-    if !MIN_TIMEOUT_OK.load(std::sync::atomic::Ordering::Relaxed) {
-        return 1;
-    }
-    (connections / BATCH_SHARE).clamp(1, MAX_BATCH)
-}
 
-/// How many completions one wait should collect for HTTP/2
-///
-/// HTTP/2 puts every stream on one socket, so several requests share a segment
-/// only if their completions are handled in one pass and the connection is
-/// flushed once afterwards. The more streams a connection carries, the more
-/// completions land together and the more there is to join up: at 32 streams
-/// and a server that is itself the bottleneck this cuts kernel time per
-/// request from 9.5 to 2.8 microseconds and adds nothing to the median
-/// latency.
-///
-/// The sign flips where the server is not the bottleneck, for the same reason
-/// the wait above does. A `min_complete` of 1 does not mean one completion an
-/// `io_uring_enter`; it means not waiting for a second, and the kernel still
-/// returns everything ready. Where completions are plentiful there is nothing
-/// left to batch and the holding out is all cost: against a server costing
-/// 0.05us a request, at 32 streams, a batch of 16 spends 0.588us of kernel
-/// time a request against 1's 0.353 and reaches 8.6M requests a second against
-/// 15.3M - measured with the wait held short, so that only the batching is.
-///
-/// The other two protocols keep to [`batch_size`]. HTTP/1.1 has one request
-/// per connection and so nothing to join; HTTP/3 joins its datagrams inside
-/// its own transmit pass, where waiting for more completions only delays them.
-/// Re-measured against a server costing 0.05us a request rather than the nginx
-/// the first measurement used, that is worse than it looked: at 32 workers and
-/// one connection each, holding out for 16 completions instead of 1 leaves
-/// 1.66M requests a second against 6.31M. Where a worker has connections to
-/// spare - 32 of them each - the number stops mattering, which is why the
-/// quarter-of-the-connections rule is safe: it only reaches for more where
-/// there is more to reach for.
-pub fn batch_size_multiplexed(parallel: usize) -> usize {
-    if let Some(n) = batch_override() {
-        return n;
+    /// How many completions one wait should collect for HTTP/2
+    ///
+    /// HTTP/2 puts every stream on one socket, so several requests share a segment
+    /// only if their completions are handled in one pass and the connection is
+    /// flushed once afterwards. The more streams a connection carries, the more
+    /// completions land together and the more there is to join up: at 32 streams
+    /// and a server that is itself the bottleneck this cuts kernel time per
+    /// request from 9.5 to 2.8 microseconds and adds nothing to the median
+    /// latency.
+    ///
+    /// The sign flips where the server is not the bottleneck, for the same reason
+    /// the wait above does. A `min_complete` of 1 does not mean one completion an
+    /// `io_uring_enter`; it means not waiting for a second, and the kernel still
+    /// returns everything ready. Where completions are plentiful there is nothing
+    /// left to batch and the holding out is all cost: against a server costing
+    /// 0.05us a request, at 32 streams, a batch of 16 spends 0.588us of kernel
+    /// time a request against 1's 0.353 and reaches 8.6M requests a second against
+    /// 15.3M - measured with the wait held short, so that only the batching is.
+    ///
+    /// The other protocols use [`BatchConfig::for_connections`]. HTTP/1.1 has
+    /// one request per connection and so nothing to join; HTTP/3 joins datagrams inside
+    /// its own transmit pass, where waiting for more completions only delays them.
+    /// Re-measured against a server costing 0.05us a request rather than the nginx
+    /// the first measurement used, that is worse than it looked: at 32 workers and
+    /// one connection each, holding out for 16 completions instead of 1 leaves
+    /// 1.66M requests a second against 6.31M. Where a worker has connections to
+    /// spare - 32 of them each - the number stops mattering, which is why the
+    /// quarter-of-the-connections rule is safe: it only reaches for more where
+    /// there is more to reach for.
+    pub fn for_streams(self, parallel: usize, min_timeout: bool) -> Batch {
+        self.resolve((parallel / 2).clamp(1, MAX_BATCH_MULTIPLEXED), min_timeout)
     }
-    if !MIN_TIMEOUT_OK.load(std::sync::atomic::Ordering::Relaxed) {
-        return 1;
+
+    fn resolve(self, automatic: usize, min_timeout: bool) -> Batch {
+        if !min_timeout {
+            return Batch::SINGLE;
+        }
+        let completions = if self.size == 0 { automatic } else { self.size };
+        if completions == 1 {
+            Batch::SINGLE
+        } else {
+            Batch {
+                completions,
+                linger: self.linger,
+            }
+        }
     }
-    (parallel / 2).clamp(1, MAX_BATCH_MULTIPLEXED)
 }
 
 /// Submit queued operations and run deferred completions without sleeping.
@@ -231,7 +236,7 @@ pub fn submit_nonblocking(
     }
 }
 
-/// Submit pending SQEs and wait for up to `min_complete` CQEs, bounded by
+/// Submit pending SQEs and wait for the resolved batch, bounded by
 /// `max_wait`
 ///
 /// A timeout (ETIME) and a signal interruption (EINTR) both return Ok with no
@@ -239,17 +244,17 @@ pub fn submit_nonblocking(
 pub fn submit_and_wait_timeout(
     submitter: &Submitter<'_>,
     max_wait: std::time::Duration,
-    min_complete: usize,
+    batch: Batch,
 ) -> Result<()> {
     let ts = types::Timespec::from(max_wait);
     let mut args = types::SubmitArgs::new().timespec(&ts);
-    let want = min_complete.max(1);
+    let want = batch.completions;
     if want > 1 {
         // Hold out for `want` completions, but give up the batching after
-        // BATCH_LINGER and return with whatever arrived (still at least one,
-        // bounded by max_wait). batch_size only returns > 1 when the kernel
-        // supports this.
-        args = args.min_wait_usec(BATCH_LINGER.load(std::sync::atomic::Ordering::Relaxed));
+        // the configured linger time and return with whatever arrived (still
+        // at least one, bounded by max_wait). BatchConfig only selects > 1
+        // when the kernel supports this.
+        args = args.min_wait_usec(batch.linger);
     }
     match submitter.submit_with_args(want, &args) {
         Ok(_) => Ok(()),
@@ -319,12 +324,7 @@ pub fn make_udp_socket(addr: &SocketAddr) -> Result<RawFd> {
 /// narrows the gap: still 2.6 % down at 4 threads and 10 % at 1. Measured
 /// 2026-08.
 pub fn build_ring(entries: u32) -> Result<IoUring> {
-    let ring = build_ring_inner(entries)?;
-    MIN_TIMEOUT_OK.store(
-        ring.params().is_feature_min_timeout(),
-        std::sync::atomic::Ordering::Relaxed,
-    );
-    Ok(ring)
+    build_ring_inner(entries)
 }
 
 fn build_ring_inner(entries: u32) -> Result<IoUring> {
@@ -596,6 +596,72 @@ mod connect_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn automatic_batches_preserve_protocol_limits() {
+        let config = BatchConfig::default();
+        for (connections, completions) in [(0, 1), (1, 1), (4, 1), (8, 2), (32, 8), (1000, 8)] {
+            let batch = config.for_connections(connections, true);
+            assert_eq!(batch.completions, completions);
+            assert_eq!(
+                batch.linger,
+                if completions == 1 {
+                    0
+                } else {
+                    DEFAULT_BATCH_LINGER
+                }
+            );
+        }
+        for (streams, completions) in [(0, 1), (1, 1), (2, 1), (4, 2), (64, 32), (1000, 32)] {
+            assert_eq!(config.for_streams(streams, true).completions, completions);
+        }
+    }
+
+    #[test]
+    fn unsupported_rings_use_single_completion_even_with_an_override() {
+        for size in [0, 1, 8, 4096] {
+            let config = BatchConfig { size, linger: 123 };
+            assert_eq!(config.for_connections(1000, false), Batch::SINGLE);
+            assert_eq!(config.for_streams(1000, false), Batch::SINGLE);
+        }
+    }
+
+    #[test]
+    fn workers_resolve_independent_batch_settings_and_capabilities() {
+        let fast = BatchConfig {
+            size: 2,
+            linger: 10,
+        };
+        let large = BatchConfig {
+            size: 4096,
+            linger: 900,
+        };
+        let resolved = fast.for_connections(1000, true);
+        assert_eq!(
+            resolved,
+            Batch {
+                completions: 2,
+                linger: 10
+            }
+        );
+        assert_eq!(
+            large.for_streams(1, true),
+            Batch {
+                completions: 4096,
+                linger: 900
+            }
+        );
+        assert_eq!(fast.for_streams(1000, false), Batch::SINGLE);
+        assert_eq!(fast.for_connections(1000, true), resolved);
+        assert_eq!(
+            BatchConfig {
+                size: 1,
+                linger: 900
+            }
+            .for_connections(1000, true),
+            Batch::SINGLE
+        );
+    }
 
     #[test]
     fn worker_ring_registration_drops_on_error_before_its_buffers() {

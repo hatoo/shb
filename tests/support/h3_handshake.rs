@@ -95,6 +95,7 @@ fn late_h3_handshake_refusal_preserves_both_responses_and_samples() {
         &target,
         2,
         crate::budget::Budget::Requests(2),
+        crate::uring::BatchConfig::default(),
         Duration::from_secs(5),
         Some(Duration::from_secs(10)),
         2,

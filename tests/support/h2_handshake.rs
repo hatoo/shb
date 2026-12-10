@@ -133,6 +133,7 @@ fn check(no_alpn: bool) {
         Some(&setup),
         2,
         crate::budget::Budget::Requests(2),
+        crate::uring::BatchConfig::default(),
         crate::http2::Timeouts {
             connect: Duration::from_secs(5),
             request: Some(Duration::from_secs(10)),

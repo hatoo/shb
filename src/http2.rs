@@ -645,6 +645,7 @@ pub fn run_worker(
     tls_setup: Option<&TlsSetup>,
     connections: usize,
     budget: Budget,
+    batch_config: uring::BatchConfig,
     timeouts: Timeouts,
     parallel: usize,
 ) -> Result<Stats> {
@@ -653,6 +654,7 @@ pub fn run_worker(
         tls_setup,
         connections,
         budget,
+        batch_config,
         timeouts,
         parallel,
         Unlimited,
@@ -668,6 +670,7 @@ pub fn run_worker_paced<P: Pacer>(
     tls_setup: Option<&TlsSetup>,
     connections: usize,
     budget: Budget,
+    batch_config: uring::BatchConfig,
     timeouts: Timeouts,
     parallel: usize,
     pace: P,
@@ -678,6 +681,7 @@ pub fn run_worker_paced<P: Pacer>(
             setup,
             connections,
             budget,
+            batch_config,
             timeouts,
             parallel,
             pace,
@@ -688,6 +692,7 @@ pub fn run_worker_paced<P: Pacer>(
             &(),
             connections,
             budget,
+            batch_config,
             timeouts,
             parallel,
             pace,
@@ -702,6 +707,7 @@ fn run_worker_with_transport<P: Pacer, T: Transport>(
     setup: &T::Setup,
     connections: usize,
     budget: Budget,
+    batch_config: uring::BatchConfig,
     timeouts: Timeouts,
     parallel: usize,
     pace: P,
@@ -712,6 +718,7 @@ fn run_worker_with_transport<P: Pacer, T: Transport>(
             setup,
             connections,
             Counted(n),
+            batch_config,
             timeouts,
             parallel,
             pace,
@@ -721,6 +728,7 @@ fn run_worker_with_transport<P: Pacer, T: Transport>(
             setup,
             connections,
             Timed(d),
+            batch_config,
             timeouts,
             parallel,
             pace,
@@ -737,6 +745,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
     setup: &T::Setup,
     connections: usize,
     budget: B,
+    batch_config: uring::BatchConfig,
     timeouts: Timeouts,
     parallel: usize,
     mut pace: P,
@@ -773,6 +782,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
     let mut ready = P::ENABLED.then(|| ReadySlots::new(connections));
     let mut wait_timer = P::ENABLED.then(uring::wait::Wait::default);
     let mut ring = uring::build_worker_ring(connections)?;
+    let batch = batch_config.for_streams(parallel, ring.params().is_feature_min_timeout());
     // Kept alive so that enter can use the registered ring fd; submitter, sq
     // and cq are disjoint borrows, and the ring is not touched from here on
     let (submitter, mut sq, mut cq) = ring.split();
@@ -832,9 +842,6 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
 
     // Reusable buffer for decrypted plaintext (TLS mode)
     let mut scratch = T::new_scratch();
-    // How many completions one wait should collect before returning
-    let batch = uring::batch_size_multiplexed(parallel);
-
     'outer: loop {
         pace.begin_turn();
         control.refresh(&mut conns, &mut stats);
@@ -1320,7 +1327,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
     // one submit that does not wait finishes nearly all of them; a connection
     // whose send is still not done gets no GOAWAY and is closed as before.
     sq.sync();
-    let _ = uring::submit_and_wait_timeout(&submitter, Duration::ZERO, 1);
+    let _ = uring::submit_and_wait_timeout(&submitter, Duration::ZERO, crate::uring::Batch::SINGLE);
     drain_final_completions(&mut cq, &mut conns, &mut buf_ring, &mut stats);
     for (conn_idx, conn) in conns.iter_mut().enumerate() {
         if conn.connected
