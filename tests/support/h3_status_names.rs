@@ -180,6 +180,7 @@ fn check(invalid: Option<&'static [u8]>) {
         WAIT,
         Some(WAIT),
         4,
+        false,
     );
     let peer = server.join().unwrap();
     let stats = result.unwrap();

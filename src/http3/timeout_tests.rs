@@ -89,8 +89,8 @@ fn closing_a_sparse_connection_charges_live_requests_once_and_restarts_ids() {
     conn.give_backs.unjudged = 3;
     let mut stats = Stats::default();
     assert!(timed_out(&conn, at(200), Duration::from_micros(100)));
-    conn.fail_inflight(&mut stats);
-    conn.fail_inflight(&mut stats);
+    conn.fail_inflight(&mut stats, false);
+    conn.fail_inflight(&mut stats, false);
     assert_eq!(
         (stats.errors, stats.completed, stats.connect_errors),
         (5, 0, 0)

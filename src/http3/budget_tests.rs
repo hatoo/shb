@@ -102,6 +102,7 @@ impl Fixture {
             Instant::now(),
             &mut self.retired,
             &self.recv_msg,
+            false,
         )
         .unwrap();
     }

@@ -138,7 +138,8 @@ fn stopped_and_reset_requests_do_not_keep_the_gate_set() {
         3,
         &mut started,
         Budget::Requests(3),
-        true
+        true,
+        false
     ));
     assert!(conn.has_unsent, "the third request still needs credit");
     assert_eq!(stats.errors, 1);
@@ -160,7 +161,8 @@ fn stopped_and_reset_requests_do_not_keep_the_gate_set() {
         3,
         &mut started,
         Budget::Requests(3),
-        true
+        true,
+        false
     ));
     assert!(!conn.has_unsent);
     assert_eq!(
@@ -192,11 +194,12 @@ fn rejected_goaway_and_failed_requests_clear_pending_state_before_reconnect() {
         4,
         &mut started,
         Budget::Requests(4),
-        true
+        true,
+        false
     ));
     assert_eq!((started, stats.errors, conn.streams.len()), (1, 0, 1));
     assert!(conn.has_unsent);
-    conn.fail_inflight(&mut stats);
+    conn.fail_inflight(&mut stats, false);
     assert_eq!(stats.errors, 1);
     assert!(!conn.has_unsent);
     conn.close(0, &mut Vec::new());

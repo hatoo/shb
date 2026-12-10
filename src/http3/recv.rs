@@ -73,6 +73,7 @@ pub(super) fn decode<'a>(buffer: &'a mut [u8], msg: &libc::msghdr) -> Option<Rec
 /// Process a current-generation receive and return whether the connection broke.
 /// The worker filters stale completions before this call. Every selected buffer
 /// is returned, including on invalid metadata or an unsuccessful receive.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn complete(
     conn: &mut super::Conn,
     stats: &mut crate::stats::Stats,
@@ -81,6 +82,7 @@ pub(super) fn complete(
     flags: u32,
     buffers: &mut crate::buf_ring::BufRing,
     msg: &libc::msghdr,
+    narrate: bool,
 ) -> bool {
     if !io_uring::cqueue::more(flags) {
         conn.recv_armed = false;
@@ -94,14 +96,14 @@ pub(super) fn complete(
             if result == -libc::ENOBUFS || result == -libc::EMSGSIZE {
                 return false;
             }
-            if super::narrate() {
+            if narrate {
                 eprintln!("[recv] {}", std::io::Error::from_raw_os_error(-result));
             }
             return true;
         }
         let Some(bid) = bid else { return true };
         let Some(received) = decode(buffers.data_mut(bid, result as usize), msg) else {
-            if super::narrate() {
+            if narrate {
                 eprintln!("[recv] invalid or truncated UDP receive metadata");
             }
             return true;
@@ -112,7 +114,7 @@ pub(super) fn complete(
         if let Some(quic) = conn.quic.as_mut() {
             for datagram in received.payload.chunks_mut(received.segment_size) {
                 if let Err(e) = quic.handle_datagram(now, datagram) {
-                    if super::narrate() {
+                    if narrate {
                         eprintln!("[datagram] {e:#}");
                     }
                     return true;

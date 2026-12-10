@@ -600,7 +600,8 @@ fn successful_terminal_completions_rearm_after_cq_pressure_without_losing_bytes(
                 cqe.result(),
                 cqe.flags(),
                 &mut buffers,
-                &msg
+                &msg,
+                false
             ));
         }
         conn.arm_recv(&submitter, &mut sq, 0, &msg).unwrap();
@@ -661,6 +662,7 @@ fn truncated_kernel_completion_returns_its_buffer_without_counting_partial_bytes
                 cqe.flags(),
                 &mut buffers,
                 &msg,
+                false,
             );
             if broken {
                 rejected += 1;
@@ -695,7 +697,8 @@ fn success_without_a_selected_buffer_is_not_silently_counted() {
         PAYLOAD_OFFSET as i32,
         0,
         &mut buffers,
-        &msg
+        &msg,
+        false
     ));
     assert!(!conn.recv_armed && !conn.pending);
     assert_eq!(stats.bytes_received, 0);

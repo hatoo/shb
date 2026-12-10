@@ -100,6 +100,7 @@ fn late_h3_handshake_refusal_preserves_both_responses_and_samples() {
         Duration::from_secs(5),
         Some(Duration::from_secs(10)),
         2,
+        false,
     )
     .unwrap();
     let delivered = server.join().unwrap();

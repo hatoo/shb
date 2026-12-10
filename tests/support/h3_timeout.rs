@@ -198,6 +198,7 @@ fn run(server: &Server, budget: crate::budget::Budget, timeout: Duration) -> cra
         Duration::from_secs(5),
         Some(timeout),
         128,
+        false,
     )
     .unwrap();
     assert_eq!(stats.connect_errors, 0);

@@ -312,6 +312,7 @@ fn exercise_body(late_duplicate: bool, body: Vec<u8>, stream_window: u32, parall
         timeout,
         Some(timeout),
         parallel,
+        false,
     )
     .unwrap();
     assert_eq!(relay.dropped.load(Ordering::SeqCst), 1);
@@ -401,6 +402,7 @@ fn h3_shares_patterned_body_across_many_flow_controlled_streams() {
         Duration::from_secs(5),
         Some(Duration::from_secs(5)),
         64,
+        false,
     )
     .unwrap();
     assert_eq!(
@@ -433,6 +435,7 @@ fn h3_counts_early_responses_after_the_peer_stops_blocked_bodies() {
         Duration::from_secs(5),
         Some(Duration::from_secs(5)),
         4,
+        false,
     )
     .unwrap();
     assert_eq!(
@@ -467,6 +470,7 @@ fn h3_response_fin_can_arrive_before_peer_accounting() {
         Duration::from_secs(5),
         Some(Duration::from_secs(5)),
         1,
+        false,
     )
     .unwrap();
     assert_eq!(

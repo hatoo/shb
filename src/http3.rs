@@ -44,18 +44,6 @@ use anyhow::{Context, Result, bail};
 
 use self::proto::{ResponseReader, UniReader};
 
-/// Whether to narrate what the QUIC connections are doing
-///
-/// A QUIC stack that is not working is usually not working silently: the peer
-/// stops answering and says nothing about why. These traces are what found a
-/// probe being sent on every pass, a stream retired while its data was still
-/// arriving, and loss detection state outliving the keys it belonged to. They
-/// sit on error paths and behind SHB_DEBUG, so they cost a branch.
-fn narrate() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("SHB_DEBUG").is_some())
-}
-
 const RECEIVE_WINDOW: u32 = (1 << 30) - 1;
 
 /// UDP_SEGMENT socket option (missing from libc for linux-gnu)
@@ -415,8 +403,8 @@ impl Conn {
     }
 
     /// Count all in-flight requests as errors (used when the connection dies)
-    fn fail_inflight(&mut self, stats: &mut Stats) {
-        if narrate() && !self.streams.is_empty() {
+    fn fail_inflight(&mut self, stats: &mut Stats, narrate: bool) {
+        if narrate && !self.streams.is_empty() {
             eprintln!(
                 "[broken] {} requests in flight discarded",
                 self.streams.len()
@@ -689,6 +677,7 @@ fn finish_io(
 }
 
 /// Move pending QUIC datagrams into the send queue and start sending
+#[allow(clippy::too_many_arguments)]
 fn pump_transmits(
     submitter: &io_uring::Submitter<'_>,
     sq: &mut io_uring::squeue::SubmissionQueue<'_>,
@@ -697,6 +686,7 @@ fn pump_transmits(
     now: Instant,
     transmit_buf: &mut Vec<u8>,
     gso: bool,
+    narrate: bool,
 ) -> Result<()> {
     if let Some(quic) = conn.quic.as_mut() {
         // Datagrams are built back to back into one buffer so the kernel can
@@ -759,7 +749,7 @@ fn pump_transmits(
             count += 1;
         }
         if !transmit_buf.is_empty() {
-            if narrate() {
+            if narrate {
                 eprintln!("[gso] {count} segments of {segment_size}");
             }
             let empty = conn.spare.pop().unwrap_or_default();
@@ -809,6 +799,7 @@ fn drive(
     started: &mut u64,
     budget: Budget,
     stop: bool,
+    narrate: bool,
 ) -> bool {
     drive_paced(
         conn,
@@ -820,6 +811,7 @@ fn drive(
         stop,
         &mut Unlimited,
         0,
+        narrate,
     )
 }
 
@@ -834,6 +826,7 @@ fn drive_paced<P: Pacer, B: RunBudget>(
     stop: bool,
     pace: &mut P,
     conn_idx: usize,
+    narrate: bool,
 ) -> bool {
     let result = (|| -> Result<bool> {
         let Some(quic) = conn.quic.as_mut() else {
@@ -859,7 +852,7 @@ fn drive_paced<P: Pacer, B: RunBudget>(
                     }
                 }
                 QuicEvent::Lost(why) => {
-                    if narrate() {
+                    if narrate {
                         eprintln!("[lost] {why}");
                     }
                     alive = false;
@@ -949,7 +942,7 @@ fn drive_paced<P: Pacer, B: RunBudget>(
                 // FIN is successful only after a final status, complete
                 // frames and the declared body. A partial response gets no
                 // success/status count or latency sample.
-                if narrate() {
+                if narrate {
                     eprintln!("[fail] stream {id} reset={reset:?} status={status}");
                 }
                 stats.errors += 1;
@@ -974,7 +967,7 @@ fn drive_paced<P: Pacer, B: RunBudget>(
                 .map(|s| s.stream_id)
                 .filter(|&id| id >= goaway)
                 .collect();
-            if narrate() && !unprocessed.is_empty() {
+            if narrate && !unprocessed.is_empty() {
                 eprintln!(
                     "[goaway] {} requests from stream {goaway} sent again",
                     unprocessed.len()
@@ -1024,7 +1017,7 @@ fn drive_paced<P: Pacer, B: RunBudget>(
     match result {
         Ok(alive) => alive,
         Err(e) => {
-            if narrate() {
+            if narrate {
                 eprintln!("[drive] {e:#}");
             }
             false
@@ -1043,6 +1036,7 @@ pub fn run_worker(
     connect_timeout: Duration,
     timeout: Option<Duration>,
     parallel: usize,
+    narrate: bool,
 ) -> Result<Stats> {
     run_worker_paced(
         target,
@@ -1054,6 +1048,7 @@ pub fn run_worker(
         timeout,
         parallel,
         Unlimited,
+        narrate,
     )
 }
 
@@ -1071,6 +1066,7 @@ pub fn run_worker_paced<P: Pacer>(
     timeout: Option<Duration>,
     parallel: usize,
     pace: P,
+    narrate: bool,
 ) -> Result<Stats> {
     match pace.budget(budget) {
         Budget::Requests(n) => run_worker_with_budget(
@@ -1083,6 +1079,7 @@ pub fn run_worker_paced<P: Pacer>(
             timeout,
             parallel,
             pace,
+            narrate,
         ),
         Budget::Duration(d) => run_worker_with_budget(
             target,
@@ -1094,6 +1091,7 @@ pub fn run_worker_paced<P: Pacer>(
             timeout,
             parallel,
             pace,
+            narrate,
         ),
     }
 }
@@ -1112,6 +1110,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
     timeout: Option<Duration>,
     parallel: usize,
     mut pace: P,
+    narrate: bool,
 ) -> Result<Stats> {
     if connections == 0 || budget.is_empty() {
         let mut stats = Stats::default();
@@ -1195,7 +1194,16 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
             local_params(connect_timeout, timeout),
         )?);
         conn.arm_recv(&submitter, &mut sq, i, &recv_msg)?;
-        pump_transmits(&submitter, &mut sq, i, conn, now, &mut transmit_buf, gso)?;
+        pump_transmits(
+            &submitter,
+            &mut sq,
+            i,
+            conn,
+            now,
+            &mut transmit_buf,
+            gso,
+            narrate,
+        )?;
     }
 
     let mut stop = false;
@@ -1225,7 +1233,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
 
         // Service expired QUIC timers and bound the wait by the nearest one
         let now = Instant::now();
-        if narrate() && last_dump.elapsed() > Duration::from_secs(2) {
+        if narrate && last_dump.elapsed() > Duration::from_secs(2) {
             last_dump = Instant::now();
             for (i, conn) in conns.iter().enumerate().take(3) {
                 match conn.quic.as_ref() {
@@ -1273,6 +1281,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                         gso,
                         &mut retired,
                         &recv_msg,
+                        narrate,
                     )?;
                 }
                 schedule.update(conn_idx, conn);
@@ -1295,6 +1304,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                     gso,
                     &mut retired,
                     &recv_msg,
+                    narrate,
                 )?;
             }
             let mut expired = P::ENABLED && pace.ready();
@@ -1319,6 +1329,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                     stop,
                     &mut pace,
                     conn_idx,
+                    narrate,
                 );
                 pump_transmits(
                     &submitter,
@@ -1328,6 +1339,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                     now,
                     &mut transmit_buf,
                     gso,
+                    narrate,
                 )?;
                 if !alive {
                     begin_close_paced(
@@ -1349,6 +1361,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                         &mut retired,
                         &recv_msg,
                         &mut pace,
+                        narrate,
                     )?;
                 }
             }
@@ -1417,7 +1430,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                         recycle(conn);
                         push_front_send(&submitter, &mut sq, conn_idx, conn)?;
                     } else if res < 0 {
-                        if narrate() {
+                        if narrate {
                             eprintln!("[send] {}", std::io::Error::from_raw_os_error(-res));
                         }
                         conn_broken = true;
@@ -1435,8 +1448,16 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                     changed.set(conn_idx, true);
                     let conn = &mut conns[conn_idx];
                     let was_pending = conn.pending;
-                    conn_broken =
-                        recv::complete(conn, &mut stats, now, res, flags, &mut buf_ring, &recv_msg);
+                    conn_broken = recv::complete(
+                        conn,
+                        &mut stats,
+                        now,
+                        res,
+                        flags,
+                        &mut buf_ring,
+                        &recv_msg,
+                        narrate,
+                    );
                     // One mark per receive batch, regardless of datagram count.
                     if conn.pending && !was_pending {
                         pending.set(conn_idx, true);
@@ -1470,6 +1491,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                     &mut retired,
                     &recv_msg,
                     &mut pace,
+                    narrate,
                 )?;
             }
         }
@@ -1496,6 +1518,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                 stop,
                 &mut pace,
                 conn_idx,
+                narrate,
             );
             pump_transmits(
                 &submitter,
@@ -1505,6 +1528,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                 now,
                 &mut transmit_buf,
                 gso,
+                narrate,
             )?;
             if !alive {
                 begin_close_paced(
@@ -1526,6 +1550,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                     &mut retired,
                     &recv_msg,
                     &mut pace,
+                    narrate,
                 )?;
             }
         }
@@ -1570,6 +1595,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                 now,
                 &mut transmit_buf,
                 gso,
+                narrate,
             )?;
             begin_close_paced(
                 &submitter,
@@ -1590,6 +1616,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                 &mut retired,
                 &recv_msg,
                 &mut pace,
+                narrate,
             )?;
             schedule.update(conn_idx, conn);
         }
@@ -1669,6 +1696,7 @@ fn begin_close(
     now: Instant,
     retired: &mut Vec<Retired>,
     recv_msg: &libc::msghdr,
+    narrate: bool,
 ) -> Result<()> {
     begin_close_paced(
         submitter,
@@ -1689,6 +1717,7 @@ fn begin_close(
         retired,
         recv_msg,
         &mut Unlimited,
+        narrate,
     )
 }
 
@@ -1712,10 +1741,11 @@ fn begin_close_paced<P: Pacer, B: RunBudget>(
     retired: &mut Vec<Retired>,
     recv_msg: &libc::msghdr,
     pace: &mut P,
+    narrate: bool,
 ) -> Result<()> {
     if conn.closing.is_none() {
         if conn.h3_ready {
-            conn.fail_inflight(stats);
+            conn.fail_inflight(stats, narrate);
             pace.clear(conn_idx);
         } else if budget.may_start(*started) && pace.ready() {
             pace.claim(conn_idx, u64::MAX);
@@ -1749,6 +1779,7 @@ fn begin_close_paced<P: Pacer, B: RunBudget>(
         gso,
         retired,
         recv_msg,
+        narrate,
     )
 }
 
@@ -1771,6 +1802,7 @@ fn finish_close<B: RunBudget>(
     gso: bool,
     retired: &mut Vec<Retired>,
     recv_msg: &libc::msghdr,
+    narrate: bool,
 ) -> Result<()> {
     // Fixed-file SQEs resolve their socket at submission, not when queued.
     // Bind every pending receive/send to the old slot before replacing it,
@@ -1820,7 +1852,16 @@ fn finish_close<B: RunBudget>(
         local_params(connect_timeout, timeout),
     )?);
     conn.arm_recv(submitter, sq, conn_idx, recv_msg)?;
-    pump_transmits(submitter, sq, conn_idx, conn, now, transmit_buf, gso)?;
+    pump_transmits(
+        submitter,
+        sq,
+        conn_idx,
+        conn,
+        now,
+        transmit_buf,
+        gso,
+        narrate,
+    )?;
     Ok(())
 }
 
@@ -1867,6 +1908,7 @@ mod tests {
             Duration::from_secs(5),
             Some(Duration::from_secs(2)),
             64,
+            false,
         )
         .unwrap();
         assert_eq!(
@@ -1895,6 +1937,7 @@ mod tests {
             Duration::from_secs(5),
             Some(Duration::from_millis(20)),
             2,
+            false,
         )
         .unwrap();
         assert_eq!(

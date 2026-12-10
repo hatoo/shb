@@ -100,6 +100,7 @@ impl Fixture {
             Instant::now(),
             &mut self.retired,
             &self.msg,
+            false,
         )
         .unwrap();
     }
@@ -122,6 +123,7 @@ impl Fixture {
             false,
             &mut self.retired,
             &self.msg,
+            false,
         )
         .unwrap();
     }
@@ -175,7 +177,8 @@ impl Fixture {
                     cqe.result(),
                     cqe.flags(),
                     &mut self.buffers,
-                    &self.msg
+                    &self.msg,
+                    false,
                 ));
                 self.returned += usize::from(bid.is_some());
                 self.conn
@@ -452,6 +455,7 @@ fn replacement_completes_quinn_request_without_stale_receive_consumption() {
             1,
             &mut f.started,
             Budget::Requests(2),
+            false,
             false
         ));
         let (submitter, mut sq, _) = f.ring.split();
@@ -462,6 +466,7 @@ fn replacement_completes_quinn_request_without_stale_receive_consumption() {
             &mut f.conn,
             Instant::now(),
             &mut Vec::new(),
+            false,
             false,
         )
         .unwrap();

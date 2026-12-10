@@ -48,6 +48,7 @@ fn step(conn: &mut Conn, stats: &mut Stats, started: &mut u64) -> bool {
         started,
         Budget::Requests(4),
         true,
+        false,
     )
 }
 
@@ -71,7 +72,7 @@ fn invalid_fin_counts_once_without_a_sample_or_harming_other_streams() {
         assert_eq!(stats.latencies_ns.len(), 1);
         assert!(*stats.latencies_ns.iter().next().unwrap() <= start.elapsed().as_nanos() as u64);
         assert!(step(&mut conn, &mut stats, &mut started));
-        conn.fail_inflight(&mut stats);
+        conn.fail_inflight(&mut stats, false);
         assert_eq!(
             (stats.completed, stats.errors, stats.latencies_ns.len()),
             (1, 3, 1)
@@ -134,7 +135,7 @@ fn reset_and_goaway_precedence_preserve_refunds_and_exact_errors() {
     assert!(conn.streams.is_empty());
     assert_eq!((started, stats.completed, stats.errors), (2, 1, 1));
     assert_eq!(stats.latencies_ns.len(), 1);
-    conn.fail_inflight(&mut stats);
+    conn.fail_inflight(&mut stats, false);
     stats.finish_requests(started, 0).unwrap();
 }
 
@@ -154,12 +155,12 @@ fn invalid_ignored_huffman_fails_the_connection_without_false_samples() {
         stream(&mut conn, 4, invalid, true);
         stream(&mut conn, 8, VALID, true);
         assert!(!step(&mut conn, &mut stats, &mut started));
-        conn.fail_inflight(&mut stats);
+        conn.fail_inflight(&mut stats, false);
         assert_eq!((started, stats.completed, stats.errors), (4, 1, 3));
         assert_eq!(stats.status_counts[200], 1);
         assert_eq!(stats.status_counts.iter().sum::<u64>(), 1);
         assert_eq!(stats.latencies_ns.len(), 1);
-        conn.fail_inflight(&mut stats);
+        conn.fail_inflight(&mut stats, false);
         assert_eq!(
             (stats.completed, stats.errors, stats.latencies_ns.len()),
             (1, 3, 1)
