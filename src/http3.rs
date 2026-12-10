@@ -13,6 +13,7 @@
 pub mod proto;
 pub mod qpack;
 mod recv;
+mod schedule;
 
 #[cfg(test)]
 #[path = "../tests/support/h3_server.rs"]
@@ -337,15 +338,6 @@ struct Conn {
 }
 
 impl Conn {
-    /// Requests start once, in increasing stream-id order. The ring keeps
-    /// its oldest live request at slot zero even when later requests finish
-    /// first, so no younger request can time out before this one.
-    fn timed_out(&self, now: Instant, limit: Duration) -> bool {
-        self.streams
-            .slot(0)
-            .is_some_and(|oldest| now.duration_since(oldest.start) >= limit)
-    }
-
     fn new() -> Self {
         Conn {
             fd: -1,
@@ -1211,6 +1203,12 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
     // once per timeout
     let mut last_dump = Instant::now();
     let mut pending = ReadySlots::new(connections);
+    let mut changed = ReadySlots::new(connections);
+    let mut due = ReadySlots::new(connections);
+    let mut schedule = schedule::Schedule::new(connections, timeout, parallel, P::ENABLED);
+    for (index, conn) in conns.iter().enumerate() {
+        schedule.update(index, conn);
+    }
 
     loop {
         pace.begin_turn();
@@ -1237,12 +1235,27 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
             }
         }
 
-        let mut deadline_to_wait = None;
-        let mut wait = uring::WAIT_TIMEOUT;
-        for (conn_idx, conn) in conns.iter_mut().enumerate() {
+        // Collect due slots before updating any deadline: a connection is
+        // serviced at most once per turn, in the same slot order as admission.
+        while let Some(index) = schedule.transport.pop_due(now) {
+            due.set(index, true);
+        }
+        let mut cursor = 0;
+        loop {
+            let admitted = if P::ENABLED && pace.ready() && budget.may_start(started) {
+                schedule.ready.as_ref().unwrap().next(cursor)
+            } else {
+                None
+            };
+            let conn_idx = match (due.next(cursor), admitted) {
+                (Some(a), Some(b)) => a.min(b),
+                (Some(index), None) | (None, Some(index)) => index,
+                (None, None) => break,
+            };
+            cursor = conn_idx + 1;
+            due.set(conn_idx, false);
+            let conn = &mut conns[conn_idx];
             if let Some(deadline) = conn.closing {
-                // Waiting only for the send of its CONNECTION_CLOSE to come
-                // back; a socket that will not even do that is let go
                 if deadline <= now {
                     finish_close(
                         &submitter,
@@ -1261,21 +1274,8 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                         &mut retired,
                         &recv_msg,
                     )?;
-                    // A replacement may have armed its first handshake/PTO
-                    // deadline without any receive to wake this worker.
-                    if P::ENABLED {
-                        deadline_to_wait = uring::wait::earlier(
-                            deadline_to_wait,
-                            conn.quic.as_ref().and_then(Connection::poll_timeout),
-                        );
-                    }
-                } else {
-                    if P::ENABLED {
-                        deadline_to_wait = uring::wait::earlier(deadline_to_wait, Some(deadline));
-                    } else {
-                        wait = wait.min(deadline - now);
-                    }
                 }
+                schedule.update(conn_idx, conn);
                 continue;
             }
             if P::ENABLED && conn.fd < 0 && pace.ready() && budget.may_start(started) {
@@ -1298,23 +1298,12 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                 )?;
             }
             let mut expired = P::ENABLED && pace.ready();
-            let mut next_quic_deadline = None;
             if let Some(quic) = conn.quic.as_mut() {
                 while let Some(deadline) = quic.poll_timeout() {
                     if deadline <= now {
                         quic.handle_timeout(now);
                         expired = true;
                     } else {
-                        // Wait exactly until the nearest QUIC timer - loss
-                        // detection, the probe timeout or the idle deadline -
-                        // alongside rate admission and request deadlines.
-                        // Keep the absolute deadline so time spent servicing
-                        // other connections does not postpone this timer.
-                        if P::ENABLED {
-                            next_quic_deadline = Some(deadline);
-                        } else {
-                            wait = wait.min(deadline - now);
-                        }
                         break;
                     }
                 }
@@ -1362,39 +1351,20 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                         &mut pace,
                     )?;
                 }
-                // Sending can move recovery deadlines; closing can replace
-                // them with a close grace deadline. Do not rely on a send
-                // completion arriving to make us inspect those changes.
-                if P::ENABLED {
-                    next_quic_deadline = conn
-                        .closing
-                        .or_else(|| conn.quic.as_ref().and_then(Connection::poll_timeout));
-                }
             }
-            if P::ENABLED {
-                deadline_to_wait = uring::wait::earlier(deadline_to_wait, next_quic_deadline);
-            }
+            // Both input and sending can move recovery deadlines. Closing may
+            // replace the connection even if no later CQE wakes the worker.
+            schedule.update(conn_idx, conn);
         }
 
         // Pacing has its own compile-time wait path. Unlimited retains the
         // submission/wait or busy-poll behavior without a pacing timer. QUIC
         // deadlines are still serviced above on every iteration.
         if P::ENABLED {
-            if let Some(limit) = timeout {
-                let request_deadline = conns
-                    .iter()
-                    .filter_map(|conn| {
-                        conn.streams
-                            .slot(0)
-                            .and_then(|oldest| oldest.start.checked_add(limit))
-                    })
-                    .min();
-                deadline_to_wait = uring::wait::earlier(deadline_to_wait, request_deadline);
-            }
             wait_timer.as_mut().unwrap().arm(
                 &submitter,
                 &mut sq,
-                uring::wait::earlier(deadline_to_wait, pace.deadline()),
+                uring::wait::earlier(schedule.next(), pace.deadline()),
             )?;
             sq.sync();
             uring::wait::submit(&submitter, batch)?;
@@ -1402,6 +1372,11 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
             uring::submit_nonblocking(&submitter, &mut sq)?;
         } else {
             sq.sync();
+            let wait = schedule.next().map_or(uring::WAIT_TIMEOUT, |deadline| {
+                deadline
+                    .saturating_duration_since(Instant::now())
+                    .min(uring::WAIT_TIMEOUT)
+            });
             uring::submit_and_wait_timeout(&submitter, wait, batch)?;
         }
 
@@ -1457,6 +1432,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                     }
                 }
                 OP_RECV => {
+                    changed.set(conn_idx, true);
                     let conn = &mut conns[conn_idx];
                     let was_pending = conn.pending;
                     conn_broken =
@@ -1473,6 +1449,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
             }
 
             if conn_broken {
+                changed.set(conn_idx, true);
                 let conn = &mut conns[conn_idx];
                 begin_close_paced(
                     &submitter,
@@ -1553,6 +1530,17 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
             }
         }
 
+        // Refresh each touched connection once after all of its datagrams
+        // and application events have been processed. Stale-generation CQEs
+        // never mark a replacement connection as changed.
+        let mut cursor = 0;
+        while let Some(index) = changed.next(cursor) {
+            cursor = index + 1;
+            changed.set(index, false);
+            schedule.update(index, &conns[index]);
+        }
+
+        let now = Instant::now();
         // A response that never comes would otherwise hold the run open for
         // ever: a wedged server is a result to report, not a reason to wait.
         // Looked at after the batch has been read, so that a response that
@@ -1560,49 +1548,50 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
         // is told: it used to be left to find out from its idle timer,
         // which for nginx meant "quic client timed out" in its log five
         // seconds after every request shb gave up on.
-        if let Some(limit) = timeout {
-            for (conn_idx, conn) in conns.iter_mut().enumerate() {
-                if !conn.timed_out(now, limit) {
-                    continue;
-                }
-                pace.trace_clear(conn_idx, crate::trace::Outcome::Timeout);
-                if let Some(quic) = conn.quic.as_mut() {
-                    // What the code means (RFC 9114 Section 8.1): the
-                    // connection goes because shb has cancelled what it was
-                    // waiting for on it, which a server's log can tell from
-                    // a client that was simply done
-                    quic.close(proto::H3_REQUEST_CANCELLED, b"");
-                }
-                pump_transmits(
-                    &submitter,
-                    &mut sq,
-                    conn_idx,
-                    conn,
-                    now,
-                    &mut transmit_buf,
-                    gso,
-                )?;
-                begin_close_paced(
-                    &submitter,
-                    &mut sq,
-                    conn_idx,
-                    conn,
-                    &mut stats,
-                    &tls_config,
-                    connect_timeout,
-                    timeout,
-                    target,
-                    &mut started,
-                    budget,
-                    stop,
-                    &mut transmit_buf,
-                    gso,
-                    now,
-                    &mut retired,
-                    &recv_msg,
-                    &mut pace,
-                )?;
+        while let Some(conn_idx) = schedule
+            .requests
+            .as_mut()
+            .and_then(|requests| requests.pop_due(now))
+        {
+            let conn = &mut conns[conn_idx];
+            pace.trace_clear(conn_idx, crate::trace::Outcome::Timeout);
+            if let Some(quic) = conn.quic.as_mut() {
+                // What the code means (RFC 9114 Section 8.1): the
+                // connection goes because shb has cancelled what it was
+                // waiting for on it, which a server's log can tell from
+                // a client that was simply done
+                quic.close(proto::H3_REQUEST_CANCELLED, b"");
             }
+            pump_transmits(
+                &submitter,
+                &mut sq,
+                conn_idx,
+                conn,
+                now,
+                &mut transmit_buf,
+                gso,
+            )?;
+            begin_close_paced(
+                &submitter,
+                &mut sq,
+                conn_idx,
+                conn,
+                &mut stats,
+                &tls_config,
+                connect_timeout,
+                timeout,
+                target,
+                &mut started,
+                budget,
+                stop,
+                &mut transmit_buf,
+                gso,
+                now,
+                &mut retired,
+                &recv_msg,
+                &mut pace,
+            )?;
+            schedule.update(conn_idx, conn);
         }
 
         if stop {

@@ -201,14 +201,20 @@ mod tests {
             .arm(&submitter, &mut sq, Some(Instant::now()))
             .unwrap();
         sq.sync();
-        super::super::submit_and_wait_timeout(
-            &submitter,
-            Duration::from_secs(1),
-            crate::uring::Batch::SINGLE,
-        )
-        .unwrap();
-        cq.sync();
-        let events: Vec<_> = cq.map(|cqe| (cqe.user_data(), cqe.result())).collect();
+        // A wait may return without a CQE (e.g. EINTR). As in the worker,
+        // re-enter until the notification arrives, with a fixed test bound.
+        let end = std::time::Instant::now() + Duration::from_secs(1);
+        let mut events = Vec::new();
+        while events.is_empty() && std::time::Instant::now() < end {
+            super::super::submit_and_wait_timeout(
+                &submitter,
+                end.saturating_duration_since(std::time::Instant::now()),
+                crate::uring::Batch::SINGLE,
+            )
+            .unwrap();
+            cq.sync();
+            events.extend((&mut cq).map(|cqe| (cqe.user_data(), cqe.result())));
+        }
         assert_eq!(events, vec![(TIMER, -libc::ETIME)]);
     }
 
