@@ -129,6 +129,7 @@ requests as fast as the available connections and streams allow.
 | `--latency-from` | `send` | `send` preserves the existing latency origin; `scheduled` includes queueing and requires `--rate` |
 | `-p, --parallel` | `1` | Concurrent streams per connection (HTTP/2 and HTTP/3) |
 | `-t, --threads` | physical cores | Worker threads, capped at `--connections` |
+| `--busy-poll` | off | Continuously poll HTTP/1.1 completions; keeps worker CPUs busy, even with an idle server |
 | `--batch-size` | worked out | How many completions a worker holds out for; see below |
 | `--batch-linger` | `500` | Microseconds the kernel spends filling that batch; see below |
 | `-m, --method` | `GET` (`POST` with `-d`) | HTTP method |
@@ -243,10 +244,18 @@ Options:
 
           [default: 500]
 
+      --busy-poll
+          Poll continuously for HTTP/1.1 completions instead of sleeping
+
+          May improve throughput at the cost of keeping every worker CPU busy, including while the server is idle or slow. Applies to HTTP/1.1 only, without --rate; replaces --batch-size and --batch-linger waiting.
+
   -t, --threads <THREADS>
           Number of worker threads
 
           [default: 16]
+
+      --request-trace <FILE>
+          Save every request attempt to Parquet after the run (kept in memory during measurement)
 
   -j, --json
           Print the report as JSON
@@ -410,6 +419,24 @@ WHERE outcome = 'success'
 ORDER BY latency_ns DESC
 LIMIT 20;
 ```
+
+### Busy polling
+
+For HTTP/1.1 runs without a fixed request rate, `--busy-poll` continuously
+processes completions instead of sleeping between batches:
+
+```console
+$ shb --busy-poll -t 16 -c 1000 -z 10s http://127.0.0.1:8080/
+```
+
+This can improve throughput when completion waits and wakeups limit the run,
+but keeps every worker CPU busy even while the server is slow or idle. It is
+off by default and cannot be combined with `--rate`, `--http2`, `--http3`, or
+explicit `--batch-size` / `--batch-linger` settings. HTTP/1.1 TLS, request
+budgets, response timeouts, and Ctrl-C still apply.
+
+See the [measurement notes](benchmarks/http1-busy-poll.md) for the observed
+throughput and CPU tradeoff; results depend on the server and environment.
 
 ### Batching
 

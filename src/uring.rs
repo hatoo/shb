@@ -205,6 +205,32 @@ pub fn batch_size_multiplexed(parallel: usize) -> usize {
     (parallel / 2).clamp(1, MAX_BATCH_MULTIPLEXED)
 }
 
+/// Submit queued operations and run deferred completions without sleeping.
+/// `submit()` alone is insufficient with DEFER_TASKRUN: GETEVENTS must be
+/// set even when no completions are required before returning.
+pub fn submit_nonblocking(
+    submitter: &Submitter<'_>,
+    sq: &mut squeue::SubmissionQueue<'_>,
+) -> Result<()> {
+    sq.sync();
+    // SAFETY: the synced queue's length is the number of pending SQEs; its
+    // storage and operation buffers remain owned by this worker. No signal
+    // mask or extended argument is supplied. GETEVENTS with min_complete=0
+    // processes task work but does not enter the completion wait loop.
+    match unsafe {
+        submitter.enter::<libc::sigset_t>(
+            sq.len() as u32,
+            0,
+            io_uring::EnterFlags::GETEVENTS.bits(),
+            None,
+        )
+    } {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => Ok(()),
+        Err(e) => Err(e).context("nonblocking io_uring_enter failed"),
+    }
+}
+
 /// Submit pending SQEs and wait for up to `min_complete` CQEs, bounded by
 /// `max_wait`
 ///

@@ -189,6 +189,14 @@ pub struct Args {
     #[arg(long, value_name = "MICROSECONDS", default_value_t = uring::DEFAULT_BATCH_LINGER, value_parser = clap::builder::RangedU64ValueParser::<u32>::new().range(1..=1_000_000))]
     pub batch_linger: u32,
 
+    /// Poll continuously for HTTP/1.1 completions instead of sleeping
+    ///
+    /// May improve throughput at the cost of keeping every worker CPU busy,
+    /// including while the server is idle or slow. Applies to HTTP/1.1 only,
+    /// without --rate; replaces --batch-size and --batch-linger waiting.
+    #[arg(long, conflicts_with_all = ["proto", "rate", "batch_size", "batch_linger"])]
+    pub busy_poll: bool,
+
     /// Number of worker threads
     #[arg(short = 't', long, default_value_t = default_threads(), value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..))]
     pub threads: usize,
@@ -262,6 +270,7 @@ fn main() -> Result<()> {
     let args = Args::parse();
     uring::set_batch_linger(args.batch_linger);
     uring::set_batch_size(args.batch_size);
+    http1::set_busy_poll(args.busy_poll);
     // curl semantics: -d implies POST unless a method was given explicitly
     let method = args
         .method

@@ -37,6 +37,13 @@ use crate::uring::{
     self, CONN_IDX_BITS, OP_CONNECT, OP_CONNECT_TIMEOUT, OP_RECV, OP_SEND, TIMEOUT_USER_DATA,
 };
 
+static BUSY_POLL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Set once before starting workers, like the completion batching settings.
+pub fn set_busy_poll(enabled: bool) {
+    BUSY_POLL.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
 struct Conn<T: Transport = Plaintext> {
     /// -1 when there is no connection. start_connect installs a socket before
     /// its Connect CQE arrives; [`Conn::close`] releases it.
@@ -485,6 +492,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
     let mut scratch = T::new_scratch();
     // How many completions one wait should collect before returning
     let batch = uring::batch_size(connections);
+    let busy_poll = BUSY_POLL.load(std::sync::atomic::Ordering::Relaxed);
 
     'outer: loop {
         pace.begin_turn();
@@ -533,8 +541,8 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
                 }
             }
         }
-        // Pacing has its own compile-time wait path. Unlimited retains the
-        // original submission/wait behavior and never enters timer management.
+        // Pacing has its own compile-time wait path. Unlimited selects batch
+        // waiting or busy polling without entering timer management.
         if P::ENABLED {
             let mut deadline = pace.deadline();
             if timeout.is_some() {
@@ -549,6 +557,8 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
                 .arm(&submitter, &mut sq, deadline)?;
             sq.sync();
             uring::wait::submit(&submitter, batch)?;
+        } else if busy_poll {
+            uring::submit_nonblocking(&submitter, &mut sq)?;
         } else {
             sq.sync();
             uring::submit_and_wait_timeout(&submitter, uring::WAIT_TIMEOUT, batch)?;

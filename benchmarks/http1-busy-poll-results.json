@@ -1,0 +1,104 @@
+{
+  "base_revision": "afbde4b37d16fb5c080e5aac06a4557b9db0e074",
+  "environment": "AMD Ryzen 9 3950X; WSL2 Linux 6.18.58.1; full-LTO release without PGO",
+  "binary_sha256": "c1c4fcfeb252d11ed7c6351429c621558d90f6fc73012a2d19d88b1a74b446e1",
+  "method": "Same PR binary with/without --busy-poll; 3 alternating-order pairs; 5s runs after a 2s baseline warmup; nginx16/t16/c992 unrestricted affinity; hfast1/t1/c64 server CPU2 client CPU8; all requests status200, zero request/connect errors",
+  "runs": [
+    {
+      "case": "nginx",
+      "round": 0,
+      "busy_poll": false,
+      "requests": 5268207,
+      "rps": 1052471.1110628804,
+      "client_cpu_us_per_response": 11.681393688592722
+    },
+    {
+      "case": "nginx",
+      "round": 0,
+      "busy_poll": true,
+      "requests": 5833139,
+      "rps": 1165257.2232887107,
+      "client_cpu_us_per_response": 13.620453755687976
+    },
+    {
+      "case": "nginx",
+      "round": 1,
+      "busy_poll": true,
+      "requests": 5817035,
+      "rps": 1162177.012283404,
+      "client_cpu_us_per_response": 13.673632701195713
+    },
+    {
+      "case": "nginx",
+      "round": 1,
+      "busy_poll": false,
+      "requests": 5243909,
+      "rps": 1047634.6817193776,
+      "client_cpu_us_per_response": 11.598218046880676
+    },
+    {
+      "case": "nginx",
+      "round": 2,
+      "busy_poll": false,
+      "requests": 5316741,
+      "rps": 1062179.2207829258,
+      "client_cpu_us_per_response": 11.61990023587758
+    },
+    {
+      "case": "nginx",
+      "round": 2,
+      "busy_poll": true,
+      "requests": 5457827,
+      "rps": 1090501.764273392,
+      "client_cpu_us_per_response": 14.580894557485976
+    },
+    {
+      "case": "hfast",
+      "round": 0,
+      "busy_poll": false,
+      "requests": 873041,
+      "rps": 174571.92168523883,
+      "client_cpu_us_per_response": 5.509477790848311
+    },
+    {
+      "case": "hfast",
+      "round": 0,
+      "busy_poll": true,
+      "requests": 909725,
+      "rps": 181911.2732497347,
+      "client_cpu_us_per_response": 5.518151089614993
+    },
+    {
+      "case": "hfast",
+      "round": 1,
+      "busy_poll": true,
+      "requests": 910648,
+      "rps": 182090.16378635995,
+      "client_cpu_us_per_response": 5.501576899087245
+    },
+    {
+      "case": "hfast",
+      "round": 1,
+      "busy_poll": false,
+      "requests": 886983,
+      "rps": 177364.9442240118,
+      "client_cpu_us_per_response": 5.490522366268576
+    },
+    {
+      "case": "hfast",
+      "round": 2,
+      "busy_poll": false,
+      "requests": 887943,
+      "rps": 177546.7599697139,
+      "client_cpu_us_per_response": 5.495848269539824
+    },
+    {
+      "case": "hfast",
+      "round": 2,
+      "busy_poll": true,
+      "requests": 899455,
+      "rps": 179861.2360230792,
+      "client_cpu_us_per_response": 5.581157478695432
+    }
+  ]
+}
