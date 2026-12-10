@@ -16,6 +16,7 @@
 use anyhow::{Result, bail};
 
 /// Static entries whose name is `:status`, as (index, code)
+#[cfg(test)]
 const STATUS_ENTRIES: [(u64, u16); 14] = [
     (24, 103),
     (25, 200),
@@ -153,6 +154,7 @@ fn short() -> anyhow::Error {
 }
 
 /// Read a prefixed integer, advancing `pos`
+#[inline(always)]
 fn decode_int(buf: &[u8], pos: &mut usize, prefix_bits: u8) -> Result<u64> {
     let max = (1u64 << prefix_bits) - 1;
     let first = *buf.get(*pos).ok_or_else(short)? as u64 & max;
@@ -160,7 +162,12 @@ fn decode_int(buf: &[u8], pos: &mut usize, prefix_bits: u8) -> Result<u64> {
     if first < max {
         return Ok(first);
     }
-    let mut value = max;
+    decode_int_continuation(buf, pos, max)
+}
+
+// Keep the continuation loop out of the common one-byte integer path.
+#[inline(never)]
+fn decode_int_continuation(buf: &[u8], pos: &mut usize, mut value: u64) -> Result<u64> {
     let mut shift = 0;
     loop {
         let byte = *buf.get(*pos).ok_or_else(short)?;
@@ -190,14 +197,15 @@ fn read_str<'a>(buf: &'a [u8], pos: &mut usize, prefix_bits: u8) -> Result<(&'a 
 }
 
 fn status_for_index(index: u64) -> Option<u16> {
-    STATUS_ENTRIES
-        .iter()
-        .find(|(i, _)| *i == index)
-        .map(|(_, code)| *code)
+    match index {
+        24..=28 => Some([103, 200, 304, 404, 503][(index - 24) as usize]),
+        63..=71 => Some([100, 204, 206, 302, 400, 403, 421, 425, 500][(index - 63) as usize]),
+        _ => None,
+    }
 }
 
 fn is_status_index(index: u64) -> bool {
-    STATUS_ENTRIES.iter().any(|(i, _)| *i == index)
+    matches!(index, 24..=28 | 63..=71)
 }
 
 /// Read the status and Content-Length, validating the entire field section.
@@ -446,6 +454,44 @@ mod tests {
             let mut bytes = vec![0, 0, 0xd9];
             bytes.extend(tail);
             assert!(decode_response(&bytes).is_err(), "{bytes:?}");
+        }
+    }
+
+    #[test]
+    fn static_status_lookup_covers_every_index() {
+        for index in 0..=98 {
+            let expected = STATUS_ENTRIES
+                .iter()
+                .find(|(i, _)| *i == index)
+                .map(|(_, code)| *code);
+            assert_eq!(status_for_index(index), expected);
+            assert_eq!(is_status_index(index), expected.is_some());
+            let mut body = Vec::new();
+            indexed(&mut body, index);
+            assert_eq!(find_status(&section(&body)).unwrap(), expected);
+        }
+        for index in [99, u32::MAX as u64, u64::MAX] {
+            assert_eq!(status_for_index(index), None);
+            assert!(!is_status_index(index));
+        }
+    }
+
+    #[test]
+    fn prefixed_integer_continuations_keep_truncation_and_length_checks() {
+        for bits in [3, 4, 5, 6, 7, 8] {
+            for value in [(1u64 << bits) - 1, 1337, 1 << 40, (1 << 63) - 1] {
+                let mut encoded = Vec::new();
+                encode_int(&mut encoded, bits, 0, value);
+                let mut pos = 0;
+                assert_eq!(decode_int(&encoded, &mut pos, bits).unwrap(), value);
+                assert_eq!(pos, encoded.len());
+                for end in 0..encoded.len() {
+                    assert!(decode_int(&encoded[..end], &mut 0, bits).is_err());
+                }
+            }
+            let mut too_long = vec![((1u16 << bits) - 1) as u8];
+            too_long.extend([0x80; 9]);
+            assert!(decode_int(&too_long, &mut 0, bits).is_err());
         }
     }
 
