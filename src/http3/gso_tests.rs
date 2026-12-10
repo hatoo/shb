@@ -47,7 +47,17 @@ fn exercise(address: &str, gso: bool, probe: bool) {
     let mut batches = 0;
     let now = Instant::now();
     loop {
-        pump_transmits(&submitter, &mut sq, 0, &mut conn, now, &mut transmit, gso).unwrap();
+        pump_transmits(
+            &submitter,
+            &mut sq,
+            0,
+            &mut conn,
+            now,
+            &mut transmit,
+            gso,
+            false,
+        )
+        .unwrap();
         let Some(front) = conn.out_queue.front() else {
             break;
         };

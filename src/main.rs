@@ -336,6 +336,7 @@ fn main() -> Result<()> {
         .map(|path| trace::Output::new(path, threads))
         .transpose()?;
     let trace_wall = trace.as_ref().map(|_| std::time::SystemTime::now());
+    let narrate = std::env::var_os("SHB_DEBUG").is_some();
     let bench_start = Instant::now();
     let results: Vec<Result<Stats>> = std::thread::scope(|s| {
         let handles: Vec<_> = (0..threads)
@@ -379,6 +380,7 @@ fn main() -> Result<()> {
                                     timeout,
                                     parallel,
                                     pace,
+                                    narrate,
                                 );
                             } else if http2 {
                                 return http2::run_worker_paced(
@@ -440,6 +442,7 @@ fn main() -> Result<()> {
                             connect_timeout,
                             timeout,
                             parallel,
+                            narrate,
                         )
                     } else if http2 {
                         http2::run_worker(

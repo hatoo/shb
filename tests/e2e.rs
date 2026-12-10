@@ -1200,6 +1200,29 @@ mod h3_server;
 use h3_server::h3_server_addr;
 
 #[test]
+fn h3_debug_setting_is_read_per_process() {
+    let url = format!("https://127.0.0.1:{}/", h3_server_addr().port());
+    for setting in [None, Some(""), Some("0")] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_shb"));
+        command.args(["--http3", "-j", "-n", "1", "-c", "1", "-t", "1", &url]);
+        command.env_remove("SHB_DEBUG");
+        if let Some(value) = setting {
+            command.env("SHB_DEBUG", value);
+        }
+        let output = command.output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "stderr: {stderr}");
+        let report = serde_json::from_slice(&output.stdout).unwrap();
+        assert_all_ok(&report, 1, "200");
+        assert_eq!(
+            stderr.contains("[gso]"),
+            setting.is_some(),
+            "stderr: {stderr}"
+        );
+    }
+}
+
+#[test]
 fn h3_get() {
     let addr = h3_server_addr();
     let url = format!("https://127.0.0.1:{}/", addr.port());

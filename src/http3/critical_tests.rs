@@ -74,6 +74,7 @@ impl Fixture {
             &mut self.started,
             Budget::Requests(4),
             true,
+            false,
         )
     }
 
@@ -100,8 +101,8 @@ impl Fixture {
         assert_eq!(self.started, 4);
         // begin_close charges requests through this method; invoking it twice
         // must not charge an error or an undecided give-back twice.
-        self.conn.fail_inflight(&mut self.stats);
-        self.conn.fail_inflight(&mut self.stats);
+        self.conn.fail_inflight(&mut self.stats, false);
+        self.conn.fail_inflight(&mut self.stats, false);
         assert_eq!(
             (
                 self.stats.completed,

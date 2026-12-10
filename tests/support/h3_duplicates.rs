@@ -78,6 +78,7 @@ fn immediate_and_delayed_response_replays_preserve_exact_worker_accounting() {
         Duration::from_secs(5),
         Some(Duration::from_secs(5)),
         8,
+        false,
     );
     stop.store(true, Ordering::SeqCst);
     let (immediate, delayed, sent_bytes) = thread.join().unwrap();

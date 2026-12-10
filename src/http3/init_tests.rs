@@ -29,6 +29,7 @@ fn step(conn: &mut Conn, started: &mut u64) {
         started,
         Budget::Requests(2),
         false,
+        false,
     ));
     assert_eq!(
         (stats.completed, stats.errors, stats.connect_errors),
@@ -158,7 +159,8 @@ fn finishing_startup_respects_stop_and_an_exhausted_budget() {
             2,
             &mut started,
             budget,
-            stop
+            stop,
+            false
         ));
         assert!(conn.h3_ready);
         assert!(conn.h3_init.is_none());
