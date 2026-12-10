@@ -112,7 +112,7 @@ fn settings_overflow_preserves_preceding_complete_response() {
                 stream_id: 1,
                 status: 200
             },
-            Event::End { stream_id: 1 }
+            Event::End { stream_id: 1, .. }
         ]
     ));
     assert_eq!(c.open.len(), 1);

@@ -81,7 +81,7 @@ pub enum Event {
     /// The response headers arrived; the stream may still be carrying a body
     Status { stream_id: u32, status: u16 },
     /// The response is complete and its body length has been validated
-    End { stream_id: u32 },
+    End { stream_id: u32, status: u16 },
     /// The peer gave up, or its response was malformed
     Reset { stream_id: u32 },
     /// The peer never acted on this stream, so the request is not lost: it
@@ -115,6 +115,9 @@ pub struct Connection {
     pending: Vec<u8>,
     /// Header block fragments of a HEADERS still awaiting END_HEADERS
     header_block: Vec<u8>,
+    /// Last small, successfully decoded response block. Our HPACK decoder
+    /// has no dynamic table, so identical bytes produce the same metadata.
+    decoded_headers: Option<(Vec<u8>, hpack::ResponseHeaders)>,
     /// Stream awaiting CONTINUATION, or zero when no field block is pending.
     /// The first fragment may be empty, so the buffer length is not its state.
     header_stream: u32,
@@ -167,6 +170,7 @@ impl Connection {
             spare: Vec::new(),
             pending: Vec::new(),
             header_block: Vec::new(),
+            decoded_headers: None,
             header_stream: 0,
             header_end_stream: false,
             next_id: 1,
@@ -618,7 +622,7 @@ impl Connection {
         if block.len() > MAX_HEADER_BLOCK {
             bail!("oversized HTTP/2 field block");
         }
-        let headers = hpack::decode_response(block)?;
+        let headers = self.decode_headers(block)?;
         let Some(s) = self.open.get_mut(stream as u64) else {
             return Ok(());
         };
@@ -647,6 +651,28 @@ impl Connection {
             self.complete_response(stream, events);
         }
         Ok(())
+    }
+
+    fn decode_headers(&mut self, block: &[u8]) -> Result<hpack::ResponseHeaders> {
+        const CACHE_LIMIT: usize = 128;
+        if block.len() > CACHE_LIMIT {
+            return hpack::decode_response(block);
+        }
+        if let Some((bytes, headers)) = &self.decoded_headers
+            && bytes == block
+        {
+            return Ok(*headers);
+        }
+        let headers = hpack::decode_response(block)?;
+        if !headers.malformed {
+            let (bytes, cached) = self
+                .decoded_headers
+                .get_or_insert_with(|| (Vec::with_capacity(CACHE_LIMIT), headers));
+            bytes.clear();
+            bytes.extend_from_slice(block);
+            *cached = headers;
+        }
+        Ok(headers)
     }
 
     fn carry_headers(&mut self, fragment: &[u8]) -> Result<()> {
@@ -682,7 +708,10 @@ impl Connection {
                 s.length.is_none_or(|length| length == s.received)
             };
         if complete {
-            events.push(Event::End { stream_id: stream });
+            events.push(Event::End {
+                stream_id: stream,
+                status: s.status,
+            });
         } else {
             self.response_error(stream, events);
         }
@@ -1057,7 +1086,7 @@ mod tests {
                             stream_id: 1,
                             status: 200
                         },
-                        Event::End { stream_id: 1 },
+                        Event::End { stream_id: 1, .. },
                     ]
                 ));
                 assert!(c.open.is_empty());
@@ -1122,7 +1151,7 @@ mod tests {
             }
             _ => panic!("expected a status"),
         }
-        assert!(matches!(events[1], Event::End { stream_id } if stream_id == id));
+        assert!(matches!(events[1], Event::End { stream_id, .. } if stream_id == id));
     }
 
     #[test]
@@ -1271,7 +1300,13 @@ mod tests {
                         status: 503
                     }
                 ));
-                assert!(matches!(events[1], Event::End { stream_id: 1 }));
+                assert!(matches!(
+                    events[1],
+                    Event::End {
+                        stream_id: 1,
+                        status: 503
+                    }
+                ));
             }
         }
     }
@@ -1459,7 +1494,7 @@ mod tests {
         )
         .unwrap();
         assert!(
-            matches!(events[1], Event::End { stream_id: 3 }),
+            matches!(events[1], Event::End { stream_id: 3, .. }),
             "{events:?}"
         );
         // And a late answer on a stream given back is not a second ending
@@ -1605,7 +1640,7 @@ mod tests {
         assert!(
             events
                 .iter()
-                .any(|e| matches!(e, Event::End { stream_id } if *stream_id == first))
+                .any(|e| matches!(e, Event::End { stream_id, .. } if *stream_id == first))
         );
 
         let second = c.start_stream(&[0x82], b"body").unwrap();
@@ -1624,7 +1659,7 @@ mod tests {
         assert!(
             events
                 .iter()
-                .any(|e| matches!(e, Event::End { stream_id } if *stream_id == second)),
+                .any(|e| matches!(e, Event::End { stream_id, .. } if *stream_id == second)),
             "the second stream has to finish too, got {events:?}"
         );
     }

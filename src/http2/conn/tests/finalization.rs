@@ -30,7 +30,7 @@ fn check(wire: &[u8], head: bool, valid: bool) {
         }
         let ended = events
             .iter()
-            .filter(|e| matches!(e, Event::End { stream_id: 1 }))
+            .filter(|e| matches!(e, Event::End { stream_id: 1, .. }))
             .count();
         let errors = events
             .iter()
@@ -150,7 +150,10 @@ fn padding_keeps_its_full_flow_control_charge_and_rejects_invalid_frames() {
         c.take_output().unwrap(),
         frame(WINDOW_UPDATE, 0, 0, &(WINDOW_REFRESH + 1).to_be_bytes())
     );
-    assert!(matches!(events.last(), Some(Event::End { stream_id: 1 })));
+    assert!(matches!(
+        events.last(),
+        Some(Event::End { stream_id: 1, .. })
+    ));
     for wire in [
         frame(DATA, 9, 1, &[]),
         frame(DATA, 9, 1, &[1]),

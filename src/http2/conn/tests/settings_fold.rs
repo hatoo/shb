@@ -255,12 +255,12 @@ fn fragmented_settings_preserve_negative_credit_private_grants_and_upload_bytes(
                     stream_id: 1,
                     status: 200
                 },
-                Event::End { stream_id: 1 },
+                Event::End { stream_id: 1, .. },
                 Event::Status {
                     stream_id: 5,
                     status: 200
                 },
-                Event::End { stream_id: 5 }
+                Event::End { stream_id: 5, .. }
             ]
         ));
     }

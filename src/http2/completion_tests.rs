@@ -39,7 +39,7 @@ fn notices(events: &[Event]) -> Vec<Notice> {
     for event in events {
         match *event {
             Event::Status { stream_id, status } => notices.push(Notice::Status(stream_id, status)),
-            Event::End { stream_id } => notices.push(Notice::End(stream_id)),
+            Event::End { stream_id, .. } => notices.push(Notice::End(stream_id)),
             Event::Reset { stream_id } => notices.push(Notice::Reset(stream_id)),
             Event::Unprocessed { stream_id } => notices.push(Notice::Retry(stream_id)),
             Event::Goaway => notices.push(Notice::Goaway),
@@ -108,8 +108,8 @@ impl Ledger {
         }
         assert_eq!(*stats.status_counts, counts);
         assert_eq!(conn.streams.len(), self.live.len());
-        for (&id, &status) in &self.live {
-            assert_eq!(conn.streams.get_mut(id.into()).unwrap().status, status);
+        for &id in self.live.keys() {
+            assert!(conn.streams.get_mut(id.into()).is_some());
         }
     }
 }
@@ -130,8 +130,7 @@ fn run_schedule_with_ids(frames: &[Frame], cuts: &[usize], ids: &[u32]) {
         assert_eq!(protocol.start_stream(&[0x82], b""), Some(id));
         let start = Instant::now();
         starts.insert(id, start);
-        conn.streams
-            .push(u64::from(id), InFlight { start, status: 0 });
+        conn.streams.push(u64::from(id), InFlight { start });
     }
     protocol.take_output();
     conn.h2 = Some(protocol);
