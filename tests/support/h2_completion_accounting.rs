@@ -192,6 +192,7 @@ fn check(tls: bool, case: Case, split: bool) {
             1,
             crate::budget::Budget::Requests(case.requests()),
             crate::uring::BatchConfig::default(),
+            false,
             crate::http2::Timeouts {
                 connect: WAIT,
                 request: Some(WAIT),

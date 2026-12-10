@@ -165,6 +165,7 @@ fn check(tls: bool, ping: bool) {
         1,
         crate::budget::Budget::Requests(1),
         crate::uring::BatchConfig::default(),
+        false,
         crate::http2::Timeouts {
             connect: WAIT,
             request: Some(WAIT),

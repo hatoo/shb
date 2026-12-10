@@ -622,12 +622,14 @@ fn fail_connect<B: RunBudget>(stats: &mut Stats, started: &mut u64, budget: B) {
 /// preface is sent immediately after the TCP connect. On https:// the
 /// protocol is negotiated via ALPN "h2". Up to `parallel` streams are kept in
 /// flight per connection.
+#[allow(clippy::too_many_arguments)]
 pub fn run_worker(
     target: &Target,
     tls_setup: Option<&TlsSetup>,
     connections: usize,
     budget: Budget,
     batch_config: uring::BatchConfig,
+    busy_poll: bool,
     timeouts: Timeouts,
     parallel: usize,
 ) -> Result<Stats> {
@@ -637,6 +639,7 @@ pub fn run_worker(
         connections,
         budget,
         batch_config,
+        busy_poll,
         timeouts,
         parallel,
         Unlimited,
@@ -653,6 +656,7 @@ pub fn run_worker_paced<P: Pacer>(
     connections: usize,
     budget: Budget,
     batch_config: uring::BatchConfig,
+    busy_poll: bool,
     timeouts: Timeouts,
     parallel: usize,
     pace: P,
@@ -664,6 +668,7 @@ pub fn run_worker_paced<P: Pacer>(
             connections,
             budget,
             batch_config,
+            busy_poll,
             timeouts,
             parallel,
             pace,
@@ -675,6 +680,7 @@ pub fn run_worker_paced<P: Pacer>(
             connections,
             budget,
             batch_config,
+            busy_poll,
             timeouts,
             parallel,
             pace,
@@ -690,6 +696,7 @@ fn run_worker_with_transport<P: Pacer, T: Transport>(
     connections: usize,
     budget: Budget,
     batch_config: uring::BatchConfig,
+    busy_poll: bool,
     timeouts: Timeouts,
     parallel: usize,
     pace: P,
@@ -701,6 +708,7 @@ fn run_worker_with_transport<P: Pacer, T: Transport>(
             connections,
             Counted(n),
             batch_config,
+            busy_poll,
             timeouts,
             parallel,
             pace,
@@ -711,6 +719,7 @@ fn run_worker_with_transport<P: Pacer, T: Transport>(
             connections,
             Timed(d),
             batch_config,
+            busy_poll,
             timeouts,
             parallel,
             pace,
@@ -728,6 +737,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
     connections: usize,
     budget: B,
     batch_config: uring::BatchConfig,
+    busy_poll: bool,
     timeouts: Timeouts,
     parallel: usize,
     mut pace: P,
@@ -884,7 +894,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
             flush_pending::<T>(&submitter, &mut sq, &mut conns, &mut pending_flush)?;
         }
         // Pacing has its own compile-time wait path. Unlimited retains the
-        // original submission/wait behavior and never enters timer management.
+        // submission/wait or busy-poll behavior without timer management.
         if P::ENABLED {
             let mut deadline = uring::wait::earlier(pace.deadline(), control.deadline());
             if let Some(limit) = timeouts.request {
@@ -915,6 +925,8 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
                 .arm(&submitter, &mut sq, deadline)?;
             sq.sync();
             uring::wait::submit(&submitter, batch)?;
+        } else if busy_poll {
+            uring::submit_nonblocking(&submitter, &mut sq)?;
         } else {
             sq.sync();
             uring::submit_and_wait_timeout(&submitter, control.wait_timeout(), batch)?;
