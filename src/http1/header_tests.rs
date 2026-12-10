@@ -109,6 +109,7 @@ fn check(tls: bool, head: bool) {
         Budget::Requests(8),
         Duration::from_secs(5),
         Some(Duration::from_secs(5)),
+        false,
     )
     .unwrap();
     peer.join().unwrap();

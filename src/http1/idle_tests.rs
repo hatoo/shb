@@ -85,6 +85,7 @@ fn check(tls: bool, timeout: Option<Duration>) {
         Budget::Requests(2),
         Duration::from_secs(5),
         timeout,
+        false,
     )
     .unwrap();
     let delivered = server.join().unwrap();

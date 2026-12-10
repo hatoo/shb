@@ -270,7 +270,6 @@ fn main() -> Result<()> {
     let args = Args::parse();
     uring::set_batch_linger(args.batch_linger);
     uring::set_batch_size(args.batch_size);
-    http1::set_busy_poll(args.busy_poll);
     // curl semantics: -d implies POST unless a method was given explicitly
     let method = args
         .method
@@ -344,6 +343,7 @@ fn main() -> Result<()> {
                 let budget = budget_per_thread[i];
                 let connect_timeout = args.connect_timeout;
                 let timeout = args.timeout;
+                let busy_poll = args.busy_poll;
                 let drain_timeout = args.drain_timeout;
                 let http2 = args.http2;
                 let http3 = args.http3;
@@ -402,6 +402,7 @@ fn main() -> Result<()> {
                                     budget,
                                     connect_timeout,
                                     timeout,
+                                    busy_poll,
                                     pace,
                                 );
                             }
@@ -452,6 +453,7 @@ fn main() -> Result<()> {
                             budget,
                             connect_timeout,
                             timeout,
+                            busy_poll,
                         )
                     }
                 })

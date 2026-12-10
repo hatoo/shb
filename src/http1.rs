@@ -37,13 +37,6 @@ use crate::uring::{
     self, CONN_IDX_BITS, OP_CONNECT, OP_CONNECT_TIMEOUT, OP_RECV, OP_SEND, TIMEOUT_USER_DATA,
 };
 
-static BUSY_POLL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Set once before starting workers, like the completion batching settings.
-pub fn set_busy_poll(enabled: bool) {
-    BUSY_POLL.store(enabled, std::sync::atomic::Ordering::Relaxed);
-}
-
 struct Conn<T: Transport = Plaintext> {
     /// -1 when there is no connection. start_connect installs a socket before
     /// its Connect CQE arrives; [`Conn::close`] releases it.
@@ -305,6 +298,7 @@ pub fn run_worker(
     budget: Budget,
     connect_timeout: Duration,
     timeout: Option<Duration>,
+    busy_poll: bool,
 ) -> Result<Stats> {
     run_worker_paced(
         target,
@@ -313,6 +307,7 @@ pub fn run_worker(
         budget,
         connect_timeout,
         timeout,
+        busy_poll,
         Unlimited,
     )
 }
@@ -328,6 +323,7 @@ pub fn run_worker_paced<P: Pacer>(
     budget: Budget,
     connect_timeout: Duration,
     timeout: Option<Duration>,
+    busy_poll: bool,
     pace: P,
 ) -> Result<Stats> {
     if let Some(setup) = tls_setup {
@@ -338,6 +334,7 @@ pub fn run_worker_paced<P: Pacer>(
             budget,
             connect_timeout,
             timeout,
+            busy_poll,
             pace,
         )
     } else {
@@ -348,6 +345,7 @@ pub fn run_worker_paced<P: Pacer>(
             budget,
             connect_timeout,
             timeout,
+            busy_poll,
             pace,
         )
     }
@@ -362,6 +360,7 @@ fn run_worker_with_transport<P: Pacer, T: Transport>(
     budget: Budget,
     connect_timeout: Duration,
     timeout: Option<Duration>,
+    busy_poll: bool,
     pace: P,
 ) -> Result<Stats> {
     match pace.budget(budget) {
@@ -372,6 +371,7 @@ fn run_worker_with_transport<P: Pacer, T: Transport>(
             Counted(n),
             connect_timeout,
             timeout,
+            busy_poll,
             pace,
         ),
         Budget::Duration(d) => run_worker_with_budget::<P, _, T>(
@@ -381,6 +381,7 @@ fn run_worker_with_transport<P: Pacer, T: Transport>(
             Timed(d),
             connect_timeout,
             timeout,
+            busy_poll,
             pace,
         ),
     }
@@ -397,6 +398,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
     budget: B,
     connect_timeout: Duration,
     timeout: Option<Duration>,
+    busy_poll: bool,
     mut pace: P,
 ) -> Result<Stats> {
     if connections == 0 || budget.is_empty() {
@@ -492,7 +494,6 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
     let mut scratch = T::new_scratch();
     // How many completions one wait should collect before returning
     let batch = uring::batch_size(connections);
-    let busy_poll = BUSY_POLL.load(std::sync::atomic::Ordering::Relaxed);
 
     'outer: loop {
         pace.begin_turn();

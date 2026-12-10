@@ -187,6 +187,7 @@ fn worker_response(method: &str, parts: Vec<Vec<u8>>, eof: bool, success: bool) 
         Budget::Requests(8),
         Duration::from_secs(2),
         Some(Duration::from_secs(5)),
+        false,
     )
     .unwrap();
     server.join().unwrap();
