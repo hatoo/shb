@@ -25,7 +25,7 @@ fn reset_final_size_consumes_connection_credit_once() {
     assert_eq!(
         conn.events
             .iter()
-            .filter(|ev| matches!(ev, Event::Finished { .. }))
+            .filter(|ev| matches!(ev, Event::Finished { .. } | Event::ReadableFinished(_)))
             .count(),
         1
     );
@@ -107,7 +107,7 @@ fn mixed_streams_resets_and_gap_filling_spend_only_new_offsets() {
     assert_eq!(
         conn.events
             .iter()
-            .filter(|ev| matches!(ev, Event::Finished { .. }))
+            .filter(|ev| matches!(ev, Event::Finished { .. } | Event::ReadableFinished(_)))
             .count(),
         2
     );

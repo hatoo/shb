@@ -129,8 +129,7 @@ fn duplicate_stream_does_not_repeat_readable_or_finished_events() {
     frame::put_stream(&mut payload, id, 0, true, b"response");
     let packet = protected(&conn, Space::Data, 0, &payload);
     receive(&mut conn, now, &packet);
-    assert!(conn.events.contains(&Event::Readable(id)));
-    assert!(conn.events.contains(&Event::Finished { id, reset: None }));
+    assert_eq!(conn.events, [Event::ReadableFinished(id)]);
     conn.events.clear();
     let received = conn.data_received;
     for _ in 0..64 {
@@ -285,7 +284,7 @@ fn evicted_replays_are_dropped_but_new_packet_retransmissions_still_progress() {
     assert_eq!(
         conn.events
             .iter()
-            .filter(|e| matches!(e, Event::Finished { .. }))
+            .filter(|e| matches!(e, Event::Finished { .. } | Event::ReadableFinished(_)))
             .count(),
         1
     );
@@ -408,7 +407,7 @@ fn ack_eviction_preserves_delayed_stream_bytes_and_new_packet_retransmissions() 
     assert_eq!(
         conn.events
             .iter()
-            .filter(|e| matches!(e, Event::Finished { .. }))
+            .filter(|e| matches!(e, Event::Finished { .. } | Event::ReadableFinished(_)))
             .count(),
         1
     );
@@ -423,7 +422,7 @@ fn ack_eviction_preserves_delayed_stream_bytes_and_new_packet_retransmissions() 
     assert_eq!(
         conn.events
             .iter()
-            .filter(|e| matches!(e, Event::Finished { .. }))
+            .filter(|e| matches!(e, Event::Finished { .. } | Event::ReadableFinished(_)))
             .count(),
         1
     );

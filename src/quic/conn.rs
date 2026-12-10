@@ -114,6 +114,8 @@ pub enum Event {
     Connected,
     /// A stream we opened has data to read
     Readable(u64),
+    /// A stream has readable data and has reached FIN; consume before retiring.
+    ReadableFinished(u64),
     /// The peer opened a unidirectional stream
     Opened(u64),
     /// A stream ended: by FIN, or by a RESET_STREAM with this error code
@@ -2138,7 +2140,8 @@ impl Connection {
     /// reader takes everything ready in one go, so the second event would
     /// only make the caller look at an empty stream.
     fn push_readable(&mut self, id: u64) {
-        if matches!(self.events.back(), Some(Event::Readable(prev)) if *prev == id) {
+        if matches!(self.events.back(), Some(Event::Readable(prev) | Event::ReadableFinished(prev)) if *prev == id)
+        {
             return;
         }
         self.events.push_back(Event::Readable(id));
@@ -2246,10 +2249,19 @@ impl Connection {
                 pair.finished = true;
                 self.unanswered -= 1;
             }
-            if readable {
+            if readable && done {
+                // Headers and body often arrive in adjacent STREAM frames.
+                // Upgrade a queued readable event instead of notifying twice.
+                if let Some(event @ Event::Readable(_)) = self.events.back_mut()
+                    && matches!(event, Event::Readable(prev) if *prev == id)
+                {
+                    *event = Event::ReadableFinished(id);
+                } else {
+                    self.events.push_back(Event::ReadableFinished(id));
+                }
+            } else if readable {
                 self.push_readable(id);
-            }
-            if done {
+            } else if done {
                 self.events.push_back(Event::Finished { id, reset: None });
             }
             new
@@ -2584,6 +2596,7 @@ mod tests {
     mod receive;
     mod receive_limits;
     mod retry_token;
+    mod stream_events;
     mod stream_limits;
     mod uni_finished;
     mod uni_send_credit;
@@ -3039,6 +3052,11 @@ mod tests {
                     Event::Lost(why) => panic!("connection lost: {why}"),
                     Event::Readable(id) if Some(id) == request => {
                         conn.consume(id, |data| reader.feed(data)).unwrap();
+                    }
+                    Event::ReadableFinished(id) if Some(id) == request => {
+                        conn.consume(id, |data| reader.feed(data)).unwrap();
+                        assert_eq!(reader.status(), 200);
+                        return;
                     }
                     Event::Finished { id, reset } if Some(id) == request => {
                         assert!(reset.is_none(), "the server reset the request stream");

@@ -132,7 +132,8 @@ fn run(disrupt: bool) {
         }
         while let Some(event) = conn.poll_event() {
             match event {
-                Event::Readable(id) => {
+                Event::Readable(id) | Event::ReadableFinished(id) => {
+                    let ended = matches!(event, Event::ReadableFinished(_));
                     let offset = received.entry(id).or_default();
                     conn.consume(id, |data| {
                         for (n, value) in data.iter().enumerate() {
@@ -142,6 +143,10 @@ fn run(disrupt: bool) {
                         Ok(())
                     })
                     .unwrap();
+                    if ended {
+                        assert_eq!(received.get(&id), Some(&BODY));
+                        assert!(finished.insert(id), "duplicate terminal event for {id}");
+                    }
                 }
                 Event::Finished { id, reset } => {
                     assert_eq!(reset, None);
