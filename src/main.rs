@@ -189,12 +189,12 @@ pub struct Args {
     #[arg(long, value_name = "MICROSECONDS", default_value_t = uring::DEFAULT_BATCH_LINGER, value_parser = clap::builder::RangedU64ValueParser::<u32>::new().range(1..=1_000_000))]
     pub batch_linger: u32,
 
-    /// Poll continuously for HTTP/1.1 completions instead of sleeping
+    /// Poll continuously for completions instead of sleeping
     ///
     /// May improve throughput at the cost of keeping every worker CPU busy,
-    /// including while the server is idle or slow. Applies to HTTP/1.1 only,
+    /// including while the server is idle or slow. Applies to all protocols
     /// without --rate; replaces --batch-size and --batch-linger waiting.
-    #[arg(long, conflicts_with_all = ["proto", "rate", "batch_size", "batch_linger"])]
+    #[arg(long, conflicts_with_all = ["rate", "batch_size", "batch_linger"])]
     pub busy_poll: bool,
 
     /// Number of worker threads
@@ -374,6 +374,7 @@ fn main() -> Result<()> {
                                     connections,
                                     budget,
                                     batch_config,
+                                    busy_poll,
                                     connect_timeout,
                                     timeout,
                                     parallel,
@@ -386,6 +387,7 @@ fn main() -> Result<()> {
                                     connections,
                                     budget,
                                     batch_config,
+                                    busy_poll,
                                     http2::Timeouts {
                                         connect: connect_timeout,
                                         request: timeout,
@@ -434,6 +436,7 @@ fn main() -> Result<()> {
                             connections,
                             budget,
                             batch_config,
+                            busy_poll,
                             connect_timeout,
                             timeout,
                             parallel,
@@ -445,6 +448,7 @@ fn main() -> Result<()> {
                             connections,
                             budget,
                             batch_config,
+                            busy_poll,
                             http2::Timeouts {
                                 connect: connect_timeout,
                                 request: timeout,

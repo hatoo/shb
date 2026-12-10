@@ -74,6 +74,7 @@ fn immediate_and_delayed_response_replays_preserve_exact_worker_accounting() {
         1,
         crate::budget::Budget::Requests(512),
         crate::uring::BatchConfig::default(),
+        false,
         Duration::from_secs(5),
         Some(Duration::from_secs(5)),
         8,

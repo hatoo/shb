@@ -690,6 +690,7 @@ fn goaway_worker(tls: bool) {
         1,
         Budget::Requests(4),
         crate::uring::BatchConfig::default(),
+        false,
         Timeouts {
             connect: Duration::from_secs(1),
             request: Some(Duration::from_secs(2)),

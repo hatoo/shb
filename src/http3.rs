@@ -1041,11 +1041,13 @@ fn drive_paced<P: Pacer, B: RunBudget>(
 }
 
 /// Benchmark loop of a single HTTP/3 worker thread
+#[allow(clippy::too_many_arguments)]
 pub fn run_worker(
     target: &Target,
     connections: usize,
     budget: Budget,
     batch_config: uring::BatchConfig,
+    busy_poll: bool,
     connect_timeout: Duration,
     timeout: Option<Duration>,
     parallel: usize,
@@ -1055,6 +1057,7 @@ pub fn run_worker(
         connections,
         budget,
         batch_config,
+        busy_poll,
         connect_timeout,
         timeout,
         parallel,
@@ -1071,6 +1074,7 @@ pub fn run_worker_paced<P: Pacer>(
     connections: usize,
     budget: Budget,
     batch_config: uring::BatchConfig,
+    busy_poll: bool,
     connect_timeout: Duration,
     timeout: Option<Duration>,
     parallel: usize,
@@ -1082,6 +1086,7 @@ pub fn run_worker_paced<P: Pacer>(
             connections,
             Counted(n),
             batch_config,
+            busy_poll,
             connect_timeout,
             timeout,
             parallel,
@@ -1092,6 +1097,7 @@ pub fn run_worker_paced<P: Pacer>(
             connections,
             Timed(d),
             batch_config,
+            busy_poll,
             connect_timeout,
             timeout,
             parallel,
@@ -1109,6 +1115,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
     connections: usize,
     budget: B,
     batch_config: uring::BatchConfig,
+    busy_poll: bool,
     connect_timeout: Duration,
     timeout: Option<Duration>,
     parallel: usize,
@@ -1370,7 +1377,8 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
         }
 
         // Pacing has its own compile-time wait path. Unlimited retains the
-        // original submission/wait behavior and never enters timer management.
+        // submission/wait or busy-poll behavior without a pacing timer. QUIC
+        // deadlines are still serviced above on every iteration.
         if P::ENABLED {
             if let Some(limit) = timeout {
                 let request_deadline = conns
@@ -1390,6 +1398,8 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
             )?;
             sq.sync();
             uring::wait::submit(&submitter, batch)?;
+        } else if busy_poll {
+            uring::submit_nonblocking(&submitter, &mut sq)?;
         } else {
             sq.sync();
             uring::submit_and_wait_timeout(&submitter, wait, batch)?;
@@ -1864,6 +1874,7 @@ mod tests {
             2,
             Budget::Requests(257),
             crate::uring::BatchConfig::default(),
+            false,
             Duration::from_secs(5),
             Some(Duration::from_secs(2)),
             64,
@@ -1891,6 +1902,7 @@ mod tests {
             1,
             Budget::Requests(12),
             crate::uring::BatchConfig::default(),
+            false,
             Duration::from_secs(5),
             Some(Duration::from_millis(20)),
             2,

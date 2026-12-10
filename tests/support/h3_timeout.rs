@@ -194,6 +194,7 @@ fn run(server: &Server, budget: crate::budget::Budget, timeout: Duration) -> cra
         1,
         budget,
         crate::uring::BatchConfig::default(),
+        false,
         Duration::from_secs(5),
         Some(timeout),
         128,

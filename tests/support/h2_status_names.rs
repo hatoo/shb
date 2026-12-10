@@ -184,6 +184,7 @@ fn check(tls: bool, invalid: bool) {
         1,
         crate::budget::Budget::Requests(if invalid { 1 } else { 12 }),
         crate::uring::BatchConfig::default(),
+        false,
         crate::http2::Timeouts {
             connect: WAIT,
             request: Some(WAIT),

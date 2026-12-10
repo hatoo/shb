@@ -205,6 +205,10 @@ fn configure(socket: &TcpStream) {
 }
 
 fn check(case: Case, tls: bool, workers: usize) {
+    check_with_polling(case, tls, workers, false);
+}
+
+fn check_with_polling(case: Case, tls: bool, workers: usize, busy_poll: bool) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -252,6 +256,9 @@ fn check(case: Case, tls: bool, workers: usize) {
         "-p",
         if case == Case::Upload { "2" } else { "4" },
     ]);
+    if busy_poll {
+        command.arg("--busy-poll");
+    }
     if case != Case::Cutoff {
         command.args(["--drain-timeout", "2s"]);
     }
@@ -369,5 +376,14 @@ fn drain_option_requires_http2_and_duration() {
         let mut args = args;
         args.push("http://127.0.0.1:1/");
         assert!(!super::shb_fail(&args).is_empty());
+    }
+}
+
+#[test]
+fn busy_poll_preserves_drain_completion_and_deadline() {
+    for tls in [false, true] {
+        for case in [Case::Complete, Case::MissingTail] {
+            check_with_polling(case, tls, 1, true);
+        }
     }
 }
