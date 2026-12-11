@@ -1,0 +1,1205 @@
+{
+  "baseline_commit": "3edcb7e",
+  "binary_sha256": {
+    "base": "95c7e1308a390880a8fca0afddcc8a965f935cc1021268d40ec013ce5f8bbd86",
+    "candidate": "f70eee8afb3dc3844f60c92a2ca9ce1d06405b7c716f9d7273c405337df8d078"
+  },
+  "network": {
+    "wsl": [
+      {
+        "case": "hfast",
+        "rep": 0,
+        "variant": "base",
+        "rps": 161667.86086862406,
+        "user": 0.18288699999999997,
+        "system": 5.753000999999999,
+        "reported_duration": 6.185521319,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "hfast",
+        "rep": 0,
+        "variant": "candidate",
+        "rps": 160475.180206069,
+        "user": 0.172053,
+        "system": 5.8224290000000005,
+        "reported_duration": 6.231493236,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "hfast",
+        "rep": 1,
+        "variant": "candidate",
+        "rps": 166076.92669725957,
+        "user": 0.175058,
+        "system": 5.740277000000001,
+        "reported_duration": 6.021306029,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "hfast",
+        "rep": 1,
+        "variant": "base",
+        "rps": 161790.71828235334,
+        "user": 0.14174600000000004,
+        "system": 5.823712,
+        "reported_duration": 6.180824281,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "hfast",
+        "rep": 2,
+        "variant": "base",
+        "rps": 157620.8900574375,
+        "user": 0.156393,
+        "system": 5.974228,
+        "reported_duration": 6.344336716,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "hfast",
+        "rep": 2,
+        "variant": "candidate",
+        "rps": 165811.09297840422,
+        "user": 0.0953369999999999,
+        "system": 5.736827000000002,
+        "reported_duration": 6.030959582,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "hfast",
+        "rep": 3,
+        "variant": "candidate",
+        "rps": 162793.525276804,
+        "user": 0.16608200000000006,
+        "system": 5.784513999999994,
+        "reported_duration": 6.142750446,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "hfast",
+        "rep": 3,
+        "variant": "base",
+        "rps": 163152.46420449496,
+        "user": 0.13812200000000008,
+        "system": 5.765601000000004,
+        "reported_duration": 6.129236263,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "hfast",
+        "rep": 4,
+        "variant": "base",
+        "rps": 165410.80071088456,
+        "user": 0.14338399999999996,
+        "system": 5.826965000000001,
+        "reported_duration": 6.045554436,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "hfast",
+        "rep": 4,
+        "variant": "candidate",
+        "rps": 164646.21305058646,
+        "user": 0.16695400000000005,
+        "system": 5.779781,
+        "reported_duration": 6.073628913,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "nginx",
+        "rep": 0,
+        "variant": "base",
+        "rps": 956320.001679757,
+        "user": 0.39986699999999953,
+        "system": 12.246418000000006,
+        "reported_duration": 1.045675086,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "nginx",
+        "rep": 0,
+        "variant": "candidate",
+        "rps": 978084.6241379387,
+        "user": 0.5096430000000001,
+        "system": 12.021107999999998,
+        "reported_duration": 1.022406421,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "nginx",
+        "rep": 1,
+        "variant": "candidate",
+        "rps": 959579.7258817152,
+        "user": 0.4942800000000003,
+        "system": 11.963171999999986,
+        "reported_duration": 1.042122893,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "nginx",
+        "rep": 1,
+        "variant": "base",
+        "rps": 943974.8545035509,
+        "user": 0.48078099999999946,
+        "system": 12.103667999999999,
+        "reported_duration": 1.059350252,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "nginx",
+        "rep": 2,
+        "variant": "base",
+        "rps": 931902.0671945564,
+        "user": 0.5314350000000001,
+        "system": 12.600281000000024,
+        "reported_duration": 1.07307413,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "nginx",
+        "rep": 2,
+        "variant": "candidate",
+        "rps": 950966.832097047,
+        "user": 0.38351700000000033,
+        "system": 12.24458899999999,
+        "reported_duration": 1.051561386,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "nginx",
+        "rep": 3,
+        "variant": "candidate",
+        "rps": 916270.1304570567,
+        "user": 0.403365,
+        "system": 12.775871999999993,
+        "reported_duration": 1.091381206,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "nginx",
+        "rep": 3,
+        "variant": "base",
+        "rps": 960594.9153355752,
+        "user": 0.4388059999999996,
+        "system": 12.19085100000001,
+        "reported_duration": 1.041021542,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "nginx",
+        "rep": 4,
+        "variant": "base",
+        "rps": 931613.6263767595,
+        "user": 0.4282640000000004,
+        "system": 12.56912299999999,
+        "reported_duration": 1.073406369,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "nginx",
+        "rep": 4,
+        "variant": "candidate",
+        "rps": 961591.730021875,
+        "user": 0.38772300000000026,
+        "system": 12.325524999999999,
+        "reported_duration": 1.039942388,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      }
+    ],
+    "native": [
+      {
+        "case": "hfast",
+        "rep": 0,
+        "variant": "base",
+        "rps": 366231.7783324297,
+        "user": 0.12182899999999999,
+        "system": 2.631294,
+        "reported_duration": 2.730511275,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "hfast",
+        "rep": 0,
+        "variant": "candidate",
+        "rps": 367905.3234912851,
+        "user": 0.121918,
+        "system": 2.6222529999999997,
+        "reported_duration": 2.718090596,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "hfast",
+        "rep": 1,
+        "variant": "candidate",
+        "rps": 368988.6268591183,
+        "user": 0.13298,
+        "system": 2.6066010000000004,
+        "reported_duration": 2.71011063,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "hfast",
+        "rep": 1,
+        "variant": "base",
+        "rps": 368260.09788835084,
+        "user": 0.11792699999999995,
+        "system": 2.623373000000001,
+        "reported_duration": 2.715472042,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "hfast",
+        "rep": 2,
+        "variant": "base",
+        "rps": 367951.2679453513,
+        "user": 0.12281400000000009,
+        "system": 2.621034999999999,
+        "reported_duration": 2.7177512,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "hfast",
+        "rep": 2,
+        "variant": "candidate",
+        "rps": 370934.3504970459,
+        "user": 0.11502099999999993,
+        "system": 2.610474,
+        "reported_duration": 2.695894836,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "hfast",
+        "rep": 3,
+        "variant": "candidate",
+        "rps": 368482.8623541808,
+        "user": 0.11782700000000002,
+        "system": 2.6231399999999994,
+        "reported_duration": 2.713830417,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "hfast",
+        "rep": 3,
+        "variant": "base",
+        "rps": 367410.82338967046,
+        "user": 0.12201099999999998,
+        "system": 2.625247999999999,
+        "reported_duration": 2.721748888,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "hfast",
+        "rep": 4,
+        "variant": "base",
+        "rps": 365927.3664827608,
+        "user": 0.11698600000000003,
+        "system": 2.640689000000002,
+        "reported_duration": 2.732782764,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "hfast",
+        "rep": 4,
+        "variant": "candidate",
+        "rps": 367922.33926462615,
+        "user": 0.11785200000000007,
+        "system": 2.625685999999998,
+        "reported_duration": 2.717964889,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "nginx",
+        "rep": 0,
+        "variant": "base",
+        "rps": 205841.9941007566,
+        "user": 0.2740999999999998,
+        "system": 3.607931999999998,
+        "reported_duration": 4.858095183,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "nginx",
+        "rep": 0,
+        "variant": "candidate",
+        "rps": 207486.30778610564,
+        "user": 0.25206799999999996,
+        "system": 3.6133330000000043,
+        "reported_duration": 4.819595137,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "nginx",
+        "rep": 1,
+        "variant": "candidate",
+        "rps": 207818.6123938241,
+        "user": 0.2495449999999999,
+        "system": 3.6014789999999977,
+        "reported_duration": 4.811888543,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "nginx",
+        "rep": 1,
+        "variant": "base",
+        "rps": 206740.02726686362,
+        "user": 0.245282,
+        "system": 3.6260000000000048,
+        "reported_duration": 4.836992687,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "nginx",
+        "rep": 2,
+        "variant": "base",
+        "rps": 206783.11726567478,
+        "user": 0.23078400000000032,
+        "system": 3.657032000000001,
+        "reported_duration": 4.835984742,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "nginx",
+        "rep": 2,
+        "variant": "candidate",
+        "rps": 207808.21552353274,
+        "user": 0.261479,
+        "system": 3.5894890000000004,
+        "reported_duration": 4.812129287,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "nginx",
+        "rep": 3,
+        "variant": "candidate",
+        "rps": 204794.75201160283,
+        "user": 0.2663059999999997,
+        "system": 3.623443999999992,
+        "reported_duration": 4.882937625,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "nginx",
+        "rep": 3,
+        "variant": "base",
+        "rps": 204332.9697954199,
+        "user": 0.28337300000000054,
+        "system": 3.6195919999999973,
+        "reported_duration": 4.893972818,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "nginx",
+        "rep": 4,
+        "variant": "base",
+        "rps": 200848.13120502827,
+        "user": 0.2538999999999998,
+        "system": 3.732956999999999,
+        "reported_duration": 4.978886256,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "nginx",
+        "rep": 4,
+        "variant": "candidate",
+        "rps": 203018.52919094695,
+        "user": 0.26901699999999984,
+        "system": 3.664564000000013,
+        "reported_duration": 4.925658776,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      }
+    ]
+  },
+  "parser_native": [
+    {
+      "pattern": "fields",
+      "header": 64,
+      "wire_bytes": 52,
+      "receive": 16384,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 60873494,
+      "wall_ns": 60876164,
+      "case": "small",
+      "rep": 0,
+      "variant": "base"
+    },
+    {
+      "pattern": "fields",
+      "header": 64,
+      "wire_bytes": 52,
+      "receive": 16384,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 53116003,
+      "wall_ns": 53121603,
+      "case": "small",
+      "rep": 0,
+      "variant": "candidate"
+    },
+    {
+      "pattern": "fields",
+      "header": 64,
+      "wire_bytes": 52,
+      "receive": 16384,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 54325636,
+      "wall_ns": 54330497,
+      "case": "small",
+      "rep": 1,
+      "variant": "candidate"
+    },
+    {
+      "pattern": "fields",
+      "header": 64,
+      "wire_bytes": 52,
+      "receive": 16384,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 64330901,
+      "wall_ns": 64329603,
+      "case": "small",
+      "rep": 1,
+      "variant": "base"
+    },
+    {
+      "pattern": "fields",
+      "header": 64,
+      "wire_bytes": 52,
+      "receive": 16384,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 59570655,
+      "wall_ns": 59576994,
+      "case": "small",
+      "rep": 2,
+      "variant": "base"
+    },
+    {
+      "pattern": "fields",
+      "header": 64,
+      "wire_bytes": 52,
+      "receive": 16384,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 53160936,
+      "wall_ns": 53170826,
+      "case": "small",
+      "rep": 2,
+      "variant": "candidate"
+    },
+    {
+      "pattern": "fields",
+      "header": 64,
+      "wire_bytes": 52,
+      "receive": 16384,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 55635484,
+      "wall_ns": 55639888,
+      "case": "small",
+      "rep": 3,
+      "variant": "candidate"
+    },
+    {
+      "pattern": "fields",
+      "header": 64,
+      "wire_bytes": 52,
+      "receive": 16384,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 60882356,
+      "wall_ns": 60887060,
+      "case": "small",
+      "rep": 3,
+      "variant": "base"
+    },
+    {
+      "pattern": "fields",
+      "header": 64,
+      "wire_bytes": 52,
+      "receive": 16384,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 59804971,
+      "wall_ns": 59809543,
+      "case": "small",
+      "rep": 4,
+      "variant": "base"
+    },
+    {
+      "pattern": "fields",
+      "header": 64,
+      "wire_bytes": 52,
+      "receive": 16384,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 53641261,
+      "wall_ns": 53651474,
+      "case": "small",
+      "rep": 4,
+      "variant": "candidate"
+    },
+    {
+      "pattern": "fields",
+      "header": 256,
+      "wire_bytes": 268,
+      "receive": 16384,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 95370192,
+      "wall_ns": 95374511,
+      "case": "headers256",
+      "rep": 0,
+      "variant": "base"
+    },
+    {
+      "pattern": "fields",
+      "header": 256,
+      "wire_bytes": 268,
+      "receive": 16384,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 89230593,
+      "wall_ns": 89592896,
+      "case": "headers256",
+      "rep": 0,
+      "variant": "candidate"
+    },
+    {
+      "pattern": "fields",
+      "header": 256,
+      "wire_bytes": 268,
+      "receive": 16384,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 89690997,
+      "wall_ns": 89698776,
+      "case": "headers256",
+      "rep": 1,
+      "variant": "candidate"
+    },
+    {
+      "pattern": "fields",
+      "header": 256,
+      "wire_bytes": 268,
+      "receive": 16384,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 95583801,
+      "wall_ns": 95588541,
+      "case": "headers256",
+      "rep": 1,
+      "variant": "base"
+    },
+    {
+      "pattern": "fields",
+      "header": 256,
+      "wire_bytes": 268,
+      "receive": 16384,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 95181491,
+      "wall_ns": 95192912,
+      "case": "headers256",
+      "rep": 2,
+      "variant": "base"
+    },
+    {
+      "pattern": "fields",
+      "header": 256,
+      "wire_bytes": 268,
+      "receive": 16384,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 89961375,
+      "wall_ns": 89971336,
+      "case": "headers256",
+      "rep": 2,
+      "variant": "candidate"
+    },
+    {
+      "pattern": "fields",
+      "header": 256,
+      "wire_bytes": 268,
+      "receive": 16384,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 89960726,
+      "wall_ns": 89966551,
+      "case": "headers256",
+      "rep": 3,
+      "variant": "candidate"
+    },
+    {
+      "pattern": "fields",
+      "header": 256,
+      "wire_bytes": 268,
+      "receive": 16384,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 94510515,
+      "wall_ns": 94515123,
+      "case": "headers256",
+      "rep": 3,
+      "variant": "base"
+    },
+    {
+      "pattern": "fields",
+      "header": 256,
+      "wire_bytes": 268,
+      "receive": 16384,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 101160891,
+      "wall_ns": 101166337,
+      "case": "headers256",
+      "rep": 4,
+      "variant": "base"
+    },
+    {
+      "pattern": "fields",
+      "header": 256,
+      "wire_bytes": 268,
+      "receive": 16384,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 89544825,
+      "wall_ns": 89553317,
+      "case": "headers256",
+      "rep": 4,
+      "variant": "candidate"
+    },
+    {
+      "pattern": "fields",
+      "header": 64,
+      "wire_bytes": 52,
+      "receive": 16,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 179835157,
+      "wall_ns": 179849639,
+      "case": "fragment16",
+      "rep": 0,
+      "variant": "base"
+    },
+    {
+      "pattern": "fields",
+      "header": 64,
+      "wire_bytes": 52,
+      "receive": 16,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 169176898,
+      "wall_ns": 169605882,
+      "case": "fragment16",
+      "rep": 0,
+      "variant": "candidate"
+    },
+    {
+      "pattern": "fields",
+      "header": 64,
+      "wire_bytes": 52,
+      "receive": 16,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 167147489,
+      "wall_ns": 167157079,
+      "case": "fragment16",
+      "rep": 1,
+      "variant": "candidate"
+    },
+    {
+      "pattern": "fields",
+      "header": 64,
+      "wire_bytes": 52,
+      "receive": 16,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 177871302,
+      "wall_ns": 177879333,
+      "case": "fragment16",
+      "rep": 1,
+      "variant": "base"
+    },
+    {
+      "pattern": "fields",
+      "header": 64,
+      "wire_bytes": 52,
+      "receive": 16,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 179155009,
+      "wall_ns": 179167455,
+      "case": "fragment16",
+      "rep": 2,
+      "variant": "base"
+    },
+    {
+      "pattern": "fields",
+      "header": 64,
+      "wire_bytes": 52,
+      "receive": 16,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 167964704,
+      "wall_ns": 167978811,
+      "case": "fragment16",
+      "rep": 2,
+      "variant": "candidate"
+    },
+    {
+      "pattern": "fields",
+      "header": 64,
+      "wire_bytes": 52,
+      "receive": 16,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 168518329,
+      "wall_ns": 168893487,
+      "case": "fragment16",
+      "rep": 3,
+      "variant": "candidate"
+    },
+    {
+      "pattern": "fields",
+      "header": 64,
+      "wire_bytes": 52,
+      "receive": 16,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 178542387,
+      "wall_ns": 178552660,
+      "case": "fragment16",
+      "rep": 3,
+      "variant": "base"
+    },
+    {
+      "pattern": "fields",
+      "header": 64,
+      "wire_bytes": 52,
+      "receive": 16,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 180128988,
+      "wall_ns": 180137038,
+      "case": "fragment16",
+      "rep": 4,
+      "variant": "base"
+    },
+    {
+      "pattern": "fields",
+      "header": 64,
+      "wire_bytes": 52,
+      "receive": 16,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 167263423,
+      "wall_ns": 167276000,
+      "case": "fragment16",
+      "rep": 4,
+      "variant": "candidate"
+    },
+    {
+      "pattern": "fields",
+      "header": 1024,
+      "wire_bytes": 1024,
+      "receive": 16384,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 278404995,
+      "wall_ns": 278411632,
+      "case": "headers1024",
+      "rep": 0,
+      "variant": "base"
+    },
+    {
+      "pattern": "fields",
+      "header": 1024,
+      "wire_bytes": 1024,
+      "receive": 16384,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 272820636,
+      "wall_ns": 273239190,
+      "case": "headers1024",
+      "rep": 0,
+      "variant": "candidate"
+    },
+    {
+      "pattern": "fields",
+      "header": 1024,
+      "wire_bytes": 1024,
+      "receive": 16384,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 271911213,
+      "wall_ns": 271926345,
+      "case": "headers1024",
+      "rep": 1,
+      "variant": "candidate"
+    },
+    {
+      "pattern": "fields",
+      "header": 1024,
+      "wire_bytes": 1024,
+      "receive": 16384,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 282548623,
+      "wall_ns": 282558214,
+      "case": "headers1024",
+      "rep": 1,
+      "variant": "base"
+    },
+    {
+      "pattern": "fields",
+      "header": 1024,
+      "wire_bytes": 1024,
+      "receive": 16384,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 279780379,
+      "wall_ns": 279807694,
+      "case": "headers1024",
+      "rep": 2,
+      "variant": "base"
+    },
+    {
+      "pattern": "fields",
+      "header": 1024,
+      "wire_bytes": 1024,
+      "receive": 16384,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 271248530,
+      "wall_ns": 271618135,
+      "case": "headers1024",
+      "rep": 2,
+      "variant": "candidate"
+    },
+    {
+      "pattern": "fields",
+      "header": 1024,
+      "wire_bytes": 1024,
+      "receive": 16384,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 277920004,
+      "wall_ns": 277941441,
+      "case": "headers1024",
+      "rep": 3,
+      "variant": "candidate"
+    },
+    {
+      "pattern": "fields",
+      "header": 1024,
+      "wire_bytes": 1024,
+      "receive": 16384,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 276727128,
+      "wall_ns": 276741486,
+      "case": "headers1024",
+      "rep": 3,
+      "variant": "base"
+    },
+    {
+      "pattern": "fields",
+      "header": 1024,
+      "wire_bytes": 1024,
+      "receive": 16384,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 276344307,
+      "wall_ns": 276722903,
+      "case": "headers1024",
+      "rep": 4,
+      "variant": "base"
+    },
+    {
+      "pattern": "fields",
+      "header": 1024,
+      "wire_bytes": 1024,
+      "receive": 16384,
+      "repeats": 2000000,
+      "completed": 2000000,
+      "parser_bytes": 72,
+      "cpu_ns": 268606370,
+      "wall_ns": 268617594,
+      "case": "headers1024",
+      "rep": 4,
+      "variant": "candidate"
+    }
+  ],
+  "hardware_counters": {
+    "wsl": {
+      "hfast-0-base": "# started on Fri Dec 11 17:00:24 2026\n\n1136302980,,instructions:u,6008806129,100.00,2.05,insn per cycle\n555106878,,cycles:u,6008806129,100.00,,\n",
+      "hfast-0-candidate": "# started on Fri Dec 11 17:00:30 2026\n\n1083596998,,instructions:u,5970748353,100.00,2.04,insn per cycle\n530537711,,cycles:u,5970748353,100.00,,\n",
+      "hfast-1-base": "# started on Fri Dec 11 17:00:42 2026\n\n1127132866,,instructions:u,5997399777,100.00,2.12,insn per cycle\n532160061,,cycles:u,5997399777,100.00,,\n",
+      "hfast-1-candidate": "# started on Fri Dec 11 17:00:36 2026\n\n1078579533,,instructions:u,5941984720,100.00,2.05,insn per cycle\n526338582,,cycles:u,5941984720,100.00,,\n",
+      "hfast-2-base": "# started on Fri Dec 11 17:00:48 2026\n\n1133311783,,instructions:u,5960105648,100.00,2.08,insn per cycle\n544887757,,cycles:u,5960105648,100.00,,\n",
+      "hfast-2-candidate": "# started on Fri Dec 11 17:00:54 2026\n\n1080383954,,instructions:u,5864451772,100.00,2.11,insn per cycle\n512179233,,cycles:u,5864451772,100.00,,\n",
+      "nginx-0-base": "# started on Fri Dec 11 17:01:02 2026\n\n1434507619,,instructions:u,12959393162,100.00,0.96,insn per cycle\n1494975414,,cycles:u,12959393162,100.00,,\n",
+      "nginx-0-candidate": "# started on Fri Dec 11 17:01:03 2026\n\n1377470051,,instructions:u,13083026582,100.00,1.01,insn per cycle\n1362632843,,cycles:u,13083026582,100.00,,\n",
+      "nginx-1-base": "# started on Fri Dec 11 17:01:05 2026\n\n1425049575,,instructions:u,12979374003,100.00,1.00,insn per cycle\n1422089663,,cycles:u,12979374003,100.00,,\n",
+      "nginx-1-candidate": "# started on Fri Dec 11 17:01:04 2026\n\n1376865932,,instructions:u,12807251641,100.00,1.00,insn per cycle\n1373549237,,cycles:u,12807251641,100.00,,\n",
+      "nginx-2-base": "# started on Fri Dec 11 17:01:06 2026\n\n1431885109,,instructions:u,13047350691,100.00,0.98,insn per cycle\n1459455211,,cycles:u,13047350691,100.00,,\n",
+      "nginx-2-candidate": "# started on Fri Dec 11 17:01:07 2026\n\n1379916913,,instructions:u,12769136290,100.00,0.96,insn per cycle\n1437025582,,cycles:u,12769136290,100.00,,\n"
+    },
+    "native": {
+      "hfast-0-base": "# started on Fri Dec 11 16:59:03 2026\n\n1103135562,,instructions:u,2762156882,100.00,,\n376015315,,cycles:u,2762156882,100.00,,\n",
+      "hfast-0-candidate": "# started on Fri Dec 11 16:59:06 2026\n\n1107808836,,instructions:u,2758122438,100.00,,\n397601166,,cycles:u,2758122438,100.00,,\n",
+      "hfast-1-base": "# started on Fri Dec 11 16:59:11 2026\n\n1165070906,,instructions:u,2742805377,100.00,,\n411220732,,cycles:u,2742805377,100.00,,\n",
+      "hfast-1-candidate": "# started on Fri Dec 11 16:59:09 2026\n\n1109287273,,instructions:u,2749696609,100.00,,\n401773331,,cycles:u,2749696609,100.00,,\n",
+      "hfast-2-base": "# started on Fri Dec 11 16:59:14 2026\n\n1152817153,,instructions:u,2736273851,100.00,,\n411930516,,cycles:u,2736273851,100.00,,\n",
+      "hfast-2-candidate": "# started on Fri Dec 11 16:59:17 2026\n\n1110230543,,instructions:u,2769376380,100.00,,\n400438922,,cycles:u,2769376380,100.00,,\n",
+      "nginx-0-base": "# started on Fri Dec 11 16:59:22 2026\n\n1489739198,,instructions:u,3914126797,100.00,,\n792151128,,cycles:u,3914126797,100.00,,\n",
+      "nginx-0-candidate": "# started on Fri Dec 11 16:59:27 2026\n\n1454305819,,instructions:u,3941693353,100.00,,\n793178784,,cycles:u,3941693353,100.00,,\n",
+      "nginx-1-base": "# started on Fri Dec 11 16:59:37 2026\n\n1499186049,,instructions:u,4083522612,100.00,,\n825288346,,cycles:u,4083522612,100.00,,\n",
+      "nginx-1-candidate": "# started on Fri Dec 11 16:59:32 2026\n\n1453005279,,instructions:u,4031542969,100.00,,\n799496557,,cycles:u,4031542969,100.00,,\n",
+      "nginx-2-base": "# started on Fri Dec 11 16:59:42 2026\n\n1504330270,,instructions:u,4099716823,100.00,,\n818394545,,cycles:u,4099716823,100.00,,\n",
+      "nginx-2-candidate": "# started on Fri Dec 11 16:59:47 2026\n\n1448745206,,instructions:u,4071329375,100.00,,\n788354077,,cycles:u,4071329375,100.00,,\n"
+    }
+  }
+}

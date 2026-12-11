@@ -206,16 +206,18 @@ impl Parser {
                     self.keep_alive = keep_alive && body != Body::Eof;
                     self.state = State::Body(body);
                 }
-                State::Body(Body::Exact(0)) => {
-                    self.state = State::Head;
-                    done += 1;
-                }
                 State::Body(Body::Exact(n)) => {
                     let avail = (buf.len() - pos) as u64;
-                    let take = n.min(avail);
-                    pos += take as usize;
-                    self.state = State::Body(Body::Exact(n - take));
-                    if take == avail && n > take {
+                    if n > avail {
+                        self.state = State::Body(Body::Exact(n - avail));
+                        return Ok((buf.len(), done));
+                    }
+                    pos += n as usize;
+                    self.state = State::Head;
+                    done += 1;
+                    // Completion needs no zero-length body state or empty
+                    // header scan. Any following response is still parsed.
+                    if pos == buf.len() {
                         return Ok((pos, done));
                     }
                 }
