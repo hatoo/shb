@@ -964,7 +964,7 @@ fn drive_paced<P: Pacer, B: RunBudget>(
                     },
                 );
                 // FIN is successful only after a final status, complete
-                // frames and the declared body. A partial response gets no
+                // frames. Content-Length is not checked. A partial frame gets no
                 // success/status count or latency sample.
                 if narrate {
                     eprintln!("[fail] stream {id} reset={reset:?} status={status}");

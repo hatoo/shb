@@ -42,7 +42,7 @@ const SETTINGS_QPACK_BLOCKED_STREAMS: u64 = 0x07;
 /// The client's control stream contents: the stream type then SETTINGS
 ///
 /// `QPACK_MAX_TABLE_CAPACITY: 0` is what forbids the peer from inserting into
-/// the dynamic table, which in turn lets [`qpack::decode_response`] stay stateless
+/// the dynamic table, which in turn lets [`qpack::decode_status`] stay stateless
 /// and never block on an unreceived insert.
 pub fn control_stream_prelude() -> &'static [u8] {
     // SETTINGS payload is nine bytes; the final integer is 1 MiB.
@@ -91,7 +91,6 @@ pub struct ResponseReader {
     status: u16,
     /// Sum of declared DATA lengths; `skip == 0` proves they all arrived.
     body: u64,
-    length: Option<u64>,
     no_body: bool,
     trailers: bool,
 }
@@ -105,16 +104,12 @@ impl ResponseReader {
     }
 
     /// Called only after QUIC FIN and after consuming all readable bytes.
-    /// The frame/body ledgers follow xdp-http's custom reader (MIT).
+    /// Completion follows QUIC FIN and frame boundaries, not Content-Length.
     pub fn complete(&self) -> bool {
         (200..600).contains(&self.status)
             && self.skip == 0
             && self.pending.is_empty()
-            && if self.no_body {
-                self.body == 0
-            } else {
-                self.length.is_none_or(|n| n == self.body)
-            }
+            && (!self.no_body || self.body == 0)
     }
 
     pub fn status(&self) -> u16 {
@@ -191,22 +186,14 @@ impl ResponseReader {
                 // informational and precedes the real response (RFC 9110
                 // Section 15.2); neither is the status this request gets
                 // answered with
-                let (status, length) = qpack::decode_response(section)?;
+                let status = qpack::decode_status(section)?;
                 match (self.status, status) {
-                    (0, Some(code)) if (100..200).contains(&code) && code != 101 => {
-                        if length.is_some() {
-                            bail!("Content-Length in informational response");
-                        }
-                    }
+                    (0, Some(code)) if (100..200).contains(&code) && code != 101 => {}
                     (0, Some(code)) if (200..600).contains(&code) => {
-                        if code == 204 && length.is_some() {
-                            bail!("Content-Length in 204 response");
-                        }
                         self.status = code;
-                        self.length = length;
                         self.no_body |= matches!(code, 204 | 304);
                     }
-                    (200..=599, None) if !self.trailers && length.is_none() => {
+                    (200..=599, None) if !self.trailers => {
                         self.trailers = true;
                     }
                     _ => bail!("invalid HTTP/3 response headers"),
@@ -397,8 +384,11 @@ mod tests {
                     wire.extend_from_slice(payload);
                 }
                 check_splits(&wire, false, true);
+                let header_end = type_width + length_width + 6;
                 for end in 0..wire.len() {
-                    check_splits(&wire[..end], false, false);
+                    // A clean FIN between frames is accepted even if the
+                    // Content-Length promised a body the server did not send.
+                    check_splits(&wire[..end], false, end == header_end);
                 }
                 // A forbidden frame still fails on both the short and wide paths.
                 wire.extend(wide(4, type_width));
@@ -409,7 +399,7 @@ mod tests {
     }
 
     #[test]
-    fn invalid_ignored_huffman_is_rejected_at_every_response_split() {
+    fn status_skips_later_huffman_but_trailer_fields_are_still_decoded() {
         let bad = b"\x56\x84\xff\xff\xff\xff"; // server: EOS
         for prefix in [b"\0\0\xd9".as_slice(), b"\0\0\xd8", b"\0\0"] {
             let mut section = prefix.to_vec();
@@ -425,21 +415,27 @@ mod tests {
                 let result = reader
                     .feed(&wire[..split])
                     .and_then(|()| reader.feed(&wire[split..]));
-                assert!(result.is_err(), "{prefix:?} split {split}");
+                assert_eq!(
+                    result.is_err(),
+                    prefix.len() == 2,
+                    "{prefix:?} split {split}"
+                );
             }
         }
     }
 
     #[test]
-    fn completion_requires_full_frames_and_matching_body() {
+    fn completion_requires_full_frames_but_does_not_check_content_length() {
         let bytes = response(25, Some(b"13"), b"hello world!!");
         check_splits(&bytes, false, true);
-        // Every premature FIN, including inside frame varints/HEADERS/DATA.
+        // FIN inside a frame still fails; a complete HEADERS frame alone
+        // is accepted without consulting Content-Length.
+        let header_end = 2 + 7;
         for end in 0..bytes.len() {
-            check_splits(&bytes[..end], false, false);
+            check_splits(&bytes[..end], false, end == header_end);
         }
         for length in [b"0".as_slice(), b"5", b"14", b"18446744073709551615"] {
-            check_splits(&response(25, Some(length), b"hello world!!"), false, false);
+            check_splits(&response(25, Some(length), b"hello world!!"), false, true);
         }
         check_splits(&response(25, None, b"unknown length"), false, true);
         check_splits(&response(25, Some(b"0"), b""), false, true);
@@ -471,11 +467,7 @@ mod tests {
         let mut with_data = headers;
         with_data.extend(frame(FRAME_DATA, b"x"));
         check_splits(&with_data, false, false);
-        check_splits(
-            &frame(FRAME_HEADERS, b"\0\0\xff\x01\x54\x010"),
-            false,
-            false,
-        );
+        check_splits(&frame(FRAME_HEADERS, b"\0\0\xff\x01\x54\x010"), false, true);
     }
 
     #[test]
@@ -496,11 +488,7 @@ mod tests {
             invalid.extend(tail);
             check_splits(&invalid, false, false);
         }
-        for first in [
-            frame(FRAME_DATA, b"body"),
-            frame(FRAME_HEADERS, b"\0\0"),
-            frame(FRAME_HEADERS, b"\0\0\xd8\x54\x010"),
-        ] {
+        for first in [frame(FRAME_DATA, b"body"), frame(FRAME_HEADERS, b"\0\0")] {
             let mut invalid = first;
             invalid.extend(response(25, None, b""));
             check_splits(&invalid, false, false);
@@ -508,11 +496,11 @@ mod tests {
     }
 
     #[test]
-    fn second_status_and_trailer_length_cannot_replace_final_metadata() {
+    fn second_status_is_rejected_but_trailer_length_is_ignored() {
         for section in [b"\0\0\xd9".as_slice(), b"\0\0\xd8", b"\0\0\x54\x010"] {
             let mut bytes = response(25, Some(b"13"), b"short");
             bytes.extend(frame(FRAME_HEADERS, section));
-            check_splits(&bytes, false, false);
+            check_splits(&bytes, false, section == b"\0\0\x54\x010");
         }
     }
 

@@ -2,7 +2,8 @@
 """Validate H3 FIN/body accounting against independent aioquic + pylsqpack.
 
 Requires aioquic==1.3.0 and pylsqpack==0.3.24. --baseline reproduces the
-three known false-success cases on the unmodified client, plus a valid control.
+historical pre-FIN-check behavior, plus a valid control. Content-Length
+mismatches are intentionally accepted by the current status-only reader.
 All client reports and actually emitted QUIC STREAM frames are retained.
 This is a correctness test, not a throughput benchmark.
 """
@@ -51,10 +52,12 @@ def cases():
                          fragmented=False, mixed=False, reset=False) | options
 
     add('valid', good, parallel=4)
-    add('short-length', h + frame(0, b'short'), None, parallel=4)
+    # Content-Length and fields after the first status are intentionally ignored.
+    # Incomplete HTTP/3 frames still fail, even when FIN is present.
+    add('short-length', h + frame(0, b'short'), parallel=4)
     add('short-data', h + b'\0\x0dshort', None, parallel=4)
     add('short-unknown', good + b'\x21\x05ab', None, parallel=4)
-    add('long-length', h + frame(0, body+b'!'), None)
+    add('long-length', h + frame(0, body+b'!'))
     add('short-type', good+b'\x40', None)
     add('short-size', good+b'\x21\x40', None)
     add('short-trailers', good+b'\x01\x05\0\0', None)
@@ -67,18 +70,18 @@ def cases():
     add('interim-trailers', headers([(b':status', b'103')])+good+trailer+frame(0x21, b'grease'), fragmented=True)
     add('large-fragmented', headers([(b':status', b'200'), (b'content-length', b'65537')])+frame(0, b'x'*65537)+trailer, fragmented=True)
     add('interim-only', headers([(b':status', b'103')]), None)
-    add('duplicate-status', headers([(b':status', b'200'), (b':status', b'200')]), None)
-    add('conflicting-length', headers([(b':status', b'200'), (b'content-length', b'0'), (b'content-length', b'13')]), None)
-    add('bad-length', headers([(b':status', b'200'), (b'content-length', b'1x')]), None)
-    add('overflow-length', headers([(b':status', b'200'), (b'content-length', b'18446744073709551616')]), None)
-    add('qpack-tail', frame(1, b'\0\0\xd9\x27'), None)
+    add('duplicate-status', headers([(b':status', b'200'), (b':status', b'200')]))
+    add('conflicting-length', headers([(b':status', b'200'), (b'content-length', b'0'), (b'content-length', b'13')]))
+    add('bad-length', headers([(b':status', b'200'), (b'content-length', b'1x')]))
+    add('overflow-length', headers([(b':status', b'200'), (b'content-length', b'18446744073709551616')]))
+    add('qpack-tail', frame(1, b'\0\0\xd9\x27'))
     add('data-before-final', frame(0, b'x')+good, None)
     add('second-final', good+h, None)
     add('data-after-trailers', good+trailer+frame(0, b'x'), None)
-    add('trailer-length', good+headers([(b'content-length', b'13')]), None)
+    add('trailer-length', good+headers([(b'content-length', b'13')]))
     add('missing-status', headers([(b'content-length', b'0')]), None)
     add('reset-after-body', good, None, reset=True)
-    add('mixed-fin', good, mixed=True, mixed_wire=out['short-length']['wire'], parallel=4)
+    add('mixed-fin', good, mixed=True, mixed_wire=out['short-data']['wire'], parallel=4)
     return out
 
 

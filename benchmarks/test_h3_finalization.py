@@ -6,7 +6,7 @@ import unittest
 from h3_finalization import audit, cases
 
 
-def evidence(name='short-length'):
+def evidence(name='short-data'):
     case = cases()[name]
     ok = 8 if case['status'] is not None else 0
     report = dict(protocol='HTTP/3', threads=1, connections=1,
@@ -25,6 +25,18 @@ def evidence(name='short-length'):
 
 
 class AuditTests(unittest.TestCase):
+    def test_metadata_relaxation_does_not_relax_frame_completion(self):
+        fixtures = cases()
+        for name in ('short-length', 'long-length', 'duplicate-status',
+                     'conflicting-length', 'bad-length', 'overflow-length',
+                     'qpack-tail', 'trailer-length'):
+            self.assertEqual(fixtures[name]['status'], 200, name)
+            audit(evidence(name))
+        for name in ('short-data', 'short-unknown', 'short-type', 'short-size',
+                     'short-trailers', 'second-final', 'reset-after-body'):
+            self.assertIsNone(fixtures[name]['status'], name)
+        self.assertEqual(fixtures['mixed-fin']['mixed_wire'], fixtures['short-data']['wire'])
+
     def test_complete_and_invalid_response_ledgers(self):
         for name in ('valid', 'short-length', 'short-data', 'short-unknown', 'head'):
             audit(evidence(name))

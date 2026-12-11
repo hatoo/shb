@@ -7,11 +7,10 @@
 //! forbids the peer from inserting either, so decoding needs no dynamic table
 //! and never blocks on one.
 //!
-//! [`decode_response`] walks the whole field section, validating ignored
-//! Huffman strings without materializing them. That matters more here than in
-//! HPACK: a profile of a saturated HTTP/3 worker spent 47% of its time
-//! Huffman-decoding response header values that a benchmark client never looks at. Only status and body
-//! length values need decoding to validate response completion.
+//! [`decode_status`] reads only the status needed by the benchmark. After the
+//! first status it ignores the rest of the field section, including Content-Length.
+//! QUIC FIN and HTTP/3 frame boundaries determine completion. Bounds and integer
+//! checks remain in the decoder; this is not a response conformance validator.
 
 use anyhow::{Result, bail};
 
@@ -153,30 +152,30 @@ fn short() -> anyhow::Error {
     anyhow::anyhow!("truncated QPACK field section")
 }
 
-/// Read a prefixed integer, advancing `pos`
+/// Read a prefixed integer, returning its value and the next position.
 #[inline(always)]
-fn decode_int(buf: &[u8], pos: &mut usize, prefix_bits: u8) -> Result<u64> {
+fn decode_int(buf: &[u8], pos: usize, prefix_bits: u8) -> Result<(u64, usize)> {
     let max = (1u64 << prefix_bits) - 1;
-    let first = *buf.get(*pos).ok_or_else(short)? as u64 & max;
-    *pos += 1;
+    let first = *buf.get(pos).ok_or_else(short)? as u64 & max;
+    let pos = pos + 1;
     if first < max {
-        return Ok(first);
+        return Ok((first, pos));
     }
     decode_int_continuation(buf, pos, max)
 }
 
 // Keep the continuation loop out of the common one-byte integer path.
 #[inline(never)]
-fn decode_int_continuation(buf: &[u8], pos: &mut usize, mut value: u64) -> Result<u64> {
+fn decode_int_continuation(buf: &[u8], mut pos: usize, mut value: u64) -> Result<(u64, usize)> {
     let mut shift = 0;
     loop {
-        let byte = *buf.get(*pos).ok_or_else(short)?;
-        *pos += 1;
+        let byte = *buf.get(pos).ok_or_else(short)?;
+        pos += 1;
         value = value
             .checked_add(((byte & 0x7f) as u64) << shift)
             .ok_or_else(|| anyhow::anyhow!("QPACK integer overflow"))?;
         if byte & 0x80 == 0 {
-            return Ok(value);
+            return Ok((value, pos));
         }
         shift += 7;
         if shift > 56 {
@@ -189,7 +188,9 @@ fn decode_int_continuation(buf: &[u8], pos: &mut usize, mut value: u64) -> Resul
 /// Huffman-coded
 fn read_str<'a>(buf: &'a [u8], pos: &mut usize, prefix_bits: u8) -> Result<(&'a [u8], bool)> {
     let huffman = *buf.get(*pos).ok_or_else(short)? & (1 << prefix_bits) != 0;
-    let len = decode_int(buf, pos, prefix_bits)? as usize;
+    let (len, next) = decode_int(buf, *pos, prefix_bits)?;
+    *pos = next;
+    let len = len as usize;
     let end = pos.checked_add(len).ok_or_else(short)?;
     let s = buf.get(*pos..end).ok_or_else(short)?;
     *pos = end;
@@ -208,159 +209,139 @@ fn is_status_index(index: u64) -> bool {
     matches!(index, 24..=28 | 63..=71)
 }
 
-/// Read the status and Content-Length, validating the entire field section.
-/// Other field values stay encoded; only the two values needed for response
-/// completion are decoded. Adapted from hatoo/xdp-http's custom QPACK decoder
-/// (MIT), which originated from shb.
-pub fn decode_response(section: &[u8]) -> Result<(Option<u16>, Option<u64>)> {
-    let mut status = None;
-    let mut length = None;
-    let mut pos = 0;
-    // Field section prefix. The peer was told not to insert, so the required
-    // insert count must be zero and the base cannot be anything else.
-    let required_insert_count = decode_int(section, &mut pos, 8)?;
+/// Read the first status, assuming the server sends valid response metadata.
+/// The remainder is skipped by the outer HEADERS frame length.
+pub fn decode_status(section: &[u8]) -> Result<Option<u16>> {
+    let (required_insert_count, mut pos) = decode_int(section, 0, 8)?;
     if required_insert_count != 0 {
         bail!("QPACK dynamic table reference");
     }
-    let _delta_base = decode_int(section, &mut pos, 7)?;
-
+    let (_delta_base, next) = decode_int(section, pos, 7)?;
+    pos = next;
     while pos < section.len() {
         let first = section[pos];
         if first & 0x80 != 0 {
-            // Indexed field line; T selects static (1) or dynamic (0)
-            let static_table = first & 0x40 != 0;
-            let index = decode_int(section, &mut pos, 6)?;
-            if !static_table {
+            let (index, next) = decode_int(section, pos, 6)?;
+            pos = next;
+            if first & 0x40 == 0 {
                 bail!("QPACK dynamic table reference");
             }
             if index > 98 {
                 bail!("invalid QPACK static index");
             }
-            if let Some(code) = status_for_index(index)
-                && status.replace(code).is_some()
-            {
-                bail!("duplicate status");
-            }
-            if index == 4 && length.replace(0).is_some() {
-                bail!("duplicate content-length");
+            if let Some(code) = status_for_index(index) {
+                return Ok(Some(code));
             }
         } else if first & 0x40 != 0 {
-            // Literal field line with a name reference
-            let static_table = first & 0x10 != 0;
-            let index = decode_int(section, &mut pos, 4)?;
-            if !static_table {
+            let (index, next) = decode_int(section, pos, 4)?;
+            pos = next;
+            if first & 0x10 == 0 {
                 bail!("QPACK dynamic table reference");
             }
             if index > 98 {
                 bail!("invalid QPACK static index");
             }
-            let named_status = is_status_index(index);
             let (value, huffman) = read_str(section, &mut pos, 7)?;
-            if named_status {
-                if status
-                    .replace(crate::status::status_value(value, huffman)?)
-                    .is_some()
-                {
-                    bail!("duplicate status");
-                }
-            } else if index == 4 {
-                if length
-                    .replace(crate::status::decimal_value(value, huffman)?)
-                    .is_some()
-                {
-                    bail!("duplicate content-length");
-                }
-            } else if huffman {
+            if is_status_index(index) {
+                return crate::status::status_value(value, huffman).map(Some);
+            }
+            if huffman {
                 crate::huffman::validate(value)?;
             }
         } else if first & 0x20 != 0 {
-            // Literal field line with a literal name
             let (name, name_huffman) = read_str(section, &mut pos, 3)?;
-            let named_length = if name_huffman {
-                name == b"\x21\xea\x49\x6a\x4a\xd4\x16\xa9\x93\x3f"
-            } else {
-                name == b"content-length"
-            };
             let named_status = if name_huffman {
-                // QPACK uses HPACK's fixed Huffman code. Match the one valid
-                // encoding of this name without decoding or allocating it.
                 name == b"\xb8\x84\x8d\x36\xa3"
             } else {
                 name == b":status"
             };
-            if name_huffman && !named_status && !named_length {
+            if name_huffman && !named_status {
                 crate::huffman::validate(name)?;
             }
             let (value, huffman) = read_str(section, &mut pos, 7)?;
             if named_status {
-                if status
-                    .replace(crate::status::status_value(value, huffman)?)
-                    .is_some()
-                {
-                    bail!("duplicate status");
-                }
-            } else if named_length {
-                if length
-                    .replace(crate::status::decimal_value(value, huffman)?)
-                    .is_some()
-                {
-                    bail!("duplicate content-length");
-                }
-            } else if huffman {
+                return crate::status::status_value(value, huffman).map(Some);
+            }
+            if huffman {
                 crate::huffman::validate(value)?;
             }
         } else {
-            // Indexed field line with post-base index: dynamic table only
             bail!("QPACK dynamic table reference");
         }
     }
-    Ok((status, length))
+    Ok(None)
 }
 
 #[cfg(test)]
 fn find_status(section: &[u8]) -> Result<Option<u16>> {
-    decode_response(section).map(|(status, _)| status)
+    decode_status(section)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn arbitrary_short_sections_and_large_lengths_remain_bounded() {
+        let mut seed = 0x123456789abcdef0u64;
+        for len in 0..128 {
+            for _ in 0..32 {
+                let mut bytes = vec![0, 0];
+                for _ in 0..len {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    bytes.push(seed as u8);
+                }
+                let _ = decode_status(&bytes);
+            }
+        }
+        for prefix in [0x54, 0x56, 0x5f, 0x27, 0x2f] {
+            let mut bytes = vec![0, 0, prefix];
+            bytes.extend([0xff; 16]);
+            assert!(decode_status(&bytes).is_err());
+        }
+    }
+
     const BAD_HUFFMAN: [&[u8]; 5] = [b"\xff\xff\xff\xff", b"\x18", b"\x1f\xff", b"\xff", b"\xfe"];
 
     #[test]
-    fn ignored_static_name_values_reject_invalid_huffman() {
+    fn status_skips_later_static_name_values() {
         for bad in BAD_HUFFMAN {
             let mut bytes = vec![0, 0, 0xd9, 0x56]; // server: literal
             encode_str(&mut bytes, 7, 0x80, bad);
-            assert!(decode_response(&bytes).is_err(), "{bad:?}");
+            assert_eq!(decode_status(&bytes).unwrap(), Some(200), "{bad:?}");
         }
     }
 
     #[test]
-    fn ignored_literal_names_reject_invalid_huffman() {
+    fn status_skips_later_literal_names() {
         for bad in BAD_HUFFMAN {
             let mut bytes = vec![0, 0, 0xd9];
             encode_str(&mut bytes, 3, 0x28, bad);
             encode_str(&mut bytes, 7, 0, b"opaque");
-            assert!(decode_response(&bytes).is_err(), "{bad:?}");
+            assert_eq!(decode_status(&bytes).unwrap(), Some(200), "{bad:?}");
         }
     }
 
     #[test]
-    fn ignored_literal_values_reject_invalid_huffman() {
+    fn status_skips_later_literal_values() {
         for bad in BAD_HUFFMAN {
             for (name, mask) in [(b"x".as_slice(), 0x20), (b"\xf3".as_slice(), 0x28)] {
                 let mut bytes = vec![0, 0, 0xd9];
                 encode_str(&mut bytes, 3, mask, name);
                 encode_str(&mut bytes, 7, 0x80, bad);
-                assert!(decode_response(&bytes).is_err(), "{name:?} {bad:?}");
+                assert_eq!(
+                    decode_status(&bytes).unwrap(),
+                    Some(200),
+                    "{name:?} {bad:?}"
+                );
             }
         }
     }
 
     #[test]
-    fn ignored_valid_huffman_and_raw_octets_keep_metadata() {
+    fn ignored_valid_huffman_and_raw_octets_keep_status() {
         // Empty, 3-bit padding, byte-aligned, 6-bit padding, and RFC example.
         for valid in [
             b"".as_slice(),
@@ -377,14 +358,14 @@ mod tests {
                     bytes.push(0x56);
                 }
                 encode_str(&mut bytes, 7, 0x80, valid);
-                assert_eq!(decode_response(&bytes).unwrap(), (Some(200), Some(13)));
+                assert_eq!(decode_status(&bytes).unwrap(), Some(200));
             }
         }
         // Huffman validation must not reinterpret uncompressed octets.
         for raw in BAD_HUFFMAN {
             let mut bytes = vec![0, 0, 0xd9, 0x56];
             encode_str(&mut bytes, 7, 0, raw);
-            assert_eq!(decode_response(&bytes).unwrap(), (Some(200), None));
+            assert_eq!(decode_status(&bytes).unwrap(), Some(200));
         }
     }
 
@@ -395,11 +376,8 @@ mod tests {
     }
 
     #[test]
-    fn content_length_in_all_field_representations() {
-        assert_eq!(
-            decode_response(b"\0\0\xd9\xc4").unwrap(),
-            (Some(200), Some(0))
-        );
+    fn content_length_after_status_is_ignored_in_all_representations() {
+        assert_eq!(decode_status(b"\0\0\xd9\xc4").unwrap(), Some(200));
         for name in [
             b"content-length".as_slice(),
             b"\x21\xea\x49\x6a\x4a\xd4\x16\xa9\x93\x3f",
@@ -420,20 +398,17 @@ mod tests {
                     value.len() as u64,
                 );
                 body.extend(value);
-                assert_eq!(
-                    decode_response(&section(&body)).unwrap(),
-                    (Some(200), Some(13))
-                );
+                assert_eq!(decode_status(&section(&body)).unwrap(), Some(200));
             }
         }
         assert_eq!(
-            decode_response(b"\0\0\xd9\x54\x82\x0b\x3f").unwrap(),
-            (Some(200), Some(13))
+            decode_status(b"\0\0\xd9\x54\x82\x0b\x3f").unwrap(),
+            Some(200)
         );
     }
 
     #[test]
-    fn status_does_not_hide_bad_lengths_or_truncated_fields() {
+    fn status_ignores_bad_lengths_and_later_field_errors() {
         for tail in [
             b"\xd9".as_slice(), // duplicate :status
             b"\x54\x00",        // empty length
@@ -453,7 +428,7 @@ mod tests {
         ] {
             let mut bytes = vec![0, 0, 0xd9];
             bytes.extend(tail);
-            assert!(decode_response(&bytes).is_err(), "{bytes:?}");
+            assert_eq!(decode_status(&bytes).unwrap(), Some(200), "{bytes:?}");
         }
     }
 
@@ -482,16 +457,16 @@ mod tests {
             for value in [(1u64 << bits) - 1, 1337, 1 << 40, (1 << 63) - 1] {
                 let mut encoded = Vec::new();
                 encode_int(&mut encoded, bits, 0, value);
-                let mut pos = 0;
-                assert_eq!(decode_int(&encoded, &mut pos, bits).unwrap(), value);
+                let (decoded, pos) = decode_int(&encoded, 0, bits).unwrap();
+                assert_eq!(decoded, value);
                 assert_eq!(pos, encoded.len());
                 for end in 0..encoded.len() {
-                    assert!(decode_int(&encoded[..end], &mut 0, bits).is_err());
+                    assert!(decode_int(&encoded[..end], 0, bits).is_err());
                 }
             }
             let mut too_long = vec![((1u16 << bits) - 1) as u8];
             too_long.extend([0x80; 9]);
-            assert!(decode_int(&too_long, &mut 0, bits).is_err());
+            assert!(decode_int(&too_long, 0, bits).is_err());
         }
     }
 
@@ -501,8 +476,8 @@ mod tests {
             for bits in [3u8, 4, 5, 6, 7, 8] {
                 let mut out = Vec::new();
                 encode_int(&mut out, bits, 0, value);
-                let mut pos = 0;
-                assert_eq!(decode_int(&out, &mut pos, bits).unwrap(), value);
+                let (decoded, pos) = decode_int(&out, 0, bits).unwrap();
+                assert_eq!(decoded, value);
                 assert_eq!(pos, out.len(), "value {value} bits {bits}");
             }
         }

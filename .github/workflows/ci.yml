@@ -145,7 +145,7 @@ jobs:
           path: ${{ runner.temp }}/h3-finalization.json
           if-no-files-found: ignore
 
-      - name: HTTP/3 ignored QPACK Huffman validation and exact samples (aioquic)
+      - name: HTTP/3 QPACK fields before/after status and exact samples (aioquic)
         timeout-minutes: 3
         run: |
           "$RUNNER_TEMP/h3-status-venv/bin/python" -m unittest discover -s benchmarks -p 'test_h3_qpack_huffman.py' -v
