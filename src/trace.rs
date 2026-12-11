@@ -379,6 +379,10 @@ impl<P: Pacer> Pacer for Traced<P> {
         self.end(conn, stream, outcome, 0, Instant::now());
     }
     fn trace_clear(&mut self, conn: usize, outcome: Outcome) {
+        // Successful completions already removed their records in `end`.
+        if self.active[conn].is_empty() {
+            return;
+        }
         let now = self.ns(Instant::now());
         for (_, mut record) in self.active[conn].drain() {
             record.observed = now;
@@ -529,6 +533,33 @@ mod tests {
         assert_eq!((rows[0].id, rows[1].id), (0, 1));
         assert_eq!(rows[0].outcome, Outcome::Rejected);
         assert_eq!(rows[1].outcome, Outcome::Success);
+    }
+
+    #[test]
+    fn clearing_empty_connections_preserves_completed_and_pending_records() {
+        let slot = Arc::new(Mutex::new(None));
+        let epoch = Instant::now();
+        let mut stats = Stats::default();
+        {
+            let mut pace = Traced::new(rate::Unlimited, epoch, slot.clone(), 1);
+            pace.trace_clear(0, Outcome::Timeout);
+            pace.claim(0, 7);
+            pace.record(&mut stats, 200, Instant::now(), 0, 7);
+            pace.clear(0);
+            pace.claim(0, 9);
+            pace.trace_clear(0, Outcome::Timeout);
+            pace.clear(0);
+            pace.finish(&mut stats);
+        }
+        let data = slot.lock().unwrap().take().unwrap();
+        let rows = &data.chunks[0];
+        assert_eq!(rows.len(), 2);
+        assert_eq!((rows[0].id, rows[1].id), (0, 1));
+        assert_eq!(rows[0].outcome, Outcome::Success);
+        assert_eq!(rows[0].status, 200);
+        assert_eq!(rows[1].outcome, Outcome::Timeout);
+        assert_ne!(rows[1].end, MISSING);
+        assert_eq!(stats.completed, 1);
     }
 
     #[test]

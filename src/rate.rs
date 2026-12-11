@@ -187,9 +187,14 @@ impl Pacer for FixedRate {
         Budget::Requests(self.total)
     }
     fn ready(&self) -> bool {
-        self.next < self.total
-            && !self.expired()
-            && self.config.epoch.elapsed() >= self.offset(self.next)
+        if self.next >= self.total {
+            return false;
+        }
+        // Admission and expiry are one decision at this instant, not two
+        // clock reads. Keep a fresh timestamp for each readiness check.
+        let now = Instant::now();
+        self.deadline.is_none_or(|end| now < end)
+            && now.saturating_duration_since(self.config.epoch) >= self.offset(self.next)
     }
     fn arrivals_finished(&self) -> bool {
         match self.config.budget {

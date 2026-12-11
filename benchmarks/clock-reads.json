@@ -1,0 +1,1675 @@
+{
+  "baseline_commit": "d5337dd",
+  "binaries": {
+    "base": "cbc12e98ab303a781bcfb2815e4105768039ee8085f855b8920487652ccb05e6",
+    "candidate": "77fa9b197a456bc4614b5149125c1c211f236443310674ab7612a1f2d8b9edff"
+  },
+  "summary": {
+    "WSL": {
+      "plain": {
+        "rps": [
+          1.7752307032910197,
+          -2.51386193098303,
+          5.760565155306163,
+          4.851667266182447,
+          0.8173504544362054
+        ],
+        "user_per_request": [
+          -12.09454896285579,
+          -22.499292509306212,
+          32.94597781870709,
+          -3.1143998053499433,
+          12.724484135185365
+        ],
+        "hardware": {
+          "instructions:u": [
+            -0.5993372105782657,
+            -0.39305620482458226,
+            0.453289973833515
+          ],
+          "cycles:u": [
+            -1.6728095722673308,
+            -3.0394538450261077,
+            5.727846370794576
+          ]
+        }
+      },
+      "trace": {
+        "rps": [
+          3.6808512569387775,
+          -0.8050072711317746,
+          2.837743160275763,
+          6.842580496696482,
+          3.6635118886478413
+        ],
+        "user_per_request": [
+          -3.2377782888476814,
+          5.551692735573788,
+          -18.855820629808917,
+          -8.756434492482779,
+          -11.283902930556899
+        ],
+        "hardware": {
+          "instructions:u": [
+            -1.9878748885836184,
+            -1.829601785427093,
+            -1.94092335366155
+          ],
+          "cycles:u": [
+            -12.150271999476537,
+            -14.020669287245347,
+            -15.59690717553387
+          ]
+        }
+      },
+      "rate": {
+        "rps": [
+          6.503581063694863,
+          3.3772306718912626,
+          -0.3041264174299285,
+          -1.6907120456216673,
+          7.540892178758485
+        ],
+        "user_per_request": [
+          -30.8149710771503,
+          -23.048709209135964,
+          -31.176489818841258,
+          -44.57879259177928,
+          -26.992844837487862
+        ],
+        "hardware": {
+          "instructions:u": [
+            -2.013002085057858,
+            0.7005040438116117,
+            0.10572689891890086
+          ],
+          "cycles:u": [
+            -6.953404214236214,
+            -6.603598417968481,
+            -1.7433093441563297
+          ]
+        }
+      }
+    },
+    "Native": {
+      "plain": {
+        "rps": [
+          -0.3080280775511923,
+          0.49282291567100955,
+          -0.46604989815020037,
+          -0.8655570426782444,
+          0.15132945843108203
+        ],
+        "user_per_request": [
+          -5.797848069591827,
+          -4.714762434450915,
+          -7.086940373132267,
+          -17.35806257922463,
+          17.22710812209012
+        ],
+        "hardware": {
+          "instructions:u": [
+            1.3406042163287335,
+            -0.011257343079396076,
+            -0.18877745061386397
+          ],
+          "cycles:u": [
+            0.032717832638895494,
+            -4.476978146773291,
+            -0.7328228063797071
+          ]
+        }
+      },
+      "trace": {
+        "rps": [
+          2.845828865957545,
+          -0.796675892590748,
+          0.9598033971953246,
+          0.27612065042545986,
+          0.940858009255896
+        ],
+        "user_per_request": [
+          -5.0495687918111205,
+          -2.642630784624167,
+          7.453460989738159,
+          0.5589661839025428,
+          -1.3459291468358558
+        ],
+        "hardware": {
+          "instructions:u": [
+            -0.8180930104534578,
+            -2.2298191639507747,
+            -1.4878089237687186
+          ],
+          "cycles:u": [
+            -2.7045849150512558,
+            -4.584503273710617,
+            -2.7188351052524706
+          ]
+        }
+      },
+      "rate": {
+        "rps": [
+          -1.4026721380323348,
+          0.05145292085553255,
+          -1.484384375386405,
+          0.7432498414445821,
+          -0.45942519492352396
+        ],
+        "user_per_request": [
+          -8.114035078487413,
+          5.295005852219115,
+          -11.406223605660504,
+          -15.167693636000813,
+          5.884676802412714
+        ],
+        "hardware": {
+          "instructions:u": [
+            -1.0465415580042992,
+            -0.8315115705008647,
+            -0.5813226124540716
+          ],
+          "cycles:u": [
+            -5.41260836920876,
+            -0.8372218488101324,
+            -4.5904347684089135
+          ]
+        }
+      }
+    }
+  },
+  "runs": {
+    "wsl": {
+      "network": [
+        {
+          "mode": "plain",
+          "rep": 0,
+          "variant": "base",
+          "rps": 142265.9426279006,
+          "user": 0.10365,
+          "system": 3.2809160000000004,
+          "reported_duration": 3.514544597,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "plain",
+          "rep": 0,
+          "variant": "candidate",
+          "rps": 144791.4913217575,
+          "user": 0.09111399999999997,
+          "system": 3.2642610000000003,
+          "reported_duration": 3.453241592,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "plain",
+          "rep": 1,
+          "variant": "candidate",
+          "rps": 146843.28255398056,
+          "user": 0.07120300000000002,
+          "system": 3.140870999999999,
+          "reported_duration": 3.404990622,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "plain",
+          "rep": 1,
+          "variant": "base",
+          "rps": 150629.91053150588,
+          "user": 0.09187400000000001,
+          "system": 3.1516790000000015,
+          "reported_duration": 3.319393859,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "plain",
+          "rep": 2,
+          "variant": "base",
+          "rps": 142226.98025454214,
+          "user": 0.07546899999999995,
+          "system": 3.2888329999999986,
+          "reported_duration": 3.515507389,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "plain",
+          "rep": 2,
+          "variant": "candidate",
+          "rps": 150420.0581205295,
+          "user": 0.100333,
+          "system": 3.062159000000001,
+          "reported_duration": 3.324024776,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "plain",
+          "rep": 3,
+          "variant": "candidate",
+          "rps": 144627.63557026553,
+          "user": 0.067693,
+          "system": 3.217434000000001,
+          "reported_duration": 3.457153939,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "plain",
+          "rep": 3,
+          "variant": "base",
+          "rps": 137935.46573094116,
+          "user": 0.06986899999999996,
+          "system": 3.4235669999999985,
+          "reported_duration": 3.624883545,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "plain",
+          "rep": 4,
+          "variant": "base",
+          "rps": 144527.22050544134,
+          "user": 0.09193300000000004,
+          "system": 3.1217159999999993,
+          "reported_duration": 3.459555911,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "plain",
+          "rep": 4,
+          "variant": "candidate",
+          "rps": 145708.51439902658,
+          "user": 0.10363100000000003,
+          "system": 3.158504000000004,
+          "reported_duration": 3.431508461,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "trace",
+          "rep": 0,
+          "variant": "base",
+          "rps": 135107.79253130133,
+          "user": 0.44351399999999996,
+          "system": 3.417436000000002,
+          "reported_duration": 3.7007487919999997,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "trace",
+          "rep": 0,
+          "variant": "candidate",
+          "rps": 140080.90941091196,
+          "user": 0.42915400000000004,
+          "system": 3.2583879999999965,
+          "reported_duration": 3.569365748,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "trace",
+          "rep": 1,
+          "variant": "candidate",
+          "rps": 142508.08839071364,
+          "user": 0.34308099999999997,
+          "system": 3.303156999999999,
+          "reported_duration": 3.508572781,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "trace",
+          "rep": 1,
+          "variant": "base",
+          "rps": 143664.5988575593,
+          "user": 0.3250360000000003,
+          "system": 3.297924000000002,
+          "reported_duration": 3.480328515,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "trace",
+          "rep": 2,
+          "variant": "base",
+          "rps": 141560.5204831533,
+          "user": 0.4291459999999998,
+          "system": 3.214623000000003,
+          "reported_duration": 3.53205822,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "trace",
+          "rep": 2,
+          "variant": "candidate",
+          "rps": 145577.64447081473,
+          "user": 0.34822700000000006,
+          "system": 3.232966999999995,
+          "reported_duration": 3.434593284,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "trace",
+          "rep": 3,
+          "variant": "candidate",
+          "rps": 142468.6388978176,
+          "user": 0.3798569999999999,
+          "system": 3.2762710000000013,
+          "reported_duration": 3.509544303,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "trace",
+          "rep": 3,
+          "variant": "base",
+          "rps": 133344.4383648359,
+          "user": 0.4163109999999999,
+          "system": 3.414549000000001,
+          "reported_duration": 3.749687697,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "trace",
+          "rep": 4,
+          "variant": "base",
+          "rps": 139115.47309977058,
+          "user": 0.4168150000000006,
+          "system": 3.314284000000008,
+          "reported_duration": 3.594136503,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "trace",
+          "rep": 4,
+          "variant": "candidate",
+          "rps": 144211.98499572938,
+          "user": 0.36978199999999983,
+          "system": 3.2476549999999946,
+          "reported_duration": 3.467118215,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "rate",
+          "rep": 0,
+          "variant": "base",
+          "rps": 137091.50528625492,
+          "user": 0.13333200000000023,
+          "system": 2.760754999999989,
+          "reported_duration": 3.000433901,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 411334,
+            "total": 411334
+          }
+        },
+        {
+          "mode": "rate",
+          "rep": 0,
+          "variant": "candidate",
+          "rps": 146007.36246398604,
+          "user": 0.09824900000000003,
+          "system": 2.8295690000000064,
+          "reported_duration": 3.000554168,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 438103,
+            "total": 438103
+          }
+        },
+        {
+          "mode": "rate",
+          "rep": 1,
+          "variant": "candidate",
+          "rps": 145389.4832438772,
+          "user": 0.11549099999999957,
+          "system": 2.6642750000000035,
+          "reported_duration": 3.000382079,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 436224,
+            "total": 436224
+          }
+        },
+        {
+          "mode": "rate",
+          "rep": 1,
+          "variant": "base",
+          "rps": 140639.7543239754,
+          "user": 0.14518499999999968,
+          "system": 2.6536490000000015,
+          "reported_duration": 3.000481635,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 421987,
+            "total": 421987
+          }
+        },
+        {
+          "mode": "rate",
+          "rep": 2,
+          "variant": "base",
+          "rps": 144977.58114571642,
+          "user": 0.18329200000000068,
+          "system": 2.701570999999987,
+          "reported_duration": 3.000429422,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 434995,
+            "total": 434995
+          }
+        },
+        {
+          "mode": "rate",
+          "rep": 2,
+          "variant": "candidate",
+          "rps": 144536.6660221014,
+          "user": 0.12576199999999993,
+          "system": 2.7588910000000055,
+          "reported_duration": 3.000373621,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 433664,
+            "total": 433664
+          }
+        },
+        {
+          "mode": "rate",
+          "rep": 3,
+          "variant": "candidate",
+          "rps": 140449.368881995,
+          "user": 0.07575099999999946,
+          "system": 2.758950999999996,
+          "reported_duration": 3.000647161,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 421439,
+            "total": 421439
+          }
+        },
+        {
+          "mode": "rate",
+          "rep": 3,
+          "variant": "base",
+          "rps": 142864.80128629587,
+          "user": 0.13902200000000065,
+          "system": 2.8042760000000015,
+          "reported_duration": 3.000410151,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 428653,
+            "total": 428653
+          }
+        },
+        {
+          "mode": "rate",
+          "rep": 4,
+          "variant": "base",
+          "rps": 143467.52235002787,
+          "user": 0.1373369999999996,
+          "system": 2.796682000000004,
+          "reported_duration": 3.00039335,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 430459,
+            "total": 430459
+          }
+        },
+        {
+          "mode": "rate",
+          "rep": 4,
+          "variant": "candidate",
+          "rps": 154286.2535219797,
+          "user": 0.10782899999999973,
+          "system": 2.767606999999998,
+          "reported_duration": 3.000455254,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 462929,
+            "total": 462929
+          }
+        }
+      ],
+      "perf": [
+        {
+          "mode": "plain",
+          "rep": 0,
+          "variant": "base",
+          "rps": 137506.4754068126,
+          "user": 0.07540899999999999,
+          "system": 3.430782,
+          "reported_duration": 3.636192394,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "plain",
+          "rep": 0,
+          "variant": "candidate",
+          "rps": 146487.4333972508,
+          "user": 0.09839300000000001,
+          "system": 3.241618,
+          "reported_duration": 3.413262069,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "plain",
+          "rep": 1,
+          "variant": "candidate",
+          "rps": 144320.28691390282,
+          "user": 0.11210599999999998,
+          "system": 3.1800059999999997,
+          "reported_duration": 3.464516394,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "plain",
+          "rep": 1,
+          "variant": "base",
+          "rps": 137674.9741086998,
+          "user": 0.051049999999999984,
+          "system": 3.3779389999999996,
+          "reported_duration": 3.631742103,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "plain",
+          "rep": 2,
+          "variant": "base",
+          "rps": 145542.74130731882,
+          "user": 0.05141899999999999,
+          "system": 3.323626000000001,
+          "reported_duration": 3.435416947,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "plain",
+          "rep": 2,
+          "variant": "candidate",
+          "rps": 144697.0684871393,
+          "user": 0.09009100000000003,
+          "system": 3.1202569999999987,
+          "reported_duration": 3.455495023,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "trace",
+          "rep": 0,
+          "variant": "base",
+          "rps": 137981.83836791888,
+          "user": 0.45649399999999996,
+          "system": 3.352708,
+          "reported_duration": 3.623665302,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "trace",
+          "rep": 0,
+          "variant": "candidate",
+          "rps": 144912.9953259029,
+          "user": 0.3771359999999999,
+          "system": 3.217887000000001,
+          "reported_duration": 3.450346181,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "trace",
+          "rep": 1,
+          "variant": "candidate",
+          "rps": 141460.1665224096,
+          "user": 0.36114000000000024,
+          "system": 3.254493,
+          "reported_duration": 3.534563915,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "trace",
+          "rep": 1,
+          "variant": "base",
+          "rps": 144825.17581257867,
+          "user": 0.381688,
+          "system": 3.228845999999997,
+          "reported_duration": 3.4524384120000002,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "trace",
+          "rep": 2,
+          "variant": "base",
+          "rps": 145028.56275036058,
+          "user": 0.4038039999999996,
+          "system": 3.219639000000001,
+          "reported_duration": 3.447596739,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "trace",
+          "rep": 2,
+          "variant": "candidate",
+          "rps": 140701.04364219637,
+          "user": 0.39535100000000023,
+          "system": 3.3175600000000003,
+          "reported_duration": 3.553633911,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "rate",
+          "rep": 0,
+          "variant": "base",
+          "rps": 152335.34397386923,
+          "user": 0.10666799999999999,
+          "system": 2.865358999999998,
+          "reported_duration": 3.000643108,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 457104,
+            "total": 457104
+          }
+        },
+        {
+          "mode": "rate",
+          "rep": 0,
+          "variant": "candidate",
+          "rps": 159820.38836806625,
+          "user": 0.11949799999999966,
+          "system": 2.8730100000000007,
+          "reported_duration": 3.000537071,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 479547,
+            "total": 479547
+          }
+        },
+        {
+          "mode": "rate",
+          "rep": 1,
+          "variant": "candidate",
+          "rps": 158000.35428692205,
+          "user": 0.1582530000000002,
+          "system": 2.8056180000000026,
+          "reported_duration": 3.001132511,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 474180,
+            "total": 474180
+          }
+        },
+        {
+          "mode": "rate",
+          "rep": 1,
+          "variant": "base",
+          "rps": 155524.60089006682,
+          "user": 0.10545900000000019,
+          "system": 2.845124999999996,
+          "reported_duration": 3.000682833,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 466680,
+            "total": 466680
+          }
+        },
+        {
+          "mode": "rate",
+          "rep": 2,
+          "variant": "base",
+          "rps": 160542.50817427807,
+          "user": 0.12990999999999975,
+          "system": 2.8176600000000036,
+          "reported_duration": 3.000557332,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 481717,
+            "total": 481717
+          }
+        },
+        {
+          "mode": "rate",
+          "rep": 2,
+          "variant": "candidate",
+          "rps": 152132.0459022285,
+          "user": 0.10918200000000011,
+          "system": 2.8201150000000013,
+          "reported_duration": 3.000669565,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 456498,
+            "total": 456498
+          }
+        }
+      ],
+      "counters": {
+        "plain-0-base": "# started on Fri Dec 11 17:52:44 2026\n\n569229966,,instructions:u,3501815610,100.00,1.79,insn per cycle\n317249978,,cycles:u,3501815610,100.00,,\n",
+        "plain-0-candidate": "# started on Fri Dec 11 17:52:48 2026\n\n565818359,,instructions:u,3346298425,100.00,1.81,insn per cycle\n311942990,,cycles:u,3346298425,100.00,,\n",
+        "plain-1-base": "# started on Fri Dec 11 17:52:55 2026\n\n572194758,,instructions:u,3447164329,100.00,1.73,insn per cycle\n330419329,,cycles:u,3447164329,100.00,,\n",
+        "plain-1-candidate": "# started on Fri Dec 11 17:52:51 2026\n\n569945711,,instructions:u,3304570434,100.00,1.78,insn per cycle\n320376386,,cycles:u,3304570434,100.00,,\n",
+        "plain-2-base": "# started on Fri Dec 11 17:52:58 2026\n\n567530532,,instructions:u,3383518090,100.00,1.86,insn per cycle\n305854345,,cycles:u,3383518090,100.00,,\n",
+        "plain-2-candidate": "# started on Fri Dec 11 17:53:02 2026\n\n570103091,,instructions:u,3226092509,100.00,1.76,insn per cycle\n323373212,,cycles:u,3226092509,100.00,,\n",
+        "rate-0-base": "# started on Fri Dec 11 17:53:31 2026\n\n858822647,,instructions:u,2980180833,100.00,1.81,insn per cycle\n475036880,,cycles:u,2980180833,100.00,,\n",
+        "rate-0-candidate": "# started on Fri Dec 11 17:53:34 2026\n\n882852390,,instructions:u,2994930687,100.00,1.90,insn per cycle\n463707343,,cycles:u,2994930687,100.00,,\n",
+        "rate-1-base": "# started on Fri Dec 11 17:53:40 2026\n\n857980629,,instructions:u,2962258571,100.00,1.81,insn per cycle\n473238484,,cycles:u,2962258571,100.00,,\n",
+        "rate-1-candidate": "# started on Fri Dec 11 17:53:37 2026\n\n877875988,,instructions:u,2968799820,100.00,1.95,insn per cycle\n449090886,,cycles:u,2968799820,100.00,,\n",
+        "rate-2-base": "# started on Fri Dec 11 17:53:43 2026\n\n894371054,,instructions:u,2961115236,100.00,1.80,insn per cycle\n497198214,,cycles:u,2961115236,100.00,,\n",
+        "rate-2-candidate": "# started on Fri Dec 11 17:53:46 2026\n\n848444746,,instructions:u,2934600894,100.00,1.83,insn per cycle\n462954808,,cycles:u,2934600894,100.00,,\n",
+        "trace-0-base": "# started on Fri Dec 11 17:53:07 2026\n\n2931973553,,instructions:u,3819973326,100.00,1.92,insn per cycle\n1525843010,,cycles:u,3819973326,100.00,,\n",
+        "trace-0-candidate": "# started on Fri Dec 11 17:53:11 2026\n\n2873689587,,instructions:u,3603822815,100.00,2.14,insn per cycle\n1340448934,,cycles:u,3603822815,100.00,,\n",
+        "trace-1-base": "# started on Fri Dec 11 17:53:18 2026\n\n2926360885,,instructions:u,3624033226,100.00,1.91,insn per cycle\n1532922235,,cycles:u,3624033226,100.00,,\n",
+        "trace-1-candidate": "# started on Fri Dec 11 17:53:14 2026\n\n2872820134,,instructions:u,3622577523,100.00,2.18,insn per cycle\n1317996278,,cycles:u,3622577523,100.00,,\n",
+        "trace-2-base": "# started on Fri Dec 11 17:53:22 2026\n\n2923989033,,instructions:u,3632946281,100.00,1.90,insn per cycle\n1539559730,,cycles:u,3632946281,100.00,,\n",
+        "trace-2-candidate": "# started on Fri Dec 11 17:53:25 2026\n\n2867236647,,instructions:u,3719832344,100.00,2.21,insn per cycle\n1299436028,,cycles:u,3719832344,100.00,,\n"
+      }
+    },
+    "native": {
+      "network": [
+        {
+          "mode": "plain",
+          "rep": 0,
+          "variant": "base",
+          "rps": 369114.7407264349,
+          "user": 0.067939,
+          "system": 1.311814,
+          "reported_duration": 1.3545923389999999,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "plain",
+          "rep": 0,
+          "variant": "candidate",
+          "rps": 367977.7636866172,
+          "user": 0.064,
+          "system": 1.316996,
+          "reported_duration": 1.358777756,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "plain",
+          "rep": 1,
+          "variant": "candidate",
+          "rps": 365790.68695608794,
+          "user": 0.059963000000000016,
+          "system": 1.332195,
+          "reported_duration": 1.366901941,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "plain",
+          "rep": 1,
+          "variant": "base",
+          "rps": 363996.82717943226,
+          "user": 0.06292999999999999,
+          "system": 1.3355069999999998,
+          "reported_duration": 1.373638347,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "plain",
+          "rep": 2,
+          "variant": "base",
+          "rps": 366515.2435815594,
+          "user": 0.07000200000000001,
+          "system": 1.3150329999999997,
+          "reported_duration": 1.36419974,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "plain",
+          "rep": 2,
+          "variant": "candidate",
+          "rps": 364807.0996621426,
+          "user": 0.06504099999999996,
+          "system": 1.3268379999999995,
+          "reported_duration": 1.3705873610000001,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "plain",
+          "rep": 3,
+          "variant": "candidate",
+          "rps": 366080.7966705356,
+          "user": 0.06193600000000005,
+          "system": 1.3286390000000008,
+          "reported_duration": 1.365818706,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "plain",
+          "rep": 3,
+          "variant": "base",
+          "rps": 369277.10062196705,
+          "user": 0.07494499999999993,
+          "system": 1.3000450000000008,
+          "reported_duration": 1.353996766,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "plain",
+          "rep": 4,
+          "variant": "base",
+          "rps": 369668.2750238337,
+          "user": 0.057989999999999986,
+          "system": 1.3197719999999986,
+          "reported_duration": 1.352563998,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "plain",
+          "rep": 4,
+          "variant": "candidate",
+          "rps": 370227.6920224188,
+          "user": 0.06798000000000004,
+          "system": 1.3096150000000009,
+          "reported_duration": 1.350520263,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "trace",
+          "rep": 0,
+          "variant": "base",
+          "rps": 347235.0330247219,
+          "user": 0.29776800000000014,
+          "system": 1.3179729999999985,
+          "reported_duration": 1.439946873,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "trace",
+          "rep": 0,
+          "variant": "candidate",
+          "rps": 357116.7478272567,
+          "user": 0.282732,
+          "system": 1.3057630000000007,
+          "reported_duration": 1.400102356,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "trace",
+          "rep": 1,
+          "variant": "candidate",
+          "rps": 353993.4677811946,
+          "user": 0.2909339999999998,
+          "system": 1.2937089999999998,
+          "reported_duration": 1.412455442,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "trace",
+          "rep": 1,
+          "variant": "base",
+          "rps": 356836.2965316761,
+          "user": 0.29883100000000007,
+          "system": 1.2812720000000013,
+          "reported_duration": 1.40120275,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "trace",
+          "rep": 2,
+          "variant": "base",
+          "rps": 354150.5721758639,
+          "user": 0.29088500000000006,
+          "system": 1.3094839999999976,
+          "reported_duration": 1.411828864,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "trace",
+          "rep": 2,
+          "variant": "candidate",
+          "rps": 357549.72139879456,
+          "user": 0.3125659999999999,
+          "system": 1.2662410000000008,
+          "reported_duration": 1.398406907,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "trace",
+          "rep": 3,
+          "variant": "candidate",
+          "rps": 352310.016805822,
+          "user": 0.296478,
+          "system": 1.2987129999999993,
+          "reported_duration": 1.41920461,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "trace",
+          "rep": 3,
+          "variant": "base",
+          "rps": 351339.8948030876,
+          "user": 0.29483000000000015,
+          "system": 1.2998440000000002,
+          "reported_duration": 1.4231233269999999,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "trace",
+          "rep": 4,
+          "variant": "base",
+          "rps": 353699.9046274381,
+          "user": 0.2918430000000001,
+          "system": 1.2992980000000003,
+          "reported_duration": 1.413627749,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "trace",
+          "rep": 4,
+          "variant": "candidate",
+          "rps": 357027.71850885585,
+          "user": 0.2879149999999999,
+          "system": 1.2906210000000016,
+          "reported_duration": 1.400451489,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "rate",
+          "rep": 0,
+          "variant": "base",
+          "rps": 366672.49970267783,
+          "user": 0.21286400000000016,
+          "system": 2.8182030000000005,
+          "reported_duration": 3.000238635,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1100105,
+            "total": 1100105
+          }
+        },
+        {
+          "mode": "rate",
+          "rep": 0,
+          "variant": "candidate",
+          "rps": 361529.2867115217,
+          "user": 0.19284699999999955,
+          "system": 2.834745999999999,
+          "reported_duration": 3.000213371,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1084665,
+            "total": 1084665
+          }
+        },
+        {
+          "mode": "rate",
+          "rep": 1,
+          "variant": "candidate",
+          "rps": 365534.4718915798,
+          "user": 0.21579200000000043,
+          "system": 2.8063009999999977,
+          "reported_duration": 3.000280642,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1096706,
+            "total": 1096706
+          }
+        },
+        {
+          "mode": "rate",
+          "rep": 1,
+          "variant": "base",
+          "rps": 365346.4904509996,
+          "user": 0.2048350000000001,
+          "system": 2.821722000000001,
+          "reported_duration": 3.000280634,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1096142,
+            "total": 1096142
+          }
+        },
+        {
+          "mode": "rate",
+          "rep": 2,
+          "variant": "base",
+          "rps": 366987.3021765492,
+          "user": 0.22688400000000009,
+          "system": 2.8045699999999982,
+          "reported_duration": 3.000215521,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1101041,
+            "total": 1101041
+          }
+        },
+        {
+          "mode": "rate",
+          "rep": 2,
+          "variant": "candidate",
+          "rps": 361539.80000338843,
+          "user": 0.19802300000000006,
+          "system": 2.8283340000000052,
+          "reported_duration": 3.000239531,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1084706,
+            "total": 1084706
+          }
+        },
+        {
+          "mode": "rate",
+          "rep": 3,
+          "variant": "candidate",
+          "rps": 358472.2791455584,
+          "user": 0.19391800000000003,
+          "system": 2.8327959999999948,
+          "reported_duration": 3.000229202,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1075499,
+            "total": 1075499
+          }
+        },
+        {
+          "mode": "rate",
+          "rep": 3,
+          "variant": "base",
+          "rps": 355827.5911386047,
+          "user": 0.22691899999999965,
+          "system": 2.800994000000003,
+          "reported_duration": 3.000436241,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1067638,
+            "total": 1067638
+          }
+        },
+        {
+          "mode": "rate",
+          "rep": 4,
+          "variant": "base",
+          "rps": 349866.6036646297,
+          "user": 0.2171120000000002,
+          "system": 2.808458999999999,
+          "reported_duration": 3.000317804,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1049711,
+            "total": 1049711
+          }
+        },
+        {
+          "mode": "rate",
+          "rep": 4,
+          "variant": "candidate",
+          "rps": 348259.22833877115,
+          "user": 0.22883099999999956,
+          "system": 2.797933999999998,
+          "reported_duration": 3.000302404,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1044883,
+            "total": 1044883
+          }
+        }
+      ],
+      "perf": [
+        {
+          "mode": "plain",
+          "rep": 0,
+          "variant": "base",
+          "rps": 365629.00635470013,
+          "user": 0.07154599999999998,
+          "system": 1.344862,
+          "reported_duration": 1.367506383,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "plain",
+          "rep": 0,
+          "variant": "candidate",
+          "rps": 363200.14599716075,
+          "user": 0.077519,
+          "system": 1.3426529999999999,
+          "reported_duration": 1.376651429,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "plain",
+          "rep": 1,
+          "variant": "candidate",
+          "rps": 367985.9213649972,
+          "user": 0.06843199999999999,
+          "system": 1.3382820000000004,
+          "reported_duration": 1.358747634,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "plain",
+          "rep": 1,
+          "variant": "base",
+          "rps": 369432.78007646656,
+          "user": 0.06690299999999999,
+          "system": 1.3348119999999994,
+          "reported_duration": 1.35342619,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "plain",
+          "rep": 2,
+          "variant": "base",
+          "rps": 367284.67523820756,
+          "user": 0.07704,
+          "system": 1.3288150000000005,
+          "reported_duration": 1.361341852,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "plain",
+          "rep": 2,
+          "variant": "candidate",
+          "rps": 362438.6662170388,
+          "user": 0.072606,
+          "system": 1.3545819999999997,
+          "reported_duration": 1.379543759,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "trace",
+          "rep": 0,
+          "variant": "base",
+          "rps": 349233.0418083743,
+          "user": 0.307524,
+          "system": 1.3285839999999993,
+          "reported_duration": 1.431708745,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "trace",
+          "rep": 0,
+          "variant": "candidate",
+          "rps": 350537.34075781796,
+          "user": 0.309299,
+          "system": 1.3195340000000009,
+          "reported_duration": 1.426381563,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "trace",
+          "rep": 1,
+          "variant": "candidate",
+          "rps": 348055.38487557584,
+          "user": 0.29589299999999996,
+          "system": 1.34652,
+          "reported_duration": 1.436552979,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "trace",
+          "rep": 1,
+          "variant": "base",
+          "rps": 343669.7143514593,
+          "user": 0.3100799999999999,
+          "system": 1.3556500000000007,
+          "reported_duration": 1.454885255,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "trace",
+          "rep": 2,
+          "variant": "base",
+          "rps": 343377.1985732092,
+          "user": 0.32926100000000025,
+          "system": 1.3369399999999985,
+          "reported_duration": 1.456124641,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "trace",
+          "rep": 2,
+          "variant": "candidate",
+          "rps": 336767.73015958106,
+          "user": 0.3053349999999999,
+          "system": 1.3827100000000012,
+          "reported_duration": 1.484702824,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 500000,
+            "total": 500000
+          }
+        },
+        {
+          "mode": "rate",
+          "rep": 0,
+          "variant": "base",
+          "rps": 345965.6998719546,
+          "user": 0.23017699999999985,
+          "system": 2.814508,
+          "reported_duration": 3.000256963,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1037986,
+            "total": 1037986
+          }
+        },
+        {
+          "mode": "rate",
+          "rep": 0,
+          "variant": "candidate",
+          "rps": 341430.3427435338,
+          "user": 0.21412200000000015,
+          "system": 2.838539000000001,
+          "reported_duration": 3.00024887,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1024376,
+            "total": 1024376
+          }
+        },
+        {
+          "mode": "rate",
+          "rep": 1,
+          "variant": "candidate",
+          "rps": 335688.70932453574,
+          "user": 0.20455500000000004,
+          "system": 2.8372519999999994,
+          "reported_duration": 3.000226019,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1007142,
+            "total": 1007142
+          }
+        },
+        {
+          "mode": "rate",
+          "rep": 1,
+          "variant": "base",
+          "rps": 337980.1096837437,
+          "user": 0.20913199999999987,
+          "system": 2.829160999999999,
+          "reported_duration": 3.000244603,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1014023,
+            "total": 1014023
+          }
+        },
+        {
+          "mode": "rate",
+          "rep": 2,
+          "variant": "base",
+          "rps": 335532.20273597096,
+          "user": 0.23636500000000016,
+          "system": 2.8048810000000017,
+          "reported_duration": 3.000302182,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1006698,
+            "total": 1006698
+          }
+        },
+        {
+          "mode": "rate",
+          "rep": 2,
+          "variant": "candidate",
+          "rps": 341879.739667947,
+          "user": 0.2060719999999998,
+          "system": 2.835771999999995,
+          "reported_duration": 3.00033281,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1025753,
+            "total": 1025753
+          }
+        }
+      ],
+      "counters": {
+        "plain-0-base": "# started on Fri Dec 11 17:51:01 2026\n\n598741217,,instructions:u,1392536583,100.00,,\n228853790,,cycles:u,1392536583,100.00,,\n",
+        "plain-0-candidate": "# started on Fri Dec 11 17:51:02 2026\n\n606767967,,instructions:u,1396516286,100.00,,\n228928666,,cycles:u,1396516286,100.00,,\n",
+        "plain-1-base": "# started on Fri Dec 11 17:51:05 2026\n\n609442206,,instructions:u,1378383201,100.00,,\n240440374,,cycles:u,1378383201,100.00,,\n",
+        "plain-1-candidate": "# started on Fri Dec 11 17:51:04 2026\n\n609373599,,instructions:u,1383162854,100.00,,\n229675911,,cycles:u,1383162854,100.00,,\n",
+        "plain-2-base": "# started on Fri Dec 11 17:51:06 2026\n\n607214472,,instructions:u,1382222286,100.00,,\n232977056,,cycles:u,1382222286,100.00,,\n",
+        "plain-2-candidate": "# started on Fri Dec 11 17:51:08 2026\n\n606068188,,instructions:u,1403910750,100.00,,\n231269747,,cycles:u,1403910750,100.00,,\n",
+        "rate-0-base": "# started on Fri Dec 11 17:51:20 2026\n\n1859223185,,instructions:u,3021502858,100.00,,\n740970441,,cycles:u,3021502858,100.00,,\n",
+        "rate-0-candidate": "# started on Fri Dec 11 17:51:23 2026\n\n1815642763,,instructions:u,3029014020,100.00,,\n691674925,,cycles:u,3029014020,100.00,,\n",
+        "rate-1-base": "# started on Fri Dec 11 17:51:30 2026\n\n1816768417,,instructions:u,3014489082,100.00,,\n702014956,,cycles:u,3014489082,100.00,,\n",
+        "rate-1-candidate": "# started on Fri Dec 11 17:51:27 2026\n\n1789435985,,instructions:u,3018126788,100.00,,\n691413654,,cycles:u,3018126788,100.00,,\n",
+        "rate-2-base": "# started on Fri Dec 11 17:51:33 2026\n\n1804383438,,instructions:u,3017478590,100.00,,\n712222205,,cycles:u,3017478590,100.00,,\n",
+        "rate-2-candidate": "# started on Fri Dec 11 17:51:36 2026\n\n1827849370,,instructions:u,3017299067,100.00,,\n692390366,,cycles:u,3017299067,100.00,,\n",
+        "trace-0-base": "# started on Fri Dec 11 17:51:10 2026\n\n2907412812,,instructions:u,1611035126,100.00,,\n1084096596,,cycles:u,1611035126,100.00,,\n",
+        "trace-0-candidate": "# started on Fri Dec 11 17:51:11 2026\n\n2883627471,,instructions:u,1605246769,100.00,,\n1054776283,,cycles:u,1605246769,100.00,,\n",
+        "trace-1-base": "# started on Fri Dec 11 17:51:15 2026\n\n2953346041,,instructions:u,1641772673,100.00,,\n1107212406,,cycles:u,1641772673,100.00,,\n",
+        "trace-1-candidate": "# started on Fri Dec 11 17:51:13 2026\n\n2887491765,,instructions:u,1618625953,100.00,,\n1056452217,,cycles:u,1618625953,100.00,,\n",
+        "trace-2-base": "# started on Fri Dec 11 17:51:16 2026\n\n2939547364,,instructions:u,1642264721,100.00,,\n1094910388,,cycles:u,1642264721,100.00,,\n",
+        "trace-2-candidate": "# started on Fri Dec 11 17:51:18 2026\n\n2895812516,,instructions:u,1664131748,100.00,,\n1065141580,,cycles:u,1664131748,100.00,,\n"
+      }
+    }
+  }
+}
