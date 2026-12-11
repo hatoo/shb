@@ -90,20 +90,26 @@ impl Stats {
     }
 
     /// `status_code` is three digits, which is what every decoder produces,
-    /// so it is always in the table
+    /// so it is always in the table. Convert inside the successful duration
+    /// branch so the compiler can fold the seconds/nanoseconds round trip.
     pub fn record_success(&mut self, status_code: u16, request_start: Instant) {
         self.completed += 1;
         self.status_counts[usize::from(status_code)] += 1;
-        self.latencies_ns
-            .push(request_start.elapsed().as_nanos() as u64);
+        self.latencies_ns.push(
+            Instant::now()
+                .checked_duration_since(request_start)
+                .map_or(0, |elapsed| elapsed.as_nanos() as u64),
+        );
     }
 
     /// Tracing supplies the completion clock it also writes to the trace.
     pub fn record_success_at(&mut self, status_code: u16, request_start: Instant, end: Instant) {
         self.completed += 1;
         self.status_counts[usize::from(status_code)] += 1;
-        self.latencies_ns
-            .push(end.saturating_duration_since(request_start).as_nanos() as u64);
+        self.latencies_ns.push(
+            end.checked_duration_since(request_start)
+                .map_or(0, |elapsed| elapsed.as_nanos() as u64),
+        );
     }
 
     pub fn merge(&mut self, other: Stats) {
@@ -483,6 +489,35 @@ mod tests {
         assert_eq!(stats.status_counts[404], 1);
         assert_eq!(stats.latencies_ns.len(), 3);
         assert!(stats.latencies_ns.iter().all(|ns| *ns >= 5_000_000));
+    }
+
+    #[test]
+    fn recorded_latency_matches_saturating_duration_at_boundaries() {
+        let start = Instant::now();
+        let mut stats = Stats::default();
+        for nanos in [
+            0,
+            1,
+            999_999_999,
+            1_000_000_000,
+            1_000_000_001,
+            u32::MAX as u64,
+            86_400_000_000_000,
+            31_536_000_000_000_000,
+        ] {
+            let end = start + Duration::from_nanos(nanos);
+            for (start, end) in [(start, end), (end, start)] {
+                let expected = end.saturating_duration_since(start).as_nanos() as u64;
+                stats.record_success_at(200, start, end);
+                assert_eq!(stats.latencies_ns.iter().last(), Some(&expected));
+            }
+        }
+        // The non-tracing path must retain the same backwards-clock policy.
+        stats.record_success(200, start + Duration::from_secs(3600));
+        assert_eq!(stats.latencies_ns.iter().last(), Some(&0));
+        assert_eq!(stats.completed, 17);
+        assert_eq!(stats.status_counts[200], 17);
+        assert_eq!(stats.latencies_ns.len(), 17);
     }
 
     /// Every three-digit status has a slot, so the table always sums to the

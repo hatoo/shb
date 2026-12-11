@@ -1,0 +1,1258 @@
+{
+  "baseline_commit": "eb3b9c1",
+  "benchmark_notes": "Measurements predate rebase onto master after #132; mapped variant only. Repeat inline-hint build has byte-identical executable .text.",
+  "binaries": {
+    "mapped": {
+      "base": "f70eee8afb3dc3844f60c92a2ca9ce1d06405b7c716f9d7273c405337df8d078",
+      "candidate": "f63cd76334092d6afea31e2882a92c9f49e429cf6154b2a0ea80d2f455a0206b"
+    },
+    "mapped repeat (inline hint)": {
+      "base": "f70eee8afb3dc3844f60c92a2ca9ce1d06405b7c716f9d7273c405337df8d078",
+      "candidate": "a15a0e98979be4251aa578aa7644df83189e7b0c3a60a88b266e4dd7b2a6f250"
+    }
+  },
+  "network": {
+    "initial": {
+      "wsl": [
+        {
+          "case": "hfast",
+          "rep": 0,
+          "variant": "base",
+          "rps": 151683.48366306972,
+          "user": 0.09131299999999999,
+          "system": 6.189477999999999,
+          "reported_duration": 6.592675589,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 0,
+          "variant": "candidate",
+          "rps": 157973.14956695138,
+          "user": 0.13925500000000002,
+          "system": 6.0038800000000005,
+          "reported_duration": 6.330189673,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 1,
+          "variant": "candidate",
+          "rps": 152745.82329426493,
+          "user": 0.13086099999999995,
+          "system": 6.178214999999998,
+          "reported_duration": 6.546823857,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 1,
+          "variant": "base",
+          "rps": 153394.05281679306,
+          "user": 0.11498399999999998,
+          "system": 6.022793,
+          "reported_duration": 6.519157566,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 2,
+          "variant": "base",
+          "rps": 158725.39485197456,
+          "user": 0.145706,
+          "system": 5.973936000000002,
+          "reported_duration": 6.300189084,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 2,
+          "variant": "candidate",
+          "rps": 152486.75511557815,
+          "user": 0.167257,
+          "system": 6.148664,
+          "reported_duration": 6.557946618,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 3,
+          "variant": "candidate",
+          "rps": 155786.51197796353,
+          "user": 0.11899300000000002,
+          "system": 6.096432,
+          "reported_duration": 6.419040951,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 3,
+          "variant": "base",
+          "rps": 155131.2431888377,
+          "user": 0.17950100000000002,
+          "system": 5.947468999999998,
+          "reported_duration": 6.446154749,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 4,
+          "variant": "base",
+          "rps": 152383.06066590373,
+          "user": 0.19111600000000006,
+          "system": 6.159505000000003,
+          "reported_duration": 6.562409205,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 4,
+          "variant": "candidate",
+          "rps": 158051.96744675128,
+          "user": 0.17282599999999992,
+          "system": 5.951965999999999,
+          "reported_duration": 6.327032913,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 0,
+          "variant": "base",
+          "rps": 948843.0176867839,
+          "user": 0.36931,
+          "system": 12.694497999999996,
+          "reported_duration": 1.053915117,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 0,
+          "variant": "candidate",
+          "rps": 909308.0543342151,
+          "user": 0.3293090000000003,
+          "system": 12.578026000000023,
+          "reported_duration": 1.099737317,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 1,
+          "variant": "candidate",
+          "rps": 956476.3783629488,
+          "user": 0.3478319999999999,
+          "system": 12.84179499999999,
+          "reported_duration": 1.045504126,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 1,
+          "variant": "base",
+          "rps": 945417.6229428048,
+          "user": 0.372023,
+          "system": 12.356751000000003,
+          "reported_duration": 1.057733615,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 2,
+          "variant": "base",
+          "rps": 966944.8790770354,
+          "user": 0.4022409999999996,
+          "system": 12.469474999999989,
+          "reported_duration": 1.034185114,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 2,
+          "variant": "candidate",
+          "rps": 939734.5948931966,
+          "user": 0.39503800000000044,
+          "system": 12.341949,
+          "reported_duration": 1.06413024,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 3,
+          "variant": "candidate",
+          "rps": 930504.462796176,
+          "user": 0.3768849999999997,
+          "system": 12.81008300000002,
+          "reported_duration": 1.074685872,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 3,
+          "variant": "base",
+          "rps": 916526.700208171,
+          "user": 0.3971170000000006,
+          "system": 12.727797999999979,
+          "reported_duration": 1.091075688,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 4,
+          "variant": "base",
+          "rps": 877712.7269767306,
+          "user": 0.3846089999999993,
+          "system": 13.188890000000015,
+          "reported_duration": 1.13932494,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 4,
+          "variant": "candidate",
+          "rps": 983856.3101078097,
+          "user": 0.4432850000000004,
+          "system": 12.178246000000001,
+          "reported_duration": 1.016408585,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        }
+      ],
+      "native": [
+        {
+          "case": "hfast",
+          "rep": 0,
+          "variant": "base",
+          "rps": 366062.5180508402,
+          "user": 0.10493999999999999,
+          "system": 2.652492,
+          "reported_duration": 2.731773811,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 0,
+          "variant": "candidate",
+          "rps": 365207.20468458615,
+          "user": 0.11291500000000002,
+          "system": 2.653996,
+          "reported_duration": 2.738171611,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 1,
+          "variant": "candidate",
+          "rps": 364595.36611977575,
+          "user": 0.10589499999999996,
+          "system": 2.6613560000000005,
+          "reported_duration": 2.7427666200000003,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 1,
+          "variant": "base",
+          "rps": 367462.338883184,
+          "user": 0.12195900000000004,
+          "system": 2.621134999999999,
+          "reported_duration": 2.721367319,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 2,
+          "variant": "base",
+          "rps": 368465.6168413583,
+          "user": 0.11890400000000001,
+          "system": 2.6238790000000005,
+          "reported_duration": 2.713957434,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 2,
+          "variant": "candidate",
+          "rps": 361387.16939920024,
+          "user": 0.10407899999999992,
+          "system": 2.6790199999999995,
+          "reported_duration": 2.7671153950000003,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 3,
+          "variant": "candidate",
+          "rps": 369827.7496449377,
+          "user": 0.12902900000000006,
+          "system": 2.596592000000001,
+          "reported_duration": 2.703961509,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 3,
+          "variant": "base",
+          "rps": 366870.2998487202,
+          "user": 0.12390199999999996,
+          "system": 2.6259279999999983,
+          "reported_duration": 2.725758941,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 4,
+          "variant": "base",
+          "rps": 369441.56526728405,
+          "user": 0.12397000000000014,
+          "system": 2.603354000000003,
+          "reported_duration": 2.706788012,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 4,
+          "variant": "candidate",
+          "rps": 366676.26763250056,
+          "user": 0.12378699999999987,
+          "system": 2.6225029999999983,
+          "reported_duration": 2.727201317,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 0,
+          "variant": "base",
+          "rps": 209342.5964953666,
+          "user": 0.2633209999999999,
+          "system": 3.578440999999998,
+          "reported_duration": 4.7768586840000005,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 0,
+          "variant": "candidate",
+          "rps": 207239.85761152869,
+          "user": 0.26240099999999966,
+          "system": 3.615175999999998,
+          "reported_duration": 4.825326612,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 1,
+          "variant": "candidate",
+          "rps": 207682.0605204544,
+          "user": 0.271185,
+          "system": 3.6024329999999978,
+          "reported_duration": 4.815052381,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 1,
+          "variant": "base",
+          "rps": 205603.99039119456,
+          "user": 0.23368300000000009,
+          "system": 3.6596509999999967,
+          "reported_duration": 4.863718832,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 2,
+          "variant": "base",
+          "rps": 207555.0633770974,
+          "user": 0.27618500000000035,
+          "system": 3.6030510000000078,
+          "reported_duration": 4.817998577,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 2,
+          "variant": "candidate",
+          "rps": 208059.10384897224,
+          "user": 0.26655799999999985,
+          "system": 3.5969580000000008,
+          "reported_duration": 4.806326575,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 3,
+          "variant": "candidate",
+          "rps": 207752.4978610509,
+          "user": 0.2397269999999998,
+          "system": 3.6116030000000023,
+          "reported_duration": 4.813419864,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 3,
+          "variant": "base",
+          "rps": 208971.6151462422,
+          "user": 0.24803499999999978,
+          "system": 3.5886589999999927,
+          "reported_duration": 4.785338905,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 4,
+          "variant": "base",
+          "rps": 208224.2032019554,
+          "user": 0.2582400000000007,
+          "system": 3.580573000000001,
+          "reported_duration": 4.802515676,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 4,
+          "variant": "candidate",
+          "rps": 206209.9930304177,
+          "user": 0.2457439999999993,
+          "system": 3.646934999999999,
+          "reported_duration": 4.849425507,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        }
+      ]
+    },
+    "repeat": {
+      "wsl": [
+        {
+          "case": "hfast",
+          "rep": 0,
+          "variant": "base",
+          "rps": 170362.81900560734,
+          "user": 0.12133400000000001,
+          "system": 5.568805,
+          "reported_duration": 5.869825387,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 0,
+          "variant": "candidate",
+          "rps": 170607.88141086837,
+          "user": 0.13057199999999997,
+          "system": 5.519635999999999,
+          "reported_duration": 5.861393927,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 1,
+          "variant": "candidate",
+          "rps": 170737.20564226428,
+          "user": 0.12157200000000001,
+          "system": 5.580551000000002,
+          "reported_duration": 5.856954237,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 1,
+          "variant": "base",
+          "rps": 172316.08429823327,
+          "user": 0.127004,
+          "system": 5.6199259999999995,
+          "reported_duration": 5.803288788,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 2,
+          "variant": "base",
+          "rps": 153520.853478957,
+          "user": 0.131189,
+          "system": 6.213619999999999,
+          "reported_duration": 6.513773063,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 2,
+          "variant": "candidate",
+          "rps": 154901.82741110676,
+          "user": 0.14756799999999992,
+          "system": 6.038314000000003,
+          "reported_duration": 6.455701761,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 3,
+          "variant": "candidate",
+          "rps": 155068.9258851798,
+          "user": 0.11915900000000001,
+          "system": 6.092967999999999,
+          "reported_duration": 6.448745255,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 3,
+          "variant": "base",
+          "rps": 153014.9893478975,
+          "user": 0.13418200000000013,
+          "system": 6.144754999999996,
+          "reported_duration": 6.5353074509999995,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 4,
+          "variant": "base",
+          "rps": 157659.9272575321,
+          "user": 0.14999499999999988,
+          "system": 6.051112000000003,
+          "reported_duration": 6.342765834,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 4,
+          "variant": "candidate",
+          "rps": 157952.23327562492,
+          "user": 0.12047199999999991,
+          "system": 6.103918999999998,
+          "reported_duration": 6.331027927,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 0,
+          "variant": "base",
+          "rps": 949822.0043536973,
+          "user": 0.420169,
+          "system": 12.549048999999997,
+          "reported_duration": 1.052828841,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 0,
+          "variant": "candidate",
+          "rps": 965294.5190415039,
+          "user": 0.3438850000000002,
+          "system": 12.699759999999998,
+          "reported_duration": 1.035953256,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 1,
+          "variant": "candidate",
+          "rps": 967412.7161986274,
+          "user": 0.484372,
+          "system": 12.156943000000012,
+          "reported_duration": 1.033684986,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 1,
+          "variant": "base",
+          "rps": 969220.6638826393,
+          "user": 0.36022399999999966,
+          "system": 12.643856999999997,
+          "reported_duration": 1.031756789,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 2,
+          "variant": "base",
+          "rps": 1004780.1743592424,
+          "user": 0.43268600000000035,
+          "system": 12.247399999999999,
+          "reported_duration": 0.995242567,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 2,
+          "variant": "candidate",
+          "rps": 970759.04834316,
+          "user": 0.4131910000000003,
+          "system": 12.512064999999978,
+          "reported_duration": 1.03012174,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 3,
+          "variant": "candidate",
+          "rps": 983622.9551779603,
+          "user": 0.3869739999999995,
+          "system": 12.230010000000021,
+          "reported_duration": 1.016649718,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 3,
+          "variant": "base",
+          "rps": 950490.5660503613,
+          "user": 0.33848400000000023,
+          "system": 12.56059399999998,
+          "reported_duration": 1.052088296,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 4,
+          "variant": "base",
+          "rps": 956834.3419021134,
+          "user": 0.40544400000000014,
+          "system": 12.306674000000015,
+          "reported_duration": 1.04511299,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 4,
+          "variant": "candidate",
+          "rps": 961324.5520360251,
+          "user": 0.3317939999999995,
+          "system": 12.587925999999982,
+          "reported_duration": 1.040231416,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        }
+      ],
+      "native": [
+        {
+          "case": "hfast",
+          "rep": 0,
+          "variant": "base",
+          "rps": 366412.8741115567,
+          "user": 0.107871,
+          "system": 2.646811,
+          "reported_duration": 2.729161748,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 0,
+          "variant": "candidate",
+          "rps": 366806.08426724724,
+          "user": 0.09894899999999998,
+          "system": 2.6526400000000003,
+          "reported_duration": 2.726236131,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 1,
+          "variant": "candidate",
+          "rps": 367656.1757505141,
+          "user": 0.13389500000000004,
+          "system": 2.610956,
+          "reported_duration": 2.719932551,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 1,
+          "variant": "base",
+          "rps": 368596.31534897565,
+          "user": 0.12393099999999996,
+          "system": 2.6195509999999995,
+          "reported_duration": 2.7129951070000002,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 2,
+          "variant": "base",
+          "rps": 366368.03367098083,
+          "user": 0.10591700000000004,
+          "system": 2.6479060000000008,
+          "reported_duration": 2.729495775,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 2,
+          "variant": "candidate",
+          "rps": 362586.0676939464,
+          "user": 0.11991399999999997,
+          "system": 2.648111,
+          "reported_duration": 2.757965871,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 3,
+          "variant": "candidate",
+          "rps": 368728.07641261956,
+          "user": 0.11093799999999998,
+          "system": 2.630534000000001,
+          "reported_duration": 2.712025647,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 3,
+          "variant": "base",
+          "rps": 368664.17305193905,
+          "user": 0.12289700000000003,
+          "system": 2.615798999999999,
+          "reported_duration": 2.712495743,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 4,
+          "variant": "base",
+          "rps": 366095.8990587208,
+          "user": 0.10791800000000007,
+          "system": 2.648979999999998,
+          "reported_duration": 2.731524725,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "hfast",
+          "rep": 4,
+          "variant": "candidate",
+          "rps": 367227.13985449495,
+          "user": 0.111904,
+          "system": 2.6397510000000004,
+          "reported_duration": 2.723110281,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 0,
+          "variant": "base",
+          "rps": 206387.1481038757,
+          "user": 0.261695,
+          "system": 3.6308909999999983,
+          "reported_duration": 4.84526294,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 0,
+          "variant": "candidate",
+          "rps": 205460.83703557856,
+          "user": 0.26007500000000006,
+          "system": 3.642090000000003,
+          "reported_duration": 4.867107593,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 1,
+          "variant": "candidate",
+          "rps": 204985.81958116675,
+          "user": 0.25238099999999974,
+          "system": 3.6754220000000046,
+          "reported_duration": 4.878386232,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 1,
+          "variant": "base",
+          "rps": 201585.6985448691,
+          "user": 0.23949500000000024,
+          "system": 3.74930599999999,
+          "reported_duration": 4.960669369,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 2,
+          "variant": "base",
+          "rps": 199733.17182195344,
+          "user": 0.26164200000000015,
+          "system": 3.7664000000000044,
+          "reported_duration": 5.006679616,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 2,
+          "variant": "candidate",
+          "rps": 200329.23962288385,
+          "user": 0.24800299999999975,
+          "system": 3.756072000000003,
+          "reported_duration": 4.991782537,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 3,
+          "variant": "candidate",
+          "rps": 202837.96836782573,
+          "user": 0.2700689999999999,
+          "system": 3.6687809999999956,
+          "reported_duration": 4.930043463,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 3,
+          "variant": "base",
+          "rps": 204129.7222829009,
+          "user": 0.25499700000000036,
+          "system": 3.6694710000000015,
+          "reported_duration": 4.89884564,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 4,
+          "variant": "base",
+          "rps": 204132.63377517942,
+          "user": 0.2505410000000001,
+          "system": 3.653897999999998,
+          "reported_duration": 4.898775769,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        },
+        {
+          "case": "nginx",
+          "rep": 4,
+          "variant": "candidate",
+          "rps": 205647.96367253727,
+          "user": 0.2681990000000001,
+          "system": 3.6139030000000076,
+          "reported_duration": 4.862678833,
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 1000000,
+            "total": 1000000
+          }
+        }
+      ]
+    }
+  },
+  "hardware_counters": {
+    "wsl": {
+      "hfast-0-base": "# started on Fri Dec 11 17:33:12 2026\n\n1065790803,,instructions:u,6276537000,100.00,2.07,insn per cycle\n514245919,,cycles:u,6276537000,100.00,,\n",
+      "hfast-0-candidate": "# started on Fri Dec 11 17:33:19 2026\n\n1050467546,,instructions:u,6330680264,100.00,1.98,insn per cycle\n531420968,,cycles:u,6330680264,100.00,,\n",
+      "hfast-1-base": "# started on Fri Dec 11 17:33:32 2026\n\n1075373135,,instructions:u,6372723601,100.00,1.95,insn per cycle\n550685198,,cycles:u,6372723601,100.00,,\n",
+      "hfast-1-candidate": "# started on Fri Dec 11 17:33:25 2026\n\n1055841565,,instructions:u,6269364611,100.00,2.07,insn per cycle\n510268021,,cycles:u,6269364611,100.00,,\n",
+      "hfast-2-base": "# started on Fri Dec 11 17:33:38 2026\n\n1082160590,,instructions:u,5937162749,100.00,2.08,insn per cycle\n519587196,,cycles:u,5937162749,100.00,,\n",
+      "hfast-2-candidate": "# started on Fri Dec 11 17:33:44 2026\n\n1060349863,,instructions:u,5737968334,100.00,2.17,insn per cycle\n487742861,,cycles:u,5737968334,100.00,,\n",
+      "nginx-0-base": "# started on Fri Dec 11 17:33:52 2026\n\n1379013386,,instructions:u,12523941846,100.00,1.01,insn per cycle\n1362593192,,cycles:u,12523941846,100.00,,\n",
+      "nginx-0-candidate": "# started on Fri Dec 11 17:33:53 2026\n\n1356786646,,instructions:u,12781470929,100.00,1.14,insn per cycle\n1189146354,,cycles:u,12781470929,100.00,,\n",
+      "nginx-1-base": "# started on Fri Dec 11 17:33:55 2026\n\n1377522045,,instructions:u,12612672696,100.00,0.97,insn per cycle\n1415597080,,cycles:u,12612672696,100.00,,\n",
+      "nginx-1-candidate": "# started on Fri Dec 11 17:33:54 2026\n\n1361222450,,instructions:u,12574652548,100.00,0.99,insn per cycle\n1370050597,,cycles:u,12574652548,100.00,,\n",
+      "nginx-2-base": "# started on Fri Dec 11 17:33:56 2026\n\n1377544950,,instructions:u,12783780548,100.00,1.05,insn per cycle\n1317840982,,cycles:u,12783780548,100.00,,\n",
+      "nginx-2-candidate": "# started on Fri Dec 11 17:33:57 2026\n\n1361949826,,instructions:u,12607667674,100.00,0.96,insn per cycle\n1416788413,,cycles:u,12607667674,100.00,,\n"
+    },
+    "native": {
+      "hfast-0-base": "# started on Fri Dec 11 17:33:04 2026\n\n1091218596,,instructions:u,2706414700,100.00,,\n388029056,,cycles:u,2706414700,100.00,,\n",
+      "hfast-0-candidate": "# started on Fri Dec 11 17:33:07 2026\n\n1089406858,,instructions:u,2723466356,100.00,,\n394325469,,cycles:u,2723466356,100.00,,\n",
+      "hfast-1-base": "# started on Fri Dec 11 17:33:12 2026\n\n1109947796,,instructions:u,2763016687,100.00,,\n398568634,,cycles:u,2763016687,100.00,,\n",
+      "hfast-1-candidate": "# started on Fri Dec 11 17:33:09 2026\n\n1090133468,,instructions:u,2734851857,100.00,,\n395640962,,cycles:u,2734851857,100.00,,\n",
+      "hfast-2-base": "# started on Fri Dec 11 17:33:15 2026\n\n1110185096,,instructions:u,2800542983,100.00,,\n402346129,,cycles:u,2800542983,100.00,,\n",
+      "hfast-2-candidate": "# started on Fri Dec 11 17:33:18 2026\n\n1094706256,,instructions:u,2831328078,100.00,,\n399977488,,cycles:u,2831328078,100.00,,\n",
+      "nginx-0-base": "# started on Fri Dec 11 17:33:23 2026\n\n1420719891,,instructions:u,3934988063,100.00,,\n770791427,,cycles:u,3934988063,100.00,,\n",
+      "nginx-0-candidate": "# started on Fri Dec 11 17:33:28 2026\n\n1430918274,,instructions:u,4000682274,100.00,,\n789539368,,cycles:u,4000682274,100.00,,\n",
+      "nginx-1-base": "# started on Fri Dec 11 17:33:37 2026\n\n1453960261,,instructions:u,4003146774,100.00,,\n790694880,,cycles:u,4003146774,100.00,,\n",
+      "nginx-1-candidate": "# started on Fri Dec 11 17:33:32 2026\n\n1430842862,,instructions:u,4052467962,100.00,,\n792639170,,cycles:u,4052467962,100.00,,\n",
+      "nginx-2-base": "# started on Fri Dec 11 17:33:42 2026\n\n1449080796,,instructions:u,3929919085,100.00,,\n797966426,,cycles:u,3929919085,100.00,,\n",
+      "nginx-2-candidate": "# started on Fri Dec 11 17:33:47 2026\n\n1426067416,,instructions:u,3918247641,100.00,,\n805716824,,cycles:u,3918247641,100.00,,\n"
+    }
+  }
+}
