@@ -922,10 +922,15 @@ fn drive_paced<P: Pacer, B: RunBudget>(
                 StreamEvent::Finished { id, reset } => (id, reset),
                 StreamEvent::Readable(_) => continue,
             };
-            let Some(inflight) = conn.streams.take(id) else {
+            let Some((status, complete, start)) = conn.streams.remove_with(id, |inflight| {
+                (
+                    inflight.reader.status(),
+                    inflight.reader.complete(),
+                    inflight.start,
+                )
+            }) else {
                 continue;
             };
-            let status = inflight.reader.status();
             pace.trace_status(conn_idx, id, status);
             // A GOAWAY says nothing at or above its stream id was processed
             // (RFC 9114 Section 5.2), whatever code a reset there carries:
@@ -948,7 +953,7 @@ fn drive_paced<P: Pacer, B: RunBudget>(
                     conn.give_backs.give_back(parallel, stats, started);
                 }
                 pace.discard(conn_idx, id);
-            } else if reset.is_some() || !inflight.reader.complete() {
+            } else if reset.is_some() || !complete {
                 pace.trace_failure(
                     conn_idx,
                     id,
@@ -966,7 +971,7 @@ fn drive_paced<P: Pacer, B: RunBudget>(
                 }
                 stats.errors += 1;
             } else {
-                pace.record(stats, status, inflight.start, conn_idx, id);
+                pace.record(stats, status, start, conn_idx, id);
                 conn.give_backs.completed += 1;
             }
             pace.discard(conn_idx, id);

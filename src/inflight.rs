@@ -155,6 +155,23 @@ impl<T, const SHIFT: u32, const OFFSET: u64> Ring<T, SHIFT, OFFSET> {
     pub fn take(&mut self, stream_id: u64) -> Option<T> {
         let i = self.index(stream_id)?;
         let taken = self.slots[i].take()?;
+        self.removed(i);
+        Some(taken)
+    }
+
+    /// Inspect a request before dropping it in its slot, returning only the
+    /// completion data the caller needs rather than moving the whole request.
+    #[inline(always)]
+    pub fn remove_with<R>(&mut self, stream_id: u64, inspect: impl FnOnce(&T) -> R) -> Option<R> {
+        let i = self.index(stream_id)?;
+        let result = inspect(self.slots[i].as_ref()?);
+        self.slots[i] = None;
+        self.removed(i);
+        Some(result)
+    }
+
+    #[inline(always)]
+    fn removed(&mut self, i: usize) {
         self.open -= 1;
         // Emptying anything but the front leaves the front where it was, so
         // only the front can start a trim, and the slot just emptied is the
@@ -173,7 +190,6 @@ impl<T, const SHIFT: u32, const OFFSET: u64> Ring<T, SHIFT, OFFSET> {
                 self.compact();
             }
         }
-        Some(taken)
     }
 
     /// Step the front over the holes left by requests that finished early, and
@@ -247,6 +263,68 @@ mod goaway_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inspect_and_remove_drops_once_and_settles_holes() {
+        use std::{cell::Cell, rc::Rc};
+        struct Item(u64, Rc<Cell<usize>>);
+        impl Drop for Item {
+            fn drop(&mut self) {
+                self.1.set(self.1.get() + 1);
+            }
+        }
+        let drops = Rc::new(Cell::new(0));
+        let mut ring = H3Ring::new();
+        for id in [0, 4, 8] {
+            ring.push(id, Item(id, drops.clone()));
+        }
+        assert_eq!(ring.remove_with(4, |item| item.0), Some(4));
+        assert_eq!(drops.get(), 1);
+        assert_eq!(
+            ring.remove_with(4, |_| panic!("already removed")),
+            None::<()>
+        );
+        assert_eq!(ring.remove_with(3, |_| panic!("peer stream")), None::<()>);
+        assert_eq!(ring.remove_with(0, |item| item.0), Some(0));
+        assert_eq!(ring.len(), 1);
+        assert_eq!(ring.get_mut(8).unwrap().0, 8);
+        assert_eq!(ring.remove_with(8, |item| item.0), Some(8));
+        assert!(ring.is_empty());
+        assert_eq!(ring.footprint(), 0);
+        ring.push(12, Item(12, drops.clone()));
+        drop(ring);
+        assert_eq!(drops.get(), 4);
+    }
+
+    #[test]
+    fn inspection_panic_leaves_the_request_in_its_slot() {
+        let mut ring = H3Ring::new();
+        ring.push(0, vec![1, 2, 3]);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            ring.remove_with(0, |_| panic!("inspection failed"));
+        }));
+        assert!(result.is_err());
+        assert_eq!(ring.len(), 1);
+        assert_eq!(ring.take(0), Some(vec![1, 2, 3]));
+        assert!(ring.is_empty());
+    }
+
+    #[test]
+    fn inspect_and_remove_compacts_while_a_suffix_remains() {
+        let mut ring = h3();
+        for n in 0..256 {
+            ring.push(n * 4, n as u32);
+        }
+        for n in 0..200 {
+            assert_eq!(ring.remove_with(n * 4, |x| *x), Some(n as u32));
+        }
+        assert_eq!(ring.len(), 56);
+        assert!(ring.footprint() < 256);
+        for n in 200..256 {
+            assert_eq!(ring.remove_with(n * 4, |x| *x), Some(n as u32));
+        }
+        assert!(ring.is_empty());
+    }
 
     /// HTTP/3: client bidirectional streams are 0, 4, 8
     fn h3() -> H3Ring<u32> {
