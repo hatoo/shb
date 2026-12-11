@@ -55,8 +55,7 @@ fn step(conn: &mut Conn, stats: &mut Stats, started: &mut u64) -> bool {
 #[test]
 fn invalid_fin_counts_once_without_a_sample_or_harming_other_streams() {
     for invalid in [
-        b"\x01\x07\0\0\xd9\x54\x0213\x00\x05short".as_slice(),
-        b"\x01\x03\0\0\xd9\x00\x0dshort",
+        b"\x01\x03\0\0\xd9\x00\x0dshort".as_slice(),
         &[VALID, b"\x21\x05ab"].concat(),
     ] {
         let (mut conn, mut stats, mut started) = fixture();
@@ -140,10 +139,10 @@ fn reset_and_goaway_precedence_preserve_refunds_and_exact_errors() {
 }
 
 #[test]
-fn invalid_ignored_huffman_fails_the_connection_without_false_samples() {
+fn malformed_fields_before_status_fail_without_false_samples() {
     for invalid in [
-        b"\x01\x09\0\0\xd9\x56\x84\xff\xff\xff\xff".as_slice(),
-        b"\x01\x09\0\0\xd9\x2c\xff\xff\xff\xff\0",
+        b"\x01\x09\0\0\x56\x84\xff\xff\xff\xff\xd9".as_slice(),
+        b"\x01\x09\0\0\x2c\xff\xff\xff\xff\0\xd9",
         &[VALID, b"\x01\x08\0\0\x56\x84\xff\xff\xff\xff"].concat(),
     ] {
         let (mut conn, mut stats, mut started) = fixture();
@@ -190,4 +189,41 @@ fn malformed_combined_completion_is_parsed_before_any_success_is_counted() {
         assert_eq!((stats.completed, stats.errors), (0, 4));
         assert!(stats.latencies_ns.is_empty());
     }
+}
+
+#[test]
+fn ignored_metadata_still_waits_for_fin_and_counts_the_first_status() {
+    let (mut conn, mut stats, mut started) = fixture();
+    for (id, response) in [
+        (0, b"\x01\x07\0\0\xd9\x54\x0213\x00\x05short".as_slice()),
+        (4, b"\x01\x09\0\0\xd9\x56\x84\xff\xff\xff\xff"),
+        (8, b"\x01\x04\0\0\xd9\xdb"),
+        (12, b"\x01\x04\0\0\xd9\xff"),
+    ] {
+        stream(&mut conn, id, response, false);
+    }
+    assert!(step(&mut conn, &mut stats, &mut started));
+    assert_eq!(
+        (stats.completed, stats.errors, stats.latencies_ns.len()),
+        (0, 0, 0)
+    );
+    assert_eq!(conn.streams.len(), 4);
+    // Retransmitting the same bytes with FIN completes each stream once.
+    for (id, response) in [
+        (0, b"\x01\x07\0\0\xd9\x54\x0213\x00\x05short".as_slice()),
+        (4, b"\x01\x09\0\0\xd9\x56\x84\xff\xff\xff\xff"),
+        (8, b"\x01\x04\0\0\xd9\xdb"),
+        (12, b"\x01\x04\0\0\xd9\xff"),
+    ] {
+        stream(&mut conn, id, response, true);
+    }
+    assert!(step(&mut conn, &mut stats, &mut started));
+    assert_eq!(
+        (stats.completed, stats.errors, stats.latencies_ns.len()),
+        (4, 0, 4)
+    );
+    assert_eq!(stats.status_counts[200], 4);
+    assert!(conn.streams.is_empty());
+    assert!(step(&mut conn, &mut stats, &mut started));
+    assert_eq!(stats.completed, 4);
 }

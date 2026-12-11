@@ -117,6 +117,13 @@ $ shb --disable-keepalive -c 100 http://127.0.0.1:8080/       # a fresh connecti
 and `--disable-keepalive` only applies to HTTP/1.1. Omit `--rate` to issue
 requests as fast as the available connections and streams allow.
 
+HTTP/3 response parsing assumes valid server metadata: it reads the first
+`:status`, then skips the remaining fields in that HEADERS section, including
+Content-Length. Completion requires QUIC FIN and complete HTTP/3 frames; it does
+not validate the declared body length or later header fields. A server that ends
+a response on a frame boundary despite promising more body bytes can therefore
+be counted as successful. Resets and truncated frames remain errors.
+
 ### Options
 
 | Flag | Default | Description |
