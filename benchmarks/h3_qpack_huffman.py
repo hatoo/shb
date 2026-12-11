@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Ignored QPACK Huffman fields: independent string/section oracles and QUIC peers.
+"""QPACK fields before/after status: independent string/section oracles and QUIC peers.
 
 Requires aioquic==1.3.0, pylsqpack==0.3.24 and hpack. Reuses the FIN/body
 fixture's exact encrypted STREAM, request, error and latency-sample audit.
---baseline requires the known false successes from the original implementation;
-it must never be used as candidate validation. This is not a speed benchmark.
+--baseline reproduces the historical implementation that also accepted invalid
+trailers; it must never be used as candidate validation. The current reader
+ignores fields after status but validates those before status and in trailers.
+This is not a speed benchmark.
 """
 import argparse
 import asyncio
@@ -67,8 +69,8 @@ def cases():
     out = {}
     body = peer.frame(0, b'hello world!!')
 
-    def add(name, extra, valid=True, *, trailers=False, interim=False, **options):
-        block = section(extra, not trailers)
+    def add(name, extra, valid=True, *, trailers=False, interim=False, before_status=False, **options):
+        block = (b'\0\0' + extra + b'\xd9') if before_status else section(extra, not trailers)
         if valid:
             decode(block)
         else:
@@ -90,7 +92,8 @@ def cases():
             else:
                 assert valid
             wire = peer.frame(1, early) + peer.frame(1, section()) + body
-        out[name] = dict(wire=wire, status=200 if valid else None, method='GET',
+        # QPACK validity and shb acceptance differ after the first status.
+        out[name] = dict(wire=wire, status=200 if valid or not (trailers or before_status) else None, method='GET',
                          parallel=4, fragmented=False, mixed=False, reset=False,
                          section=block.hex(), oracle_valid=valid) | options
 
@@ -118,14 +121,17 @@ def cases():
         add('indexed-'+label, field(6, bad, value_huffman=True), False)
         add('literal-value-'+label, field(b'x-ignored', bad, value_huffman=True), False)
         add('literal-name-'+label, field(bad, b'opaque', name_huffman=True), False)
+        # The same invalid strings must still fail when scanned before status.
+        add('before-indexed-'+label, field(6, bad, value_huffman=True), False, before_status=True)
+        add('before-literal-value-'+label, field(b'x-ignored', bad, value_huffman=True), False, before_status=True)
+        add('before-literal-name-'+label, field(bad, b'opaque', name_huffman=True), False, before_status=True)
     bad_value = field(6, INVALID['eos'], value_huffman=True)
     add('invalid-trailers', bad_value, False, trailers=True)
     add('invalid-interim', bad_value, False, interim=True)
-    # A QPACK error closes the connection. One live request ensures its full
-    # fragmented wire/FIN is emitted before rejection cancels sibling sends.
+    # The complete HEADERS frame is required even when its tail is ignored.
     add('invalid-fragmented', field(6, ENCODER.encode(b'a'*8192)+INVALID['eos'], value_huffman=True), False, fragmented=True, parallel=1)
     add('mixed', field(6, encoded_value, value_huffman=True), mixed=True, parallel=1,
-        mixed_wire=out['indexed-eos']['wire'])
+        mixed_wire=out['before-indexed-eos']['wire'])
     add('reset', field(6, encoded_value, value_huffman=True), reset=True)
     out['reset']['status'] = None
     add('partial-body', field(6, encoded_value, value_huffman=True))
