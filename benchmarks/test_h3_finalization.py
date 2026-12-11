@@ -29,11 +29,11 @@ class AuditTests(unittest.TestCase):
         fixtures = cases()
         for name in ('short-length', 'long-length', 'duplicate-status',
                      'conflicting-length', 'bad-length', 'overflow-length',
-                     'qpack-tail', 'trailer-length'):
+                     'qpack-tail', 'trailer-length', 'second-final'):
             self.assertEqual(fixtures[name]['status'], 200, name)
             audit(evidence(name))
         for name in ('short-data', 'short-unknown', 'short-type', 'short-size',
-                     'short-trailers', 'second-final', 'reset-after-body'):
+                     'short-trailers', 'reset-after-body'):
             self.assertIsNone(fixtures[name]['status'], name)
         self.assertEqual(fixtures['mixed-fin']['mixed_wire'], fixtures['short-data']['wire'])
 

@@ -245,9 +245,6 @@ pub fn decode_status(section: &[u8]) -> Result<Option<u16>> {
             if is_status_index(index) {
                 return crate::status::status_value(value, huffman).map(Some);
             }
-            if huffman {
-                crate::huffman::validate(value)?;
-            }
         } else if first & 0x20 != 0 {
             let (name, name_huffman) = read_str(section, &mut pos, 3)?;
             let named_status = if name_huffman {
@@ -255,15 +252,9 @@ pub fn decode_status(section: &[u8]) -> Result<Option<u16>> {
             } else {
                 name == b":status"
             };
-            if name_huffman && !named_status {
-                crate::huffman::validate(name)?;
-            }
             let (value, huffman) = read_str(section, &mut pos, 7)?;
             if named_status {
                 return crate::status::status_value(value, huffman).map(Some);
-            }
-            if huffman {
-                crate::huffman::validate(value)?;
             }
         } else {
             bail!("QPACK dynamic table reference");
@@ -618,9 +609,8 @@ mod tests {
     }
 
     #[test]
-    fn similar_literal_names_are_not_a_status_and_invalid_names_fail() {
-        // Valid near misses remain ignored; malformed strings fail the whole
-        // field section, even if a later indexed field supplies a status.
+    fn similar_literal_names_are_not_a_status_even_with_invalid_padding() {
+        // Near misses and invalid Huffman strings are both ignored.
         // The valid/invalid classification is checked with python-hpack.
         for (name, valid) in [
             (b"\x42\x46\x9b\x51".as_slice(), true),          // status
@@ -639,11 +629,8 @@ mod tests {
                 if expected.is_some() {
                     indexed(&mut body, 28);
                 }
-                if valid {
-                    assert_eq!(find_status(&section(&body)).unwrap(), expected, "{name:?}");
-                } else {
-                    assert!(find_status(&section(&body)).is_err(), "{name:?}");
-                }
+                assert_eq!(crate::huffman::validate(name).is_ok(), valid);
+                assert_eq!(find_status(&section(&body)).unwrap(), expected, "{name:?}");
             }
         }
         // The same fixed bytes with H=0 are not a :status name either.

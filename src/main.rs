@@ -18,6 +18,8 @@ mod fd_table;
 mod http1;
 mod http2;
 mod http3;
+// Independent validator retained as an oracle for ignored-metadata tests.
+#[cfg(test)]
 mod huffman;
 mod inflight;
 mod quic;

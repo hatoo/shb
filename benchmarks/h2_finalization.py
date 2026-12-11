@@ -41,18 +41,18 @@ def cases():
     h = headers([(b':status', b'200'), (b'content-length', b'13')])
     good = [(1, 4, h), (0, 1, b'hello world!!')]
     add('valid', good)
-    add('short-length', [(1, 4, h), (0, 1, b'short')], None)
-    add('long-length', [(1, 4, h), (0, 1, b'hello world!!!')], None)
-    add('mixed-length', good, mixed=True)
+    add('short-length', [(1, 4, h), (0, 1, b'short')])
+    add('long-length', [(1, 4, h), (0, 1, b'hello world!!!')])
+    add('mixed-finalization', good, mixed=True)
     add('padded', [(1, 4, h), (0, 9, b'\x07hello world!!'+b'\0'*7)])
-    add('padding-is-not-body', [(1, 4, h), (0, 9, b'\x07short'+b'\0'*7)], None)
+    add('padding-is-not-body', [(1, 4, h), (0, 9, b'\x07short'+b'\0'*7)])
     add('no-length', [(1, 4, headers([(b':status', b'200')])), (0, 1, b'anything')])
     add('zero-length', [(1, 5, headers([(b':status', b'200'), (b'content-length', b'0')]))])
-    add('headers-short', [(1, 5, h)], None)
+    add('headers-short', [(1, 5, h)])
     add('head', [(1, 5, h)], method='HEAD')
     add('head-body', good, None, method='HEAD')
     add('no-content', [(1, 5, headers([(b':status', b'204')]))], 204)
-    add('204-length', [(1, 5, headers([(b':status', b'204'), (b'content-length', b'0')]))], None)
+    add('204-length', [(1, 5, headers([(b':status', b'204'), (b'content-length', b'0')]))], 204)
     add('204-body', [(1, 4, headers([(b':status', b'204')])), (0, 1, b'x')], None)
     add('not-modified', [(1, 5, headers([(b':status', b'304'), (b'content-length', b'13')]))], 304)
     add('304-body', [(1, 4, headers([(b':status', b'304')])), (0, 1, b'x')], None)
@@ -63,19 +63,19 @@ def cases():
     add('large-fragmented', [(1, 4, headers([(b':status', b'200'), (b'content-length', b'65537')]))]
         + [(0, 0, b'x'*16384)]*4 + [(0, 0, b'x'), (1, 5, trailer)], fragmented=True)
     add('interim-only', [(1, 5, interim)], None)
-    add('interim-length', [(1, 4, headers([(b':status', b'103'), (b'content-length', b'0')]))], None)
+    add('interim-length', [(1, 4, headers([(b':status', b'103'), (b'content-length', b'0')]))] + good)
     add('switching-protocols', [(1, 5, headers([(b':status', b'101')]))], None)
-    add('duplicate-status', [(1, 5, headers([(b':status', b'200'), (b':status', b'200')]))], None)
+    add('duplicate-status', [(1, 5, headers([(b':status', b'200'), (b':status', b'200')]))])
     for name, values in [('conflicting-length', [b'0', b'13']), ('duplicate-length', [b'13', b'13']),
                          ('bad-length', [b'1x']), ('empty-length', [b'']),
                          ('overflow-length', [b'18446744073709551616'])]:
-        add(name, [(1, 5, headers([(b':status', b'200')]+[(b'content-length', v) for v in values]))], None)
+        add(name, [(1, 5, headers([(b':status', b'200')]+[(b'content-length', v) for v in values]))])
     add('plain-length', [(1, 4, headers([(b':status', b'200'), (b'content-length', b'13')], False)), (0, 1, b'hello world!!')])
     add('literal-name', [(1, 4, b'\x88\x00\x0econtent-length\x0213'), (0, 1, b'hello world!!')])
     add('huffman-name', [(1, 4, b'\x88\x00\x8a\x21\xea\x49\x6a\x4a\xd4\x16\xa9\x93\x3f\x82\x0b\x3f'), (0, 1, b'hello world!!')])
     add('data-before-final', [(0, 0, b'x')]+good, None)
     add('second-final', [(1, 4, h), (1, 5, h)], None)
-    add('trailer-length', [(1, 4, h), (0, 0, b'hello world!!'), (1, 5, headers([(b'content-length', b'13')]))], None)
+    add('trailer-length', [(1, 4, h), (0, 0, b'hello world!!'), (1, 5, headers([(b'content-length', b'13')]))])
     add('nonfinal-trailer', [(1, 4, h), (0, 0, b'hello world!!'), (1, 4, trailer)], None)
     add('missing-status', [(1, 5, headers([(b'content-length', b'0')]))], None)
     add('reset-after-body', [(1, 4, h), (0, 0, b'hello world!!'), (3, 0, b'\0\0\0\x08')], None, reset=True)
@@ -85,7 +85,7 @@ def cases():
 
 def response(case, sid):
     if case['mixed'] and ((sid-1)//2) % 2:
-        case = cases()['short-length']
+        case = cases()['data-before-final']
     wire = b''.join(frame(kind, flags, sid, data) for kind, flags, data in case['parts'])
     if case['timeout']:
         wire += b'\x00\x00\x0d\x00\x01'+sid.to_bytes(4, 'big')+b'short'

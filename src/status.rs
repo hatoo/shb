@@ -77,88 +77,9 @@ fn huffman_digit(bits: u32, nbits: u32) -> Option<(u8, u32)> {
     None
 }
 
-/// Decimal Content-Length, including digit-only Huffman values.
-/// Adapted from hatoo/xdp-http (MIT); QPACK shares this Huffman alphabet.
-pub fn decimal_value(s: &[u8], huffman: bool) -> Result<u64> {
-    let mut value = 0u64;
-    let mut digits = 0;
-    let mut append = |digit: u8| -> Result<()> {
-        value = value
-            .checked_mul(10)
-            .and_then(|n| n.checked_add((digit - b'0') as u64))
-            .ok_or_else(|| anyhow::anyhow!("content-length overflow"))?;
-        digits += 1;
-        Ok(())
-    };
-    if huffman {
-        let (mut bits, mut nbits) = (0u32, 0u32);
-        for &b in s {
-            if nbits > 7 {
-                bail!("invalid Huffman content-length");
-            }
-            bits = (bits << 8) | b as u32;
-            nbits += 8;
-            while let Some((digit, used)) = huffman_digit(bits, nbits) {
-                append(digit)?;
-                nbits -= used;
-                bits &= (1 << nbits) - 1;
-            }
-        }
-        if nbits > 7 || bits != (1 << nbits) - 1 {
-            bail!("invalid Huffman padding");
-        }
-    } else {
-        for &b in s {
-            if !b.is_ascii_digit() {
-                bail!("invalid content-length");
-            }
-            append(b)?;
-        }
-    }
-    if digits == 0 {
-        bail!("empty content-length");
-    }
-    Ok(value)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn decimal_lengths_validate_digits_padding_and_overflow() {
-        for (bytes, n) in [
-            (b"0".as_slice(), 0),
-            (b"0013", 13),
-            (b"18446744073709551615", u64::MAX),
-        ] {
-            assert_eq!(decimal_value(bytes, false).unwrap(), n);
-        }
-        for bytes in [
-            b"".as_slice(),
-            b"-1",
-            b"+1",
-            b"1 2",
-            b"13,13",
-            b"18446744073709551616",
-        ] {
-            assert!(decimal_value(bytes, false).is_err(), "{bytes:?}");
-        }
-        // Fixed HPACK codes: 0=00000, 1=00001, 3=011001; padding is all ones.
-        assert_eq!(decimal_value(b"\x07", true).unwrap(), 0);
-        assert_eq!(decimal_value(b"\x0b\x3f", true).unwrap(), 13);
-        for bytes in [
-            b"".as_slice(),
-            b"\x00",
-            b"\x0b\x3e",
-            b"\x0b\x3f\xff",
-            b"\xff\xff\xff\xff",
-            b"\x1f",
-        ] {
-            assert!(decimal_value(bytes, true).is_err(), "{bytes:?}");
-        }
-        assert!(decimal_value(&[0x08; 40], true).is_err());
-    }
 
     #[test]
     fn a_plain_status_is_three_digits() {

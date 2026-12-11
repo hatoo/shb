@@ -296,13 +296,14 @@ fn completion_schedules_preserve_notices_accounting_and_samples_at_every_cut() {
 }
 
 #[test]
-fn body_validation_preserves_parallel_streams_refunds_and_latency_at_every_cut() {
+fn frame_completion_preserves_parallel_streams_refunds_and_latency_at_every_cut() {
     use Notice::*;
     let headers = || frame(1, 4, 1, b"\x88\x0f\x0d\x0213", &[Status(1, 200)]);
     let valid = || frame(1, 5, 3, &[0x88], &[Status(3, 200), End(3)]);
-    let short = || frame(0, 1, 1, b"short", &[Reset(1)]);
+    let short = || frame(0, 1, 1, b"short", &[End(1)]);
     let schedules = [
         vec![headers(), short(), valid()],
+        vec![frame(0, 1, 1, b"before headers", &[Reset(1)]), valid()],
         vec![
             headers(),
             frame(0, 0, 1, b"hello", &[]),
@@ -311,7 +312,7 @@ fn body_validation_preserves_parallel_streams_refunds_and_latency_at_every_cut()
         ],
         vec![
             headers(),
-            frame(0, 1, 1, b"hello world!!!", &[Reset(1)]),
+            frame(0, 1, 1, b"hello world!!!", &[End(1)]),
             valid(),
         ],
         vec![

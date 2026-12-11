@@ -80,7 +80,7 @@ const WINDOW_REFRESH: u32 = 1 << 30;
 pub enum Event {
     /// The response headers arrived; the stream may still be carrying a body
     Status { stream_id: u32, status: u16 },
-    /// The response is complete and its body length has been validated
+    /// The response reached END_STREAM at a complete frame boundary
     End { stream_id: u32, status: u16 },
     /// The peer gave up, or its response was malformed
     Reset { stream_id: u32 },
@@ -100,7 +100,6 @@ struct OpenStream {
     window: i64,
     /// Response content only, excluding DATA padding.
     received: u64,
-    length: Option<u64>,
     /// Zero until final response headers arrive.
     status: u16,
     no_body: bool,
@@ -289,7 +288,6 @@ impl Connection {
                 sent: 0,
                 window: self.peer_initial_window as i64,
                 received: 0,
-                length: None,
                 status: 0,
                 no_body: self.is_head,
             },
@@ -537,15 +535,7 @@ impl Connection {
         }
         if let Some(s) = self.open.get_mut(stream as u64) {
             let total = s.received.checked_add(content_len as u64);
-            if s.status == 0
-                || total.is_none_or(|n| {
-                    if s.no_body {
-                        n != 0
-                    } else {
-                        s.length.is_some_and(|length| n > length)
-                    }
-                })
-            {
+            if s.status == 0 || total.is_none_or(|n| s.no_body && n != 0) {
                 self.reject_response(stream, events);
                 return Ok(());
             }
@@ -628,21 +618,18 @@ impl Connection {
         };
         let valid = !headers.malformed
             && match (s.status, headers.status) {
-                (0, Some(code)) if (100..200).contains(&code) && code != 101 => {
-                    !end_stream && headers.length.is_none()
-                }
+                (0, Some(code)) if (100..200).contains(&code) && code != 101 => !end_stream,
                 (0, Some(code)) if (200..600).contains(&code) => {
                     s.status = code;
-                    s.length = headers.length;
                     s.no_body |= matches!(code, 204 | 304);
                     events.push(Event::Status {
                         stream_id: stream,
                         status: code,
                     });
-                    code != 204 || headers.length.is_none()
+                    true
                 }
-                // Trailers must finish the response and cannot replace its length.
-                (200..=599, None) => end_stream && headers.length.is_none(),
+                // Trailers must finish the response.
+                (200..=599, None) => end_stream,
                 _ => false,
             };
         if !valid {
@@ -701,12 +688,7 @@ impl Connection {
         let Some(s) = self.open.take(stream as u64) else {
             return;
         };
-        let complete = s.status != 0
-            && if s.no_body {
-                s.received == 0
-            } else {
-                s.length.is_none_or(|length| length == s.received)
-            };
+        let complete = s.status != 0 && (!s.no_body || s.received == 0);
         if complete {
             events.push(Event::End {
                 stream_id: stream,

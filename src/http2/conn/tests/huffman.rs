@@ -19,21 +19,19 @@ fn cached_headers_use_exact_bytes_and_keep_stream_validation() {
             .unwrap();
     }
     assert!(matches!(events[1], Event::End { stream_id: 1, .. }));
-    assert!(matches!(events[3], Event::Reset { stream_id: 3 }));
+    assert!(matches!(events[3], Event::End { stream_id: 3, .. }));
     assert!(matches!(events[5], Event::End { stream_id: 5, .. }));
 
     assert_eq!(c.start_stream(&[0x82], b""), Some(7));
     let mut changed = headers.to_vec();
     changed.extend_from_slice(&ignored(b"\xfe")[1..]);
-    assert!(
-        c.feed(&frame(HEADERS, FLAG_END_HEADERS, 7, &changed), &mut events)
-            .is_err()
-    );
-    assert_eq!(events.len(), 6);
+    c.feed(&frame(HEADERS, FLAG_END_HEADERS, 7, &changed), &mut events)
+        .unwrap();
+    assert_eq!(events.len(), 7);
 }
 
 #[test]
-fn invalid_ignored_huffman_never_completes_at_any_transport_or_header_cut() {
+fn ignored_huffman_completes_only_after_the_entire_header_block() {
     for bad in [
         b"\xff\xff\xff\xff".as_slice(),
         b"\x18",
@@ -54,20 +52,27 @@ fn invalid_ignored_huffman_never_completes_at_any_transport_or_header_cut() {
                     c.feed(&wire[..cut], &mut events)
                         .and_then(|()| c.feed(&wire[cut..], &mut events))
                 };
-                assert!(result.unwrap_err().to_string().contains("HPACK Huffman"));
-                assert!(events.is_empty(), "split={split}, cut={cut}");
+                result.unwrap();
+                assert_eq!(
+                    events
+                        .iter()
+                        .filter(|e| matches!(e, Event::End { .. }))
+                        .count(),
+                    1,
+                    "split={split}, cut={cut}"
+                );
             }
         }
         let mut c = connected();
         c.start_stream(&[0x82], b"").unwrap();
         let mut events = Vec::new();
-        assert!(c.feed(&frame(HEADERS, 5, 1, &block), &mut events).is_err());
-        assert!(events.is_empty());
+        c.feed(&frame(HEADERS, 5, 1, &block), &mut events).unwrap();
+        assert!(matches!(events.last(), Some(Event::End { .. })));
     }
 }
 
 #[test]
-fn invalid_huffman_trailer_preserves_only_previously_completed_streams() {
+fn ignored_huffman_trailers_preserve_completion_accounting() {
     for fragmented in [false, true] {
         let mut c = connected();
         for id in [1, 3, 5] {
@@ -85,7 +90,7 @@ fn invalid_huffman_trailer_preserves_only_previously_completed_streams() {
         } else {
             c.feed(&wire, &mut events)
         };
-        assert!(result.is_err());
+        result.unwrap();
         let ends: Vec<_> = events
             .iter()
             .filter_map(|e| match e {
@@ -93,13 +98,13 @@ fn invalid_huffman_trailer_preserves_only_previously_completed_streams() {
                 _ => None,
             })
             .collect();
-        assert_eq!(ends, [1]);
-        assert_eq!(c.open.len(), 2);
+        assert_eq!(ends, [1, 3, 5]);
+        assert_eq!(c.open.len(), 0);
     }
 }
 
 #[test]
-fn ignored_huffman_is_validated_after_stream_reset_or_local_retirement() {
+fn ignored_huffman_cannot_resurrect_a_retired_stream() {
     for reset in [false, true] {
         let mut c = connected();
         c.start_stream(&[0x82], b"").unwrap();
@@ -112,10 +117,8 @@ fn ignored_huffman_is_validated_after_stream_reset_or_local_retirement() {
             assert!(c.finish_stream(1));
         }
         events.clear();
-        assert!(
-            c.feed(&frame(HEADERS, 5, 1, &ignored(b"\xfe")), &mut events)
-                .is_err()
-        );
+        c.feed(&frame(HEADERS, 5, 1, &ignored(b"\xfe")), &mut events)
+            .unwrap();
         assert!(events.is_empty());
         assert!(c.open.is_empty());
     }

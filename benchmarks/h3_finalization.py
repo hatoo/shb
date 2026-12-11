@@ -76,7 +76,7 @@ def cases():
     add('overflow-length', headers([(b':status', b'200'), (b'content-length', b'18446744073709551616')]))
     add('qpack-tail', frame(1, b'\0\0\xd9\x27'))
     add('data-before-final', frame(0, b'x')+good, None)
-    add('second-final', good+h, None)
+    add('second-final', good+h)
     add('data-after-trailers', good+trailer+frame(0, b'x'), None)
     add('trailer-length', good+headers([(b'content-length', b'13')]))
     add('missing-status', headers([(b'content-length', b'0')]), None)
