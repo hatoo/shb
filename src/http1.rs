@@ -98,7 +98,7 @@ impl<T: Transport> Conn<T> {
             recv_single: false,
             recv_armed: false,
             generation: 0,
-            request_start: Instant::now(),
+            request_start: Instant::ZERO,
             unsent: true,
             active: false,
             deadline: None,
