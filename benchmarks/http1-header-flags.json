@@ -1,0 +1,2130 @@
+{
+  "baseline": "11853a4",
+  "baseline_sha256": "77fa9b197a456bc4614b5149125c1c211f236443310674ab7612a1f2d8b9edff",
+  "retained": "bits",
+  "variants": {
+    "bits": {
+      "sha256": "8353dc809d5ad16491f50310f04584cf0b07c72fbf32a389f22a3b239f524029",
+      "runs": {
+        "micro_native": [
+          {
+            "wire_bytes": 78,
+            "receive": 16384,
+            "repeats": 2000000,
+            "completed": 2000000,
+            "cpu_ns": 62876888,
+            "wall_ns": 62888733,
+            "case": "hfast",
+            "rep": 0,
+            "variant": "base",
+            "counters": {
+              "instructions:u": 1194749278,
+              "cycles:u": 236700230
+            }
+          },
+          {
+            "wire_bytes": 78,
+            "receive": 16384,
+            "repeats": 2000000,
+            "completed": 2000000,
+            "cpu_ns": 57658465,
+            "wall_ns": 57664468,
+            "case": "hfast",
+            "rep": 0,
+            "variant": "bits",
+            "counters": {
+              "instructions:u": 1098749373,
+              "cycles:u": 214591299
+            }
+          },
+          {
+            "wire_bytes": 78,
+            "receive": 16384,
+            "repeats": 2000000,
+            "completed": 2000000,
+            "cpu_ns": 59954544,
+            "wall_ns": 60355291,
+            "case": "hfast",
+            "rep": 1,
+            "variant": "bits",
+            "counters": {
+              "instructions:u": 1098750022,
+              "cycles:u": 214146923
+            }
+          },
+          {
+            "wire_bytes": 78,
+            "receive": 16384,
+            "repeats": 2000000,
+            "completed": 2000000,
+            "cpu_ns": 62309911,
+            "wall_ns": 62309836,
+            "case": "hfast",
+            "rep": 1,
+            "variant": "base",
+            "counters": {
+              "instructions:u": 1194749551,
+              "cycles:u": 235426616
+            }
+          },
+          {
+            "wire_bytes": 78,
+            "receive": 16384,
+            "repeats": 2000000,
+            "completed": 2000000,
+            "cpu_ns": 63476637,
+            "wall_ns": 63483613,
+            "case": "hfast",
+            "rep": 2,
+            "variant": "base",
+            "counters": {
+              "instructions:u": 1194749626,
+              "cycles:u": 236852464
+            }
+          },
+          {
+            "wire_bytes": 78,
+            "receive": 16384,
+            "repeats": 2000000,
+            "completed": 2000000,
+            "cpu_ns": 57103169,
+            "wall_ns": 57110294,
+            "case": "hfast",
+            "rep": 2,
+            "variant": "bits",
+            "counters": {
+              "instructions:u": 1098749804,
+              "cycles:u": 213785215
+            }
+          },
+          {
+            "wire_bytes": 78,
+            "receive": 16384,
+            "repeats": 2000000,
+            "completed": 2000000,
+            "cpu_ns": 56844831,
+            "wall_ns": 56853647,
+            "case": "hfast",
+            "rep": 3,
+            "variant": "bits",
+            "counters": {
+              "instructions:u": 1098749332,
+              "cycles:u": 214321954
+            }
+          },
+          {
+            "wire_bytes": 78,
+            "receive": 16384,
+            "repeats": 2000000,
+            "completed": 2000000,
+            "cpu_ns": 62630747,
+            "wall_ns": 62638329,
+            "case": "hfast",
+            "rep": 3,
+            "variant": "base",
+            "counters": {
+              "instructions:u": 1194749623,
+              "cycles:u": 236086360
+            }
+          },
+          {
+            "wire_bytes": 78,
+            "receive": 16384,
+            "repeats": 2000000,
+            "completed": 2000000,
+            "cpu_ns": 63888617,
+            "wall_ns": 63895984,
+            "case": "hfast",
+            "rep": 4,
+            "variant": "base",
+            "counters": {
+              "instructions:u": 1194749083,
+              "cycles:u": 236613776
+            }
+          },
+          {
+            "wire_bytes": 78,
+            "receive": 16384,
+            "repeats": 2000000,
+            "completed": 2000000,
+            "cpu_ns": 57355341,
+            "wall_ns": 57364242,
+            "case": "hfast",
+            "rep": 4,
+            "variant": "bits",
+            "counters": {
+              "instructions:u": 1098749239,
+              "cycles:u": 214214805
+            }
+          },
+          {
+            "wire_bytes": 161,
+            "receive": 16384,
+            "repeats": 2000000,
+            "completed": 2000000,
+            "cpu_ns": 98767981,
+            "wall_ns": 98776873,
+            "case": "nginx",
+            "rep": 0,
+            "variant": "base",
+            "counters": {
+              "instructions:u": 1774749911,
+              "cycles:u": 371229956
+            }
+          },
+          {
+            "wire_bytes": 161,
+            "receive": 16384,
+            "repeats": 2000000,
+            "completed": 2000000,
+            "cpu_ns": 93242982,
+            "wall_ns": 93249354,
+            "case": "nginx",
+            "rep": 0,
+            "variant": "bits",
+            "counters": {
+              "instructions:u": 1662749952,
+              "cycles:u": 352739729
+            }
+          },
+          {
+            "wire_bytes": 161,
+            "receive": 16384,
+            "repeats": 2000000,
+            "completed": 2000000,
+            "cpu_ns": 93499391,
+            "wall_ns": 93874215,
+            "case": "nginx",
+            "rep": 1,
+            "variant": "bits",
+            "counters": {
+              "instructions:u": 1662749352,
+              "cycles:u": 353677809
+            }
+          },
+          {
+            "wire_bytes": 161,
+            "receive": 16384,
+            "repeats": 2000000,
+            "completed": 2000000,
+            "cpu_ns": 98908532,
+            "wall_ns": 98917995,
+            "case": "nginx",
+            "rep": 1,
+            "variant": "base",
+            "counters": {
+              "instructions:u": 1774750214,
+              "cycles:u": 371240766
+            }
+          },
+          {
+            "wire_bytes": 161,
+            "receive": 16384,
+            "repeats": 2000000,
+            "completed": 2000000,
+            "cpu_ns": 97714501,
+            "wall_ns": 97714683,
+            "case": "nginx",
+            "rep": 2,
+            "variant": "base",
+            "counters": {
+              "instructions:u": 1774749938,
+              "cycles:u": 370914738
+            }
+          },
+          {
+            "wire_bytes": 161,
+            "receive": 16384,
+            "repeats": 2000000,
+            "completed": 2000000,
+            "cpu_ns": 100634585,
+            "wall_ns": 100634418,
+            "case": "nginx",
+            "rep": 2,
+            "variant": "bits",
+            "counters": {
+              "instructions:u": 1662749883,
+              "cycles:u": 370918206
+            }
+          },
+          {
+            "wire_bytes": 161,
+            "receive": 16384,
+            "repeats": 2000000,
+            "completed": 2000000,
+            "cpu_ns": 93893329,
+            "wall_ns": 93893511,
+            "case": "nginx",
+            "rep": 3,
+            "variant": "bits",
+            "counters": {
+              "instructions:u": 1662749595,
+              "cycles:u": 353208594
+            }
+          },
+          {
+            "wire_bytes": 161,
+            "receive": 16384,
+            "repeats": 2000000,
+            "completed": 2000000,
+            "cpu_ns": 103893679,
+            "wall_ns": 103893818,
+            "case": "nginx",
+            "rep": 3,
+            "variant": "base",
+            "counters": {
+              "instructions:u": 1774750766,
+              "cycles:u": 386071048
+            }
+          },
+          {
+            "wire_bytes": 161,
+            "receive": 16384,
+            "repeats": 2000000,
+            "completed": 2000000,
+            "cpu_ns": 109514158,
+            "wall_ns": 109526447,
+            "case": "nginx",
+            "rep": 4,
+            "variant": "base",
+            "counters": {
+              "instructions:u": 1774749868,
+              "cycles:u": 415595797
+            }
+          },
+          {
+            "wire_bytes": 161,
+            "receive": 16384,
+            "repeats": 2000000,
+            "completed": 2000000,
+            "cpu_ns": 104728600,
+            "wall_ns": 104728509,
+            "case": "nginx",
+            "rep": 4,
+            "variant": "bits",
+            "counters": {
+              "instructions:u": 1662749909,
+              "cycles:u": 391201267
+            }
+          },
+          {
+            "wire_bytes": 94,
+            "receive": 16384,
+            "repeats": 2000000,
+            "completed": 2000000,
+            "cpu_ns": 110121618,
+            "wall_ns": 110491608,
+            "case": "chunked",
+            "rep": 0,
+            "variant": "base",
+            "counters": {
+              "instructions:u": 2000750350,
+              "cycles:u": 406760783
+            }
+          },
+          {
+            "wire_bytes": 94,
+            "receive": 16384,
+            "repeats": 2000000,
+            "completed": 2000000,
+            "cpu_ns": 95582230,
+            "wall_ns": 95589092,
+            "case": "chunked",
+            "rep": 0,
+            "variant": "bits",
+            "counters": {
+              "instructions:u": 1864750663,
+              "cycles:u": 359523164
+            }
+          },
+          {
+            "wire_bytes": 94,
+            "receive": 16384,
+            "repeats": 2000000,
+            "completed": 2000000,
+            "cpu_ns": 95851378,
+            "wall_ns": 95857640,
+            "case": "chunked",
+            "rep": 1,
+            "variant": "bits",
+            "counters": {
+              "instructions:u": 1864750296,
+              "cycles:u": 358251352
+            }
+          },
+          {
+            "wire_bytes": 94,
+            "receive": 16384,
+            "repeats": 2000000,
+            "completed": 2000000,
+            "cpu_ns": 113552327,
+            "wall_ns": 113567029,
+            "case": "chunked",
+            "rep": 1,
+            "variant": "base",
+            "counters": {
+              "instructions:u": 2000751341,
+              "cycles:u": 424214818
+            }
+          },
+          {
+            "wire_bytes": 94,
+            "receive": 16384,
+            "repeats": 2000000,
+            "completed": 2000000,
+            "cpu_ns": 108647332,
+            "wall_ns": 108647351,
+            "case": "chunked",
+            "rep": 2,
+            "variant": "base",
+            "counters": {
+              "instructions:u": 2000750952,
+              "cycles:u": 406844179
+            }
+          },
+          {
+            "wire_bytes": 94,
+            "receive": 16384,
+            "repeats": 2000000,
+            "completed": 2000000,
+            "cpu_ns": 94737467,
+            "wall_ns": 94745631,
+            "case": "chunked",
+            "rep": 2,
+            "variant": "bits",
+            "counters": {
+              "instructions:u": 1864750705,
+              "cycles:u": 359202509
+            }
+          },
+          {
+            "wire_bytes": 94,
+            "receive": 16384,
+            "repeats": 2000000,
+            "completed": 2000000,
+            "cpu_ns": 99946768,
+            "wall_ns": 99975154,
+            "case": "chunked",
+            "rep": 3,
+            "variant": "bits",
+            "counters": {
+              "instructions:u": 1864750467,
+              "cycles:u": 361218369
+            }
+          },
+          {
+            "wire_bytes": 94,
+            "receive": 16384,
+            "repeats": 2000000,
+            "completed": 2000000,
+            "cpu_ns": 106918109,
+            "wall_ns": 106923605,
+            "case": "chunked",
+            "rep": 3,
+            "variant": "base",
+            "counters": {
+              "instructions:u": 2000751264,
+              "cycles:u": 403271751
+            }
+          },
+          {
+            "wire_bytes": 94,
+            "receive": 16384,
+            "repeats": 2000000,
+            "completed": 2000000,
+            "cpu_ns": 106748487,
+            "wall_ns": 107122588,
+            "case": "chunked",
+            "rep": 4,
+            "variant": "base",
+            "counters": {
+              "instructions:u": 2000751012,
+              "cycles:u": 403609996
+            }
+          },
+          {
+            "wire_bytes": 94,
+            "receive": 16384,
+            "repeats": 2000000,
+            "completed": 2000000,
+            "cpu_ns": 96526963,
+            "wall_ns": 96527008,
+            "case": "chunked",
+            "rep": 4,
+            "variant": "bits",
+            "counters": {
+              "instructions:u": 1864749882,
+              "cycles:u": 360644526
+            }
+          },
+          {
+            "wire_bytes": 161,
+            "receive": 16,
+            "repeats": 300000,
+            "completed": 300000,
+            "cpu_ns": 76799931,
+            "wall_ns": 76799764,
+            "case": "fragmented",
+            "rep": 0,
+            "variant": "base",
+            "counters": {
+              "instructions:u": 1251468224,
+              "cycles:u": 288572796
+            }
+          },
+          {
+            "wire_bytes": 161,
+            "receive": 16,
+            "repeats": 300000,
+            "completed": 300000,
+            "cpu_ns": 67196612,
+            "wall_ns": 67191292,
+            "case": "fragmented",
+            "rep": 0,
+            "variant": "bits",
+            "counters": {
+              "instructions:u": 1168667540,
+              "cycles:u": 251259123
+            }
+          },
+          {
+            "wire_bytes": 161,
+            "receive": 16,
+            "repeats": 300000,
+            "completed": 300000,
+            "cpu_ns": 68099491,
+            "wall_ns": 68105330,
+            "case": "fragmented",
+            "rep": 1,
+            "variant": "bits",
+            "counters": {
+              "instructions:u": 1168667355,
+              "cycles:u": 250523041
+            }
+          },
+          {
+            "wire_bytes": 161,
+            "receive": 16,
+            "repeats": 300000,
+            "completed": 300000,
+            "cpu_ns": 76601294,
+            "wall_ns": 76608859,
+            "case": "fragmented",
+            "rep": 1,
+            "variant": "base",
+            "counters": {
+              "instructions:u": 1251468587,
+              "cycles:u": 287520165
+            }
+          },
+          {
+            "wire_bytes": 161,
+            "receive": 16,
+            "repeats": 300000,
+            "completed": 300000,
+            "cpu_ns": 77732410,
+            "wall_ns": 77754454,
+            "case": "fragmented",
+            "rep": 2,
+            "variant": "base",
+            "counters": {
+              "instructions:u": 1251468392,
+              "cycles:u": 288236608
+            }
+          },
+          {
+            "wire_bytes": 161,
+            "receive": 16,
+            "repeats": 300000,
+            "completed": 300000,
+            "cpu_ns": 67762181,
+            "wall_ns": 67770339,
+            "case": "fragmented",
+            "rep": 2,
+            "variant": "bits",
+            "counters": {
+              "instructions:u": 1168668253,
+              "cycles:u": 250422707
+            }
+          },
+          {
+            "wire_bytes": 161,
+            "receive": 16,
+            "repeats": 300000,
+            "completed": 300000,
+            "cpu_ns": 68018685,
+            "wall_ns": 68018306,
+            "case": "fragmented",
+            "rep": 3,
+            "variant": "bits",
+            "counters": {
+              "instructions:u": 1168668571,
+              "cycles:u": 250296196
+            }
+          },
+          {
+            "wire_bytes": 161,
+            "receive": 16,
+            "repeats": 300000,
+            "completed": 300000,
+            "cpu_ns": 78158239,
+            "wall_ns": 78164913,
+            "case": "fragmented",
+            "rep": 3,
+            "variant": "base",
+            "counters": {
+              "instructions:u": 1251469029,
+              "cycles:u": 288801719
+            }
+          },
+          {
+            "wire_bytes": 161,
+            "receive": 16,
+            "repeats": 300000,
+            "completed": 300000,
+            "cpu_ns": 78580148,
+            "wall_ns": 78947425,
+            "case": "fragmented",
+            "rep": 4,
+            "variant": "base",
+            "counters": {
+              "instructions:u": 1251468465,
+              "cycles:u": 288253536
+            }
+          },
+          {
+            "wire_bytes": 161,
+            "receive": 16,
+            "repeats": 300000,
+            "completed": 300000,
+            "cpu_ns": 66333518,
+            "wall_ns": 66333156,
+            "case": "fragmented",
+            "rep": 4,
+            "variant": "bits",
+            "counters": {
+              "instructions:u": 1168668221,
+              "cycles:u": 249862482
+            }
+          },
+          {
+            "wire_bytes": 4158,
+            "receive": 16384,
+            "repeats": 100000,
+            "completed": 100000,
+            "cpu_ns": 7477004,
+            "wall_ns": 7485362,
+            "case": "long",
+            "rep": 0,
+            "variant": "base",
+            "counters": {
+              "instructions:u": 104350979,
+              "cycles:u": 27040306
+            }
+          },
+          {
+            "wire_bytes": 4158,
+            "receive": 16384,
+            "repeats": 100000,
+            "completed": 100000,
+            "cpu_ns": 6608398,
+            "wall_ns": 6606959,
+            "case": "long",
+            "rep": 0,
+            "variant": "bits",
+            "counters": {
+              "instructions:u": 99250073,
+              "cycles:u": 24010927
+            }
+          },
+          {
+            "wire_bytes": 4158,
+            "receive": 16384,
+            "repeats": 100000,
+            "completed": 100000,
+            "cpu_ns": 6565228,
+            "wall_ns": 6564144,
+            "case": "long",
+            "rep": 1,
+            "variant": "bits",
+            "counters": {
+              "instructions:u": 99249732,
+              "cycles:u": 23849557
+            }
+          },
+          {
+            "wire_bytes": 4158,
+            "receive": 16384,
+            "repeats": 100000,
+            "completed": 100000,
+            "cpu_ns": 7532000,
+            "wall_ns": 7530913,
+            "case": "long",
+            "rep": 1,
+            "variant": "base",
+            "counters": {
+              "instructions:u": 104350946,
+              "cycles:u": 27152940
+            }
+          },
+          {
+            "wire_bytes": 4158,
+            "receive": 16384,
+            "repeats": 100000,
+            "completed": 100000,
+            "cpu_ns": 7346707,
+            "wall_ns": 7345618,
+            "case": "long",
+            "rep": 2,
+            "variant": "base",
+            "counters": {
+              "instructions:u": 104350744,
+              "cycles:u": 26946701
+            }
+          },
+          {
+            "wire_bytes": 4158,
+            "receive": 16384,
+            "repeats": 100000,
+            "completed": 100000,
+            "cpu_ns": 6311197,
+            "wall_ns": 6310026,
+            "case": "long",
+            "rep": 2,
+            "variant": "bits",
+            "counters": {
+              "instructions:u": 99250461,
+              "cycles:u": 22900291
+            }
+          },
+          {
+            "wire_bytes": 4158,
+            "receive": 16384,
+            "repeats": 100000,
+            "completed": 100000,
+            "cpu_ns": 6365093,
+            "wall_ns": 6363945,
+            "case": "long",
+            "rep": 3,
+            "variant": "bits",
+            "counters": {
+              "instructions:u": 99250190,
+              "cycles:u": 23304001
+            }
+          },
+          {
+            "wire_bytes": 4158,
+            "receive": 16384,
+            "repeats": 100000,
+            "completed": 100000,
+            "cpu_ns": 7479660,
+            "wall_ns": 7478614,
+            "case": "long",
+            "rep": 3,
+            "variant": "base",
+            "counters": {
+              "instructions:u": 104350581,
+              "cycles:u": 27070003
+            }
+          },
+          {
+            "wire_bytes": 4158,
+            "receive": 16384,
+            "repeats": 100000,
+            "completed": 100000,
+            "cpu_ns": 7986637,
+            "wall_ns": 7985067,
+            "case": "long",
+            "rep": 4,
+            "variant": "base",
+            "counters": {
+              "instructions:u": 104350377,
+              "cycles:u": 27215261
+            }
+          },
+          {
+            "wire_bytes": 4158,
+            "receive": 16384,
+            "repeats": 100000,
+            "completed": 100000,
+            "cpu_ns": 6173089,
+            "wall_ns": 6172038,
+            "case": "long",
+            "rep": 4,
+            "variant": "bits",
+            "counters": {
+              "instructions:u": 99250291,
+              "cycles:u": 22596191
+            }
+          },
+          {
+            "wire_bytes": 132,
+            "receive": 16384,
+            "repeats": 1000000,
+            "completed": 1000000,
+            "cpu_ns": 129633116,
+            "wall_ns": 129649183,
+            "case": "dense",
+            "rep": 0,
+            "variant": "base",
+            "counters": {
+              "instructions:u": 1229751259,
+              "cycles:u": 484874937
+            }
+          },
+          {
+            "wire_bytes": 132,
+            "receive": 16384,
+            "repeats": 1000000,
+            "completed": 1000000,
+            "cpu_ns": 130070837,
+            "wall_ns": 130084886,
+            "case": "dense",
+            "rep": 0,
+            "variant": "bits",
+            "counters": {
+              "instructions:u": 1162751164,
+              "cycles:u": 486949010
+            }
+          },
+          {
+            "wire_bytes": 132,
+            "receive": 16384,
+            "repeats": 1000000,
+            "completed": 1000000,
+            "cpu_ns": 128465625,
+            "wall_ns": 128466147,
+            "case": "dense",
+            "rep": 1,
+            "variant": "bits",
+            "counters": {
+              "instructions:u": 1162751463,
+              "cycles:u": 486908896
+            }
+          },
+          {
+            "wire_bytes": 132,
+            "receive": 16384,
+            "repeats": 1000000,
+            "completed": 1000000,
+            "cpu_ns": 127730846,
+            "wall_ns": 128146263,
+            "case": "dense",
+            "rep": 1,
+            "variant": "base",
+            "counters": {
+              "instructions:u": 1229752234,
+              "cycles:u": 483885677
+            }
+          },
+          {
+            "wire_bytes": 132,
+            "receive": 16384,
+            "repeats": 1000000,
+            "completed": 1000000,
+            "cpu_ns": 127789738,
+            "wall_ns": 127790238,
+            "case": "dense",
+            "rep": 2,
+            "variant": "base",
+            "counters": {
+              "instructions:u": 1229751136,
+              "cycles:u": 484474030
+            }
+          },
+          {
+            "wire_bytes": 132,
+            "receive": 16384,
+            "repeats": 1000000,
+            "completed": 1000000,
+            "cpu_ns": 129627731,
+            "wall_ns": 129633641,
+            "case": "dense",
+            "rep": 2,
+            "variant": "bits",
+            "counters": {
+              "instructions:u": 1162751036,
+              "cycles:u": 487353075
+            }
+          },
+          {
+            "wire_bytes": 132,
+            "receive": 16384,
+            "repeats": 1000000,
+            "completed": 1000000,
+            "cpu_ns": 130295544,
+            "wall_ns": 130307875,
+            "case": "dense",
+            "rep": 3,
+            "variant": "bits",
+            "counters": {
+              "instructions:u": 1162751146,
+              "cycles:u": 487567419
+            }
+          },
+          {
+            "wire_bytes": 132,
+            "receive": 16384,
+            "repeats": 1000000,
+            "completed": 1000000,
+            "cpu_ns": 127288696,
+            "wall_ns": 127300321,
+            "case": "dense",
+            "rep": 3,
+            "variant": "base",
+            "counters": {
+              "instructions:u": 1229751342,
+              "cycles:u": 483917132
+            }
+          },
+          {
+            "wire_bytes": 132,
+            "receive": 16384,
+            "repeats": 1000000,
+            "completed": 1000000,
+            "cpu_ns": 129474702,
+            "wall_ns": 129482603,
+            "case": "dense",
+            "rep": 4,
+            "variant": "base",
+            "counters": {
+              "instructions:u": 1229750935,
+              "cycles:u": 487195217
+            }
+          },
+          {
+            "wire_bytes": 132,
+            "receive": 16384,
+            "repeats": 1000000,
+            "completed": 1000000,
+            "cpu_ns": 129337892,
+            "wall_ns": 129338545,
+            "case": "dense",
+            "rep": 4,
+            "variant": "bits",
+            "counters": {
+              "instructions:u": 1162750233,
+              "cycles:u": 487155634
+            }
+          }
+        ],
+        "network_wsl": [
+          {
+            "case": "hfast",
+            "rep": 0,
+            "variant": "base",
+            "rps": 156157.75505212756,
+            "user": 0.181802,
+            "system": 6.015274,
+            "reported_duration": 6.403780585,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 0,
+            "variant": "bits",
+            "rps": 154275.22904999502,
+            "user": 0.08749299999999999,
+            "system": 6.108657000000001,
+            "reported_duration": 6.481921992,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 1,
+            "variant": "bits",
+            "rps": 157805.2772795817,
+            "user": 0.13517400000000002,
+            "system": 5.9476569999999995,
+            "reported_duration": 6.33692369,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 1,
+            "variant": "base",
+            "rps": 154976.91774871887,
+            "user": 0.17155999999999993,
+            "system": 6.1003219999999985,
+            "reported_duration": 6.452573806,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 2,
+            "variant": "base",
+            "rps": 153171.00107563278,
+            "user": 0.15288800000000002,
+            "system": 6.013618000000001,
+            "reported_duration": 6.528650939,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 2,
+            "variant": "bits",
+            "rps": 164180.54451987066,
+            "user": 0.12263100000000005,
+            "system": 5.755494000000002,
+            "reported_duration": 6.090855667,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 3,
+            "variant": "bits",
+            "rps": 155325.66174381095,
+            "user": 0.13241999999999998,
+            "system": 6.040036999999998,
+            "reported_duration": 6.438086204,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 3,
+            "variant": "base",
+            "rps": 167651.7160599973,
+            "user": 0.1463350000000001,
+            "system": 5.707078000000003,
+            "reported_duration": 5.96474658,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 4,
+            "variant": "base",
+            "rps": 167391.65840811186,
+            "user": 0.11864899999999978,
+            "system": 5.683256999999998,
+            "reported_duration": 5.974013338,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 4,
+            "variant": "bits",
+            "rps": 167687.8603313739,
+            "user": 0.10905100000000001,
+            "system": 5.747408,
+            "reported_duration": 5.963460909,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "nginx",
+            "rep": 0,
+            "variant": "base",
+            "rps": 948688.4914294576,
+            "user": 0.42702399999999985,
+            "system": 11.97292800000001,
+            "reported_duration": 1.054086783,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "nginx",
+            "rep": 0,
+            "variant": "bits",
+            "rps": 944512.9864925236,
+            "user": 0.3863270000000001,
+            "system": 12.008661999999987,
+            "reported_duration": 1.058746692,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "nginx",
+            "rep": 1,
+            "variant": "bits",
+            "rps": 968788.5142782091,
+            "user": 0.399394,
+            "system": 12.006034,
+            "reported_duration": 1.032217027,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "nginx",
+            "rep": 1,
+            "variant": "base",
+            "rps": 945565.9318147129,
+            "user": 0.41641499999999976,
+            "system": 12.463866999999993,
+            "reported_duration": 1.057567713,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "nginx",
+            "rep": 2,
+            "variant": "base",
+            "rps": 938378.9382040938,
+            "user": 0.41880900000000043,
+            "system": 12.449707000000018,
+            "reported_duration": 1.065667567,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "nginx",
+            "rep": 2,
+            "variant": "bits",
+            "rps": 961571.7800006386,
+            "user": 0.4556199999999997,
+            "system": 12.449599000000006,
+            "reported_duration": 1.039963964,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "nginx",
+            "rep": 3,
+            "variant": "bits",
+            "rps": 951584.358457717,
+            "user": 0.34678399999999954,
+            "system": 12.328772999999984,
+            "reported_duration": 1.05087898,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "nginx",
+            "rep": 3,
+            "variant": "base",
+            "rps": 953461.674855698,
+            "user": 0.4741300000000006,
+            "system": 12.182740999999993,
+            "reported_duration": 1.048809854,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "nginx",
+            "rep": 4,
+            "variant": "base",
+            "rps": 838757.3794996087,
+            "user": 0.40684200000000015,
+            "system": 12.382490000000018,
+            "reported_duration": 1.192239883,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "nginx",
+            "rep": 4,
+            "variant": "bits",
+            "rps": 948554.7391247952,
+            "user": 0.5245429999999995,
+            "system": 12.367101999999988,
+            "reported_duration": 1.054235416,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          }
+        ],
+        "network_native": [
+          {
+            "case": "hfast",
+            "rep": 0,
+            "variant": "base",
+            "rps": 368101.63538228907,
+            "user": 0.088994,
+            "system": 2.653827,
+            "reported_duration": 2.716641014,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 0,
+            "variant": "bits",
+            "rps": 365230.04120244464,
+            "user": 0.10894100000000001,
+            "system": 2.655563,
+            "reported_duration": 2.738000403,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 1,
+            "variant": "bits",
+            "rps": 367274.3094263462,
+            "user": 0.10087999999999997,
+            "system": 2.649846,
+            "reported_duration": 2.722760548,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 1,
+            "variant": "base",
+            "rps": 364828.3302262194,
+            "user": 0.10983300000000001,
+            "system": 2.6569509999999994,
+            "reported_duration": 2.741015204,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 2,
+            "variant": "base",
+            "rps": 369427.4882542987,
+            "user": 0.10794699999999996,
+            "system": 2.627707000000001,
+            "reported_duration": 2.706891154,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 2,
+            "variant": "bits",
+            "rps": 366789.13512585056,
+            "user": 0.10392900000000005,
+            "system": 2.6461939999999995,
+            "reported_duration": 2.726362109,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 3,
+            "variant": "bits",
+            "rps": 365775.46270131494,
+            "user": 0.11194499999999996,
+            "system": 2.6477000000000004,
+            "reported_duration": 2.733917668,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 3,
+            "variant": "base",
+            "rps": 363665.9963319244,
+            "user": 0.09569899999999998,
+            "system": 2.6716039999999985,
+            "reported_duration": 2.749775921,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 4,
+            "variant": "base",
+            "rps": 366987.2656409688,
+            "user": 0.11989400000000017,
+            "system": 2.6296640000000018,
+            "reported_duration": 2.72489019,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 4,
+            "variant": "bits",
+            "rps": 363769.39979389886,
+            "user": 0.0950209999999998,
+            "system": 2.678608999999998,
+            "reported_duration": 2.748994282,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "nginx",
+            "rep": 0,
+            "variant": "base",
+            "rps": 206360.3617252315,
+            "user": 0.2516109999999996,
+            "system": 3.666336000000001,
+            "reported_duration": 4.845891874,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "nginx",
+            "rep": 0,
+            "variant": "bits",
+            "rps": 207172.28477614874,
+            "user": 0.23192000000000013,
+            "system": 3.6710100000000025,
+            "reported_duration": 4.8269004760000005,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "nginx",
+            "rep": 1,
+            "variant": "bits",
+            "rps": 206471.51916606378,
+            "user": 0.2511680000000003,
+            "system": 3.6640999999999977,
+            "reported_duration": 4.843283006,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "nginx",
+            "rep": 1,
+            "variant": "base",
+            "rps": 203421.8968743666,
+            "user": 0.300627,
+            "system": 3.674451000000005,
+            "reported_duration": 4.915891629,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "nginx",
+            "rep": 2,
+            "variant": "base",
+            "rps": 199919.29178223034,
+            "user": 0.28586,
+            "system": 3.7488759999999957,
+            "reported_duration": 5.00201852,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "nginx",
+            "rep": 2,
+            "variant": "bits",
+            "rps": 199965.28170784545,
+            "user": 0.273536,
+            "system": 3.755586000000008,
+            "reported_duration": 5.000868108,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "nginx",
+            "rep": 3,
+            "variant": "bits",
+            "rps": 202742.8970573958,
+            "user": 0.2701779999999996,
+            "system": 3.7008089999999925,
+            "reported_duration": 4.932355286,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "nginx",
+            "rep": 3,
+            "variant": "base",
+            "rps": 204682.45029110205,
+            "user": 0.2554810000000005,
+            "system": 3.6671479999999974,
+            "reported_duration": 4.885616713,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "nginx",
+            "rep": 4,
+            "variant": "base",
+            "rps": 205150.51132215036,
+            "user": 0.26023899999999944,
+            "system": 3.6454450000000094,
+            "reported_duration": 4.874469937,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "nginx",
+            "rep": 4,
+            "variant": "bits",
+            "rps": 205558.4215744042,
+            "user": 0.23155200000000065,
+            "system": 3.6695319999999896,
+            "reported_duration": 4.864797036,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          }
+        ],
+        "counters_wsl": [
+          {
+            "case": "hfast",
+            "rep": 0,
+            "variant": "base",
+            "rps": 171379.03509213196,
+            "user": 0.17156,
+            "system": 5.5956399999999995,
+            "reported_duration": 5.835019432,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            },
+            "counters": {
+              "instructions:u": 1056174478,
+              "cycles:u": 480270607
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 0,
+            "variant": "bits",
+            "rps": 161764.96452074224,
+            "user": 0.126646,
+            "system": 5.920837000000001,
+            "reported_duration": 6.181808298,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            },
+            "counters": {
+              "instructions:u": 1009931653,
+              "cycles:u": 488638695
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 1,
+            "variant": "bits",
+            "rps": 160609.27170908562,
+            "user": 0.13058699999999995,
+            "system": 5.837114999999999,
+            "reported_duration": 6.226290608,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            },
+            "counters": {
+              "instructions:u": 1009376785,
+              "cycles:u": 509621811
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 1,
+            "variant": "base",
+            "rps": 167059.68677516238,
+            "user": 0.202656,
+            "system": 5.657543,
+            "reported_duration": 5.985884562,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            },
+            "counters": {
+              "instructions:u": 1055382477,
+              "cycles:u": 501665436
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 2,
+            "variant": "base",
+            "rps": 163085.6107547936,
+            "user": 0.13891600000000004,
+            "system": 5.838524,
+            "reported_duration": 6.131748812,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            },
+            "counters": {
+              "instructions:u": 1065070840,
+              "cycles:u": 521451936
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 2,
+            "variant": "bits",
+            "rps": 154870.11067744915,
+            "user": 0.10373499999999991,
+            "system": 6.165853000000002,
+            "reported_duration": 6.457023861,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            },
+            "counters": {
+              "instructions:u": 1006237826,
+              "cycles:u": 506935131
+            }
+          },
+          {
+            "case": "nginx",
+            "rep": 0,
+            "variant": "base",
+            "rps": 863230.160404099,
+            "user": 0.2981619999999998,
+            "system": 12.601105000000004,
+            "reported_duration": 1.158439598,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            },
+            "counters": {
+              "instructions:u": 1358104926,
+              "cycles:u": 1161933123
+            }
+          },
+          {
+            "case": "nginx",
+            "rep": 0,
+            "variant": "bits",
+            "rps": 1015904.3132080785,
+            "user": 0.3935580000000003,
+            "system": 12.171406999999988,
+            "reported_duration": 0.984344674,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            },
+            "counters": {
+              "instructions:u": 1326765935,
+              "cycles:u": 1347992527
+            }
+          },
+          {
+            "case": "nginx",
+            "rep": 1,
+            "variant": "bits",
+            "rps": 932537.5776321448,
+            "user": 0.3035129999999997,
+            "system": 12.613647,
+            "reported_duration": 1.072342846,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            },
+            "counters": {
+              "instructions:u": 1298053249,
+              "cycles:u": 1156993131
+            }
+          },
+          {
+            "case": "nginx",
+            "rep": 1,
+            "variant": "base",
+            "rps": 1001975.0240310935,
+            "user": 0.33917399999999986,
+            "system": 12.215506000000005,
+            "reported_duration": 0.998028869,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            },
+            "counters": {
+              "instructions:u": 1353695385,
+              "cycles:u": 1280338538
+            }
+          },
+          {
+            "case": "nginx",
+            "rep": 2,
+            "variant": "base",
+            "rps": 919802.8587636575,
+            "user": 0.4080600000000003,
+            "system": 12.62648200000001,
+            "reported_duration": 1.087189489,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            },
+            "counters": {
+              "instructions:u": 1355507906,
+              "cycles:u": 1266350808
+            }
+          },
+          {
+            "case": "nginx",
+            "rep": 2,
+            "variant": "bits",
+            "rps": 936806.1161995364,
+            "user": 0.39281799999999967,
+            "system": 12.214336000000003,
+            "reported_duration": 1.067456737,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            },
+            "counters": {
+              "instructions:u": 1307186944,
+              "cycles:u": 1217480277
+            }
+          }
+        ],
+        "counters_native": [
+          {
+            "case": "hfast",
+            "rep": 0,
+            "variant": "base",
+            "rps": 365248.8146952771,
+            "user": 0.121317,
+            "system": 2.656083,
+            "reported_duration": 2.737859672,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            },
+            "counters": {
+              "instructions:u": 1087284745,
+              "cycles:u": 388966073
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 0,
+            "variant": "bits",
+            "rps": 365268.5121889902,
+            "user": 0.10695699999999997,
+            "system": 2.6621279999999996,
+            "reported_duration": 2.73771203,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            },
+            "counters": {
+              "instructions:u": 1043161422,
+              "cycles:u": 381742065
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 1,
+            "variant": "bits",
+            "rps": 368090.05872771615,
+            "user": 0.11678,
+            "system": 2.642557,
+            "reported_duration": 2.716726454,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            },
+            "counters": {
+              "instructions:u": 1046132072,
+              "cycles:u": 376252388
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 1,
+            "variant": "base",
+            "rps": 367675.9905983896,
+            "user": 0.12083500000000003,
+            "system": 2.644507000000001,
+            "reported_duration": 2.719785968,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            },
+            "counters": {
+              "instructions:u": 1096179158,
+              "cycles:u": 390888078
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 2,
+            "variant": "base",
+            "rps": 364096.68074272084,
+            "user": 0.12206700000000004,
+            "system": 2.6637939999999993,
+            "reported_duration": 2.746523253,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            },
+            "counters": {
+              "instructions:u": 1089493997,
+              "cycles:u": 388848004
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 2,
+            "variant": "bits",
+            "rps": 361169.37181400514,
+            "user": 0.11204199999999997,
+            "system": 2.698608000000002,
+            "reported_duration": 2.768784061,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            },
+            "counters": {
+              "instructions:u": 1043987322,
+              "cycles:u": 373591325
+            }
+          },
+          {
+            "case": "nginx",
+            "rep": 0,
+            "variant": "base",
+            "rps": 210379.312204247,
+            "user": 0.26630700000000007,
+            "system": 3.7233680000000007,
+            "reported_duration": 4.753319086,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            },
+            "counters": {
+              "instructions:u": 1421949594,
+              "cycles:u": 780272258
+            }
+          },
+          {
+            "case": "nginx",
+            "rep": 0,
+            "variant": "bits",
+            "rps": 209338.10731566593,
+            "user": 0.27265000000000006,
+            "system": 3.742055999999998,
+            "reported_duration": 4.776961122,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            },
+            "counters": {
+              "instructions:u": 1376241072,
+              "cycles:u": 772880133
+            }
+          },
+          {
+            "case": "nginx",
+            "rep": 1,
+            "variant": "bits",
+            "rps": 209957.43651305564,
+            "user": 0.2784119999999999,
+            "system": 3.7131029999999967,
+            "reported_duration": 4.762870116,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            },
+            "counters": {
+              "instructions:u": 1377078115,
+              "cycles:u": 765889531
+            }
+          },
+          {
+            "case": "nginx",
+            "rep": 1,
+            "variant": "base",
+            "rps": 209162.3721002214,
+            "user": 0.26331000000000016,
+            "system": 3.7521870000000064,
+            "reported_duration": 4.780974656,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            },
+            "counters": {
+              "instructions:u": 1431512779,
+              "cycles:u": 774109018
+            }
+          },
+          {
+            "case": "nginx",
+            "rep": 2,
+            "variant": "base",
+            "rps": 210023.01592666112,
+            "user": 0.27982399999999963,
+            "system": 3.7201319999999996,
+            "reported_duration": 4.761382916,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            },
+            "counters": {
+              "instructions:u": 1435745045,
+              "cycles:u": 781085714
+            }
+          },
+          {
+            "case": "nginx",
+            "rep": 2,
+            "variant": "bits",
+            "rps": 207202.1154130896,
+            "user": 0.2532740000000002,
+            "system": 3.7863159999999993,
+            "reported_duration": 4.826205553,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            },
+            "counters": {
+              "instructions:u": 1377748533,
+              "cycles:u": 776453762
+            }
+          }
+        ],
+        "repeat_native": [
+          {
+            "case": "hfast",
+            "rep": 0,
+            "variant": "base",
+            "rps": 362305.54842926713,
+            "user": 0.12107499999999999,
+            "system": 2.654635,
+            "reported_duration": 2.7601012579999997,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 0,
+            "variant": "bits",
+            "rps": 365831.5367035609,
+            "user": 0.10472900000000002,
+            "system": 2.6401829999999995,
+            "reported_duration": 2.733498618,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 1,
+            "variant": "bits",
+            "rps": 364466.28477716836,
+            "user": 0.11996399999999996,
+            "system": 2.6441980000000003,
+            "reported_duration": 2.7437380129999998,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 1,
+            "variant": "base",
+            "rps": 360813.48801178567,
+            "user": 0.11905900000000003,
+            "system": 2.6593269999999993,
+            "reported_duration": 2.771515016,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 2,
+            "variant": "base",
+            "rps": 365674.3153969705,
+            "user": 0.124911,
+            "system": 2.6251360000000012,
+            "reported_duration": 2.734673883,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 2,
+            "variant": "bits",
+            "rps": 363517.6196145049,
+            "user": 0.09889799999999993,
+            "system": 2.664252000000001,
+            "reported_duration": 2.750898295,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 3,
+            "variant": "bits",
+            "rps": 366994.0249332137,
+            "user": 0.10690200000000005,
+            "system": 2.622577999999997,
+            "reported_duration": 2.7248400029999997,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 3,
+            "variant": "base",
+            "rps": 364913.84074043354,
+            "user": 0.11898699999999995,
+            "system": 2.639717000000001,
+            "reported_duration": 2.7403729,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 4,
+            "variant": "base",
+            "rps": 364339.84027406987,
+            "user": 0.1059230000000001,
+            "system": 2.6560810000000004,
+            "reported_duration": 2.74469023,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          },
+          {
+            "case": "hfast",
+            "rep": 4,
+            "variant": "bits",
+            "rps": 363926.0388380231,
+            "user": 0.09897899999999993,
+            "system": 2.664428000000001,
+            "reported_duration": 2.747811075,
+            "requests": {
+              "connectErrors": 0,
+              "errors": 0,
+              "ok": 1000000,
+              "total": 1000000
+            }
+          }
+        ]
+      }
+    }
+  }
+}

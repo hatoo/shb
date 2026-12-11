@@ -286,15 +286,25 @@ fn no_body_status(status: u16) -> bool {
 
 /// Metadata from complete header lines. No header bytes are needed again once
 /// their framing and connection tokens have been read.
+/// Keep the framing/connection flags together so resuming a partial header
+/// does not require loading and storing each boolean separately.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct Head {
     content_length: Option<u64>,
     status: u16,
-    http_1_0: bool,
-    te_present: bool,
-    te_chunked: bool,
-    close: bool,
-    keep_alive_token: bool,
+    flags: u8,
+}
+
+impl Head {
+    const HTTP_1_0: u8 = 1;
+    const TE_PRESENT: u8 = 2;
+    const TE_CHUNKED: u8 = 4;
+    const CLOSE: u8 = 8;
+    const KEEP_ALIVE: u8 = 16;
+
+    fn has(&self, flag: u8) -> bool {
+        self.flags & flag != 0
+    }
 }
 
 struct ResponseHead {
@@ -371,11 +381,7 @@ fn scan_head(buf: &[u8], partial: &mut Option<Head>) -> Result<(usize, Option<Re
             Head {
                 content_length: None,
                 status,
-                http_1_0,
-                te_present: false,
-                te_chunked: false,
-                close: false,
-                keep_alive_token: false,
+                flags: if http_1_0 { Head::HTTP_1_0 } else { 0 },
             },
             nl + 1,
         )
@@ -390,8 +396,8 @@ fn scan_head(buf: &[u8], partial: &mut Option<Head>) -> Result<(usize, Option<Re
         if line.is_empty() {
             // Transfer-Encoding overrides Content-Length; its final coding
             // decides whether the body is chunked or close-delimited.
-            let body = if head.te_present {
-                if head.te_chunked {
+            let body = if head.has(Head::TE_PRESENT) {
+                if head.has(Head::TE_CHUNKED) {
                     Body::ChunkSize
                 } else {
                     Body::Eof
@@ -402,10 +408,10 @@ fn scan_head(buf: &[u8], partial: &mut Option<Head>) -> Result<(usize, Option<Re
                     None => Body::Eof,
                 }
             };
-            let keep_alive = if head.http_1_0 {
-                head.keep_alive_token && !head.close && !head.te_present
+            let keep_alive = if head.has(Head::HTTP_1_0) {
+                head.has(Head::KEEP_ALIVE) && !head.has(Head::CLOSE) && !head.has(Head::TE_PRESENT)
             } else {
-                !head.close
+                !head.has(Head::CLOSE)
             };
             return Ok((
                 pos,
@@ -429,15 +435,16 @@ fn scan_head(buf: &[u8], partial: &mut Option<Head>) -> Result<(usize, Option<Re
             }
             b'c' if ci_prefix(line, b"connection:") => {
                 let (close, keep_alive) = connection_tokens(&line[11..]);
-                head.close |= close;
-                head.keep_alive_token |= keep_alive;
+                head.flags |= u8::from(close) * Head::CLOSE;
+                head.flags |= u8::from(keep_alive) * Head::KEEP_ALIVE;
             }
             b't' if ci_prefix(line, b"transfer-encoding:") => {
                 // Repeated fields concatenate, so the last one decides whether
                 // chunked is the final coding
-                head.te_present = true;
+                head.flags |= Head::TE_PRESENT;
                 if let Some(chunked) = final_coding(&line[18..])? {
-                    head.te_chunked = chunked;
+                    head.flags =
+                        (head.flags & !Head::TE_CHUNKED) | (u8::from(chunked) * Head::TE_CHUNKED);
                 }
             }
             _ => {}
