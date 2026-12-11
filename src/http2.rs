@@ -1056,6 +1056,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
                         // server has agreed to h2; this flush carries the
                         // ClientHello.
                         let mut h2 = Connection::new();
+                        h2.set_status_events(P::TRACE);
                         if target.method == "HEAD" {
                             h2.set_head_request();
                         }
