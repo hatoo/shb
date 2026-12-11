@@ -69,7 +69,7 @@ fn assert_state(actual: &Connection, expected: &Connection) {
     let streams = |c: &Connection| {
         c.open
             .iter()
-            .map(|s| (s.id, s.sent, s.window, s.received, s.length, s.status))
+            .map(|s| (s.id, s.sent, s.window, s.received, s.status))
             .collect::<Vec<_>>()
     };
     assert_eq!(streams(actual), streams(expected));

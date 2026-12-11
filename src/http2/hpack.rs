@@ -11,8 +11,7 @@
 //! Responses go the other way: the client advertises
 //! `SETTINGS_HEADER_TABLE_SIZE = 0`, which forbids the peer's encoder from
 //! indexing, so decoding needs no dynamic table either. [`decode_response`]
-//! walks the whole block and reads `:status` and `content-length`; other
-//! values remain encoded, but Huffman literals are still validated.
+//! reads the first `:status` and skips the remainder of the block.
 
 use anyhow::{Result, bail};
 
@@ -266,101 +265,66 @@ fn read_str<'a>(buf: &'a [u8], pos: &mut usize) -> Result<(&'a [u8], bool)> {
     Ok((s, huffman))
 }
 
-/// Metadata needed to validate response completion. Invalid HTTP values are
-/// stream errors; malformed HPACK remains a connection error. Keep walking
-/// after a bad value so compression errors cannot hide behind it.
+/// First response status; other HTTP metadata is not used by the benchmark.
 #[derive(Clone, Copy, Debug)]
 pub struct ResponseHeaders {
     pub status: Option<u16>,
-    pub length: Option<u64>,
     pub malformed: bool,
 }
 
-/// Decode completion metadata from the entire field block, including fields
-/// after :status. No body or decoded string storage is needed.
+/// Read the first status and ignore the rest of the complete field block.
+/// The peer is told to use a zero-sized dynamic table.
 pub fn decode_response(block: &[u8]) -> Result<ResponseHeaders> {
-    let mut response = ResponseHeaders {
-        status: None,
-        length: None,
-        malformed: false,
-    };
     let mut pos = 0;
     while pos < block.len() {
         let first = block[pos];
         if first & 0x80 != 0 {
-            // Fully indexed field
             let index = decode_int(block, &mut pos, 7)?;
             if (STATUS_INDEX_LO..=STATUS_INDEX_HI).contains(&index) {
-                response.malformed |= response
-                    .status
-                    .replace(STATUS_BY_INDEX[(index - STATUS_INDEX_LO) as usize])
-                    .is_some();
+                return Ok(ResponseHeaders {
+                    status: Some(STATUS_BY_INDEX[(index - STATUS_INDEX_LO) as usize]),
+                    malformed: false,
+                });
             }
-            // The static content-length value is empty, not zero.
-            response.malformed |= index == 28;
-            if index == 0 {
-                bail!("HPACK index 0");
-            }
-            if index > 61 {
-                // The peer was told not to index, so it has no dynamic table
-                bail!("HPACK dynamic table reference");
+            if index == 0 || index > 61 {
+                bail!("unsupported HPACK index");
             }
             continue;
         }
-        // Literal field: incremental (01), size update (001), never (0001) or
-        // without indexing (0000)
         let name_index = if first & 0x40 != 0 {
             decode_int(block, &mut pos, 6)?
         } else if first & 0x20 != 0 {
-            // Dynamic table size update, no field follows
             decode_int(block, &mut pos, 5)?;
             continue;
         } else {
             decode_int(block, &mut pos, 4)?
         };
-
-        let (named_status, named_length) = if name_index == 0 {
+        let named_status = if name_index == 0 {
             let (name, huffman) = read_str(block, &mut pos)?;
             if huffman {
-                // RFC 7541 Appendix B gives one encoding of this fixed name;
-                // compare it directly without decoding or allocating a string.
-                let known = (
-                    name == b"\xb8\x84\x8d\x36\xa3",
-                    name == b"\x21\xea\x49\x6a\x4a\xd4\x16\xa9\x93\x3f",
-                );
-                if !known.0 && !known.1 {
-                    crate::huffman::validate(name)?;
-                }
-                known
+                name == b"\xb8\x84\x8d\x36\xa3"
             } else {
-                (name == b":status", name == b"content-length")
+                name == b":status"
             }
         } else {
             if name_index > 61 {
                 bail!("HPACK dynamic table reference");
             }
-            (
-                (STATUS_INDEX_LO..=STATUS_INDEX_HI).contains(&name_index),
-                name_index == 28,
-            )
+            (STATUS_INDEX_LO..=STATUS_INDEX_HI).contains(&name_index)
         };
         let (value, huffman) = read_str(block, &mut pos)?;
         if named_status {
-            match crate::status::status_value(value, huffman) {
-                Ok(status) => response.malformed |= response.status.replace(status).is_some(),
-                Err(_) => response.malformed = true,
-            }
-        } else if named_length {
-            match crate::status::decimal_value(value, huffman) {
-                Ok(length) => response.malformed |= response.length.replace(length).is_some(),
-                Err(_) => response.malformed = true,
-            }
-        } else if huffman {
-            // Ignoring a field's value must not hide a compression error.
-            crate::huffman::validate(value)?;
+            let status = crate::status::status_value(value, huffman).ok();
+            return Ok(ResponseHeaders {
+                status,
+                malformed: status.is_none(),
+            });
         }
     }
-    Ok(response)
+    Ok(ResponseHeaders {
+        status: None,
+        malformed: false,
+    })
 }
 
 #[cfg(test)]
@@ -377,7 +341,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ignored_huffman_names_and_values_still_require_valid_codes() {
+    fn arbitrary_sections_remain_bounded_without_huffman_validation() {
+        let mut seed = 0x123456789abcdef0u64;
+        for len in 0..128 {
+            for _ in 0..32 {
+                let mut block = Vec::new();
+                for _ in 0..len {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    block.push(seed as u8);
+                }
+                let _ = decode_response(&block);
+            }
+        }
+        for prefix in [0xff, 0x0f, 0x7f, 0x3f] {
+            let mut block = vec![prefix];
+            block.extend([0xff; 16]);
+            assert!(decode_response(&block).is_err());
+        }
+    }
+
+    #[test]
+    fn ignored_huffman_names_and_values_are_skipped() {
         for mode in [0x00, 0x10, 0x40] {
             for bad in [
                 &b"\xff\xff\xff\xff"[..],
@@ -386,14 +372,16 @@ mod tests {
                 b"\xfe",
                 b"\xb8\x84\x8d\x36\xa3\xff",
             ] {
-                // Both sides of :status, including never/incrementally indexed
-                // fields and indexed names, must reject the compression error.
+                // Unknown strings are skipped on either side of the first status.
                 for prefix in [&b""[..], &b"\x88"[..]] {
                     let mut name = prefix.to_vec();
                     name.extend_from_slice(&[mode, 0x80 | bad.len() as u8]);
                     name.extend_from_slice(bad);
                     name.extend_from_slice(b"\x02ok\x8e");
-                    assert!(decode_response(&name).is_err(), "{name:?}");
+                    assert_eq!(
+                        decode_response(&name).unwrap().status,
+                        Some(if prefix.is_empty() { 500 } else { 200 })
+                    );
                     for indexed in [false, true] {
                         let mut value = prefix.to_vec();
                         if indexed {
@@ -404,7 +392,10 @@ mod tests {
                         value.push(0x80 | bad.len() as u8);
                         value.extend_from_slice(bad);
                         value.push(0x8e);
-                        assert!(decode_response(&value).is_err(), "{value:?}");
+                        assert_eq!(
+                            decode_response(&value).unwrap().status,
+                            Some(if prefix.is_empty() { 500 } else { 200 })
+                        );
                     }
                 }
             }
@@ -412,7 +403,7 @@ mod tests {
     }
 
     #[test]
-    fn ignored_huffman_validates_the_last_byte_of_long_fields() {
+    fn ignored_huffman_tail_does_not_affect_status() {
         for name in [false, true] {
             // 0x1f encodes 'a' plus padding; concatenate the byte-aligned
             // five-bit code for eight 'a's instead, then end on legal padding.
@@ -431,22 +422,21 @@ mod tests {
             assert!(!decode_response(&block).unwrap().malformed);
             let last = start + 5 * 4096;
             block[last] = 0xfe;
-            assert!(decode_response(&block).is_err());
+            assert_eq!(decode_response(&block).unwrap().status, Some(200));
         }
     }
 
     #[test]
-    fn ignored_errors_cannot_hide_behind_malformed_numeric_fields() {
-        for prefix in [b"\x08\x032x0".as_slice(), b"\x88\x0f\x0d\x82\x0b\x3e"] {
-            assert!(decode_response(prefix).unwrap().malformed);
-            let mut block = prefix.to_vec();
-            block.extend_from_slice(b"\x0f\x27\x81\xfe");
-            assert!(decode_response(&block).is_err());
+    fn malformed_first_status_remains_an_error() {
+        for tail in [b"".as_slice(), b"\x0f\x27\x81\xfe"] {
+            let mut block = b"\x08\x032x0".to_vec();
+            block.extend_from_slice(tail);
+            assert!(decode_response(&block).unwrap().malformed);
         }
     }
 
     #[test]
-    fn content_length_names_and_values_support_plain_huffman_and_static_names() {
+    fn content_length_names_and_values_do_not_affect_status() {
         for mode in [0x00, 0x10, 0x40] {
             for (name, mask) in [
                 (b"content-length".as_slice(), 0),
@@ -467,7 +457,7 @@ mod tests {
                         }
                         let decoded = decode_response(&block).unwrap();
                         assert!(!decoded.malformed, "{block:?}");
-                        assert_eq!((decoded.status, decoded.length), (Some(200), Some(13)));
+                        assert_eq!(decoded.status, Some(200));
                     }
                 }
             }
@@ -479,12 +469,12 @@ mod tests {
         ] {
             let decoded = decode_response(block).unwrap();
             assert!(!decoded.malformed);
-            assert_eq!((decoded.status, decoded.length), (Some(200), Some(13)));
+            assert_eq!(decoded.status, Some(200));
         }
     }
 
     #[test]
-    fn invalid_values_and_duplicate_fields_are_stream_errors() {
+    fn invalid_lengths_and_duplicate_fields_after_status_are_ignored() {
         for value in [
             b"".as_slice(),
             b"-1",
@@ -494,7 +484,7 @@ mod tests {
         ] {
             let mut block = vec![0x88];
             literal_indexed_name(&mut block, 28, value);
-            assert!(decode_response(&block).unwrap().malformed);
+            assert_eq!(decode_response(&block).unwrap().status, Some(200));
         }
         for block in [
             b"\x88\x88".as_slice(),
@@ -502,14 +492,17 @@ mod tests {
             b"\x88\x0f\x0d\x010\x0f\x0d\x011",
             b"\x88\x0f\x0d\x010\x0f\x0d\x010",
             b"\x88\x0f\x0d\x82\x0b\x3e", // bad Huffman padding
-            b"\x08\x032x0",
         ] {
-            assert!(decode_response(block).unwrap().malformed, "{block:?}");
+            assert_eq!(
+                decode_response(block).unwrap().status,
+                Some(200),
+                "{block:?}"
+            );
         }
     }
 
     #[test]
-    fn compression_errors_after_status_or_bad_values_are_not_skipped() {
+    fn compression_errors_after_status_are_skipped() {
         for prefix in [b"\x88".as_slice(), b"\x88\x0f\x0d\x01x"] {
             for tail in [
                 b"\xff".as_slice(),
@@ -520,7 +513,11 @@ mod tests {
             ] {
                 let mut block = prefix.to_vec();
                 block.extend_from_slice(tail);
-                assert!(decode_response(&block).is_err(), "{block:?}");
+                assert_eq!(
+                    decode_response(&block).unwrap().status,
+                    Some(200),
+                    "{block:?}"
+                );
             }
         }
     }
@@ -714,8 +711,11 @@ mod tests {
             block.push(0x8e);
             assert_eq!(find_status(&block).unwrap(), Some(500), "{name:?}");
         }
-        // The former excess-padding lookalike must fail compression validation.
-        assert!(find_status(b"\x00\x86\xb8\x84\x8d\x36\xa3\xff\x03200").is_err());
+        // Excess padding does not turn an ignored name into :status.
+        assert_eq!(
+            find_status(b"\x00\x86\xb8\x84\x8d\x36\xa3\xff\x03200").unwrap(),
+            None
+        );
         assert_eq!(
             find_status(b"\x00\x05\xb8\x84\x8d\x36\xa3\x03200").unwrap(),
             None

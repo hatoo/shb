@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock
 from h2_finalization import audit, cases, decode_wire, response, write_controls
 
 
-def evidence(name='short-length'):
+def evidence(name='data-before-final'):
     case = cases()[name]
     ok = 8 if case['status'] is not None else 0
     report = dict(protocol='HTTP/2', threads=1, connections=1,

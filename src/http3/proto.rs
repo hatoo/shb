@@ -175,6 +175,17 @@ impl ResponseReader {
                 if len > 1 << 20 {
                     bail!("oversized HTTP/3 field section");
                 }
+                if self.status != 0 {
+                    if self.trailers {
+                        bail!("multiple HTTP/3 trailer sections");
+                    }
+                    // Trailer metadata is unused. Consume by frame length,
+                    // including across reads, without buffering the section.
+                    self.trailers = true;
+                    pos += header_len;
+                    self.skip = len;
+                    continue;
+                }
                 let end = pos + header_len + len as usize;
                 if buf.len() < end {
                     // Wait for the whole field section: decoding it in pieces
@@ -192,9 +203,6 @@ impl ResponseReader {
                     (0, Some(code)) if (200..600).contains(&code) => {
                         self.status = code;
                         self.no_body |= matches!(code, 204 | 304);
-                    }
-                    (200..=599, None) if !self.trailers => {
-                        self.trailers = true;
                     }
                     _ => bail!("invalid HTTP/3 response headers"),
                 }
@@ -399,7 +407,7 @@ mod tests {
     }
 
     #[test]
-    fn status_skips_later_huffman_but_trailer_fields_are_still_decoded() {
+    fn status_and_trailer_metadata_skip_unused_huffman() {
         let bad = b"\x56\x84\xff\xff\xff\xff"; // server: EOS
         for prefix in [b"\0\0\xd9".as_slice(), b"\0\0\xd8", b"\0\0"] {
             let mut section = prefix.to_vec();
@@ -415,11 +423,7 @@ mod tests {
                 let result = reader
                     .feed(&wire[..split])
                     .and_then(|()| reader.feed(&wire[split..]));
-                assert_eq!(
-                    result.is_err(),
-                    prefix.len() == 2,
-                    "{prefix:?} split {split}"
-                );
+                assert!(result.is_ok(), "{prefix:?} split {split}");
             }
         }
     }
@@ -496,11 +500,33 @@ mod tests {
     }
 
     #[test]
-    fn second_status_is_rejected_but_trailer_length_is_ignored() {
+    fn trailers_are_not_buffered_and_must_reach_their_frame_boundary() {
+        let initial = response(25, None, b"body");
+        let mut header = varint(FRAME_HEADERS);
+        header.extend(varint(65536));
+        let mut reader = ResponseReader::default();
+        reader.feed(&initial).unwrap();
+        for byte in header {
+            reader.feed(&[byte]).unwrap();
+        }
+        assert!(reader.pending.is_empty());
+        assert!(!reader.complete());
+        for _ in 0..63 {
+            reader.feed(&[0xff; 1024]).unwrap();
+            assert!(reader.pending.is_empty());
+            assert!(!reader.complete());
+        }
+        reader.feed(&[0xff; 1024]).unwrap();
+        assert!(reader.pending.is_empty());
+        assert!(reader.complete());
+    }
+
+    #[test]
+    fn trailer_status_and_length_are_ignored() {
         for section in [b"\0\0\xd9".as_slice(), b"\0\0\xd8", b"\0\0\x54\x010"] {
             let mut bytes = response(25, Some(b"13"), b"short");
             bytes.extend(frame(FRAME_HEADERS, section));
-            check_splits(&bytes, false, section == b"\0\0\x54\x010");
+            check_splits(&bytes, false, true);
         }
     }
 

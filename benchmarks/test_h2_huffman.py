@@ -94,18 +94,18 @@ class HuffmanAccountingTests(unittest.TestCase):
         return dict(case='/huffman-eos-value', workers=1, tls=False, baseline=False,
                     failures=[], exit=0,
                     cleanup=dict(client_reaped=True, communication_joined=True, server_closed=True, peers_closed=True),
-                    stdout=json.dumps(dict(requests=dict(total=2, ok=0, errors=2, connectErrors=0),
-                                           requestBudget=dict(used=2, unresolved=0), statusCodes={},
-                                           latencySamples=0, latencySeconds=None,
+                    stdout=json.dumps(dict(requests=dict(total=2, ok=2, errors=0, connectErrors=0),
+                                           requestBudget=dict(used=2, unresolved=0), statusCodes={'200': 2},
+                                           latencySamples=2, latencySeconds={},
                                            protocol='HTTP/2', threads=1, connections=1)),
-                    stderr='HPACK Huffman EOS',
+                    stderr='',
                     peers=[dict(alpn=None, close_stage=None, requests=[dict(id=1, method='GET')],
                                 writes=response_wire('/huffman-eos-value', 1).hex()) for _ in range(2)])
 
-    def test_error_and_write_evidence_is_required(self):
+    def test_completion_and_write_evidence_is_required(self):
         row = self.row()
-        self.assertEqual(audit(row), dict(samples=0, errors=2, requests=2))
-        for change in [dict(stderr=''), dict(stderr='HPACK Huffman EOS [timeout]'),
+        self.assertEqual(audit(row), dict(samples=2, errors=0, requests=2))
+        for change in [dict(stderr='[timeout]'),
                        dict(exit=1), dict(failures=['failed']), dict(cleanup={})]:
             with self.assertRaises(ValueError):
                 audit(row | change)
@@ -135,8 +135,7 @@ class HuffmanAccountingTests(unittest.TestCase):
         report.update(latencySamples=2, latencySeconds={}, statusCodes={'200': 2})
         changed = row | dict(stdout=json.dumps(report), stderr='', baseline=True)
         self.assertEqual(audit(changed), dict(samples=2, errors=0, requests=2))
-        with self.assertRaises(ValueError):
-            audit(changed | dict(baseline=False))
+        self.assertEqual(audit(changed | dict(baseline=False)), dict(samples=2, errors=0, requests=2))
 
 
 if __name__ == '__main__':
