@@ -53,7 +53,7 @@ fn check(wire: &[u8], head: bool, valid: bool) {
 }
 
 #[test]
-fn content_length_requires_the_complete_unpadded_body() {
+fn completion_uses_end_stream_instead_of_content_length() {
     for body in [
         b"".as_slice(),
         b"short",
@@ -66,15 +66,11 @@ fn content_length_requires_the_complete_unpadded_body() {
             payload.extend_from_slice(body);
             payload.resize(payload.len() + padding as usize, 0);
             wire.extend(frame(DATA, FLAG_PADDED | FLAG_END_STREAM, 1, &payload));
-            check(&wire, false, body.len() == 13);
+            check(&wire, false, true);
         }
     }
     for length in [None, Some(b"0".as_slice()), Some(b"13")] {
-        check(
-            &frame(HEADERS, 5, 1, &headers(200, length)),
-            false,
-            length != Some(b"13"),
-        );
+        check(&frame(HEADERS, 5, 1, &headers(200, length)), false, true);
     }
     let mut wire = frame(HEADERS, 4, 1, &headers(200, None));
     wire.extend(frame(DATA, 1, 1, b"unknown length"));
@@ -87,7 +83,7 @@ fn head_and_status_without_content_preserve_representation_lengths() {
         (true, 200, Some(b"13".as_slice()), true),
         (false, 304, Some(b"13"), true),
         (false, 204, None, true),
-        (false, 204, Some(b"0"), false),
+        (false, 204, Some(b"0"), true),
     ] {
         check(&frame(HEADERS, 5, 1, &headers(status, length)), head, valid);
         let mut wire = frame(HEADERS, 4, 1, &headers(status, length));
@@ -117,16 +113,14 @@ fn interim_continuation_and_trailers_cannot_replace_final_metadata() {
     ] {
         let mut wire = initial.clone();
         wire.extend(frame(HEADERS, flags, 1, block));
-        check(&wire, false, false);
+        check(&wire, false, block == b"\x0f\x0d\x010");
     }
     for status in [99, 101, 103, 600] {
         check(&frame(HEADERS, 5, 1, &headers(status, None)), false, false);
     }
-    check(
-        &frame(HEADERS, 4, 1, &headers(103, Some(b"0"))),
-        false,
-        false,
-    );
+    let mut interim = frame(HEADERS, 4, 1, &headers(103, Some(b"0")));
+    interim.extend(frame(HEADERS, 5, 1, &headers(200, None)));
+    check(&interim, false, true);
     check(&frame(DATA, 1, 1, &[]), false, false);
     check(&frame(HEADERS, 5, 1, &[]), false, false);
 }

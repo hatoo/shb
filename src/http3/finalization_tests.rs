@@ -139,11 +139,11 @@ fn reset_and_goaway_precedence_preserve_refunds_and_exact_errors() {
 }
 
 #[test]
-fn malformed_fields_before_status_fail_without_false_samples() {
+fn truncated_fields_before_status_fail_without_false_samples() {
     for invalid in [
-        b"\x01\x09\0\0\x56\x84\xff\xff\xff\xff\xd9".as_slice(),
-        b"\x01\x09\0\0\x2c\xff\xff\xff\xff\0\xd9",
-        &[VALID, b"\x01\x08\0\0\x56\x84\xff\xff\xff\xff"].concat(),
+        b"\x01\x05\0\0\x56\x84\xff".as_slice(),
+        b"\x01\x04\0\0\x2c\xff",
+        b"\x01\x03\0\0\xff",
     ] {
         let (mut conn, mut stats, mut started) = fixture();
         // Complete one earlier response, then fail a later read batch. The

@@ -23,18 +23,18 @@ def evidence(name='indexed-eos', baseline=False):
 
 
 class QpackHuffmanTests(unittest.TestCase):
-    def test_invalid_metadata_acceptance_depends_on_position(self):
+    def test_unused_huffman_is_ignored_before_and_after_status(self):
         fixtures = cases()
         for kind in ('indexed', 'literal-value', 'literal-name'):
             for malformed in ('eos', 'zero-padding', 'excess-padding', 'truncated'):
                 name = kind + '-' + malformed
                 self.assertFalse(fixtures[name]['oracle_valid'])
                 self.assertEqual(fixtures[name]['status'], 200)
-                self.assertIsNone(fixtures['before-' + name]['status'])
+                self.assertEqual(fixtures['before-' + name]['status'], 200)
                 audit(evidence(name))
                 audit(evidence('before-' + name))
         self.assertEqual(fixtures['invalid-interim']['status'], 200)
-        self.assertIsNone(fixtures['invalid-trailers']['status'])
+        self.assertEqual(fixtures['invalid-trailers']['status'], 200)
 
     def test_oracles_and_both_qpack_literal_representations(self):
         import pylsqpack
@@ -48,7 +48,7 @@ class QpackHuffmanTests(unittest.TestCase):
         for kind in ('indexed', 'literal-value', 'literal-name'):
             self.assertIn(kind+'-eos', BASELINE_CASES)
 
-    def test_ignored_tail_is_accepted_but_invalid_trailers_are_rejected(self):
+    def test_ignored_tail_and_trailers_are_accepted(self):
         row = evidence(baseline=True)
         audit(row)
         row['baseline'] = False
@@ -56,8 +56,7 @@ class QpackHuffmanTests(unittest.TestCase):
         row = evidence('invalid-trailers', baseline=True)
         audit(row)
         row['baseline'] = False
-        with self.assertRaises(ValueError):
-            audit(row)
+        audit(row)
         audit(evidence('before-indexed-eos'))
         audit(evidence())
         audit(evidence('valid-small'))

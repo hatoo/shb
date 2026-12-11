@@ -117,12 +117,14 @@ $ shb --disable-keepalive -c 100 http://127.0.0.1:8080/       # a fresh connecti
 and `--disable-keepalive` only applies to HTTP/1.1. Omit `--rate` to issue
 requests as fast as the available connections and streams allow.
 
-HTTP/3 response parsing assumes valid server metadata: it reads the first
-`:status`, then skips the remaining fields in that HEADERS section, including
-Content-Length. Completion requires QUIC FIN and complete HTTP/3 frames; it does
-not validate the declared body length or later header fields. A server that ends
-a response on a frame boundary despite promising more body bytes can therefore
-be counted as successful. Resets and truncated frames remain errors.
+HTTP/2 and HTTP/3 response parsing assumes valid server metadata. It reads the
+first `:status` in each decoded header block and skips its remaining fields,
+including Content-Length. Unused Huffman
+strings before the status are skipped by their encoded length without validation.
+HTTP/3 trailer sections are skipped without buffering or decoding their fields.
+Completion still requires END_STREAM (HTTP/2) or QUIC FIN (HTTP/3) and complete
+frames. A response ending on a frame boundary despite promising more body bytes
+can therefore count as successful. Resets and truncated frames remain errors.
 
 ### Options
 
