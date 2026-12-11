@@ -160,6 +160,8 @@ pub struct Connection {
     peer_preface_seen: bool,
     /// Every request on this connection has the same method.
     is_head: bool,
+    /// Header status events are useful only when the caller records tracing.
+    emit_status: bool,
 }
 
 impl Connection {
@@ -185,7 +187,14 @@ impl Connection {
             goaway: false,
             peer_preface_seen: false,
             is_head: false,
+            emit_status: true,
         }
+    }
+
+    /// Status events are only consumed by request tracing. Keep them enabled
+    /// by default for callers that inspect the complete protocol event stream.
+    pub fn set_status_events(&mut self, enabled: bool) {
+        self.emit_status = enabled;
     }
 
     /// Configure HEAD response semantics before opening any streams.
@@ -248,37 +257,46 @@ impl Connection {
         let end_stream = if body.is_empty() { FLAG_END_STREAM } else { 0 };
         let max = self.peer_max_frame as usize;
 
-        let (prefix, prefix_len) = self
-            .table_size_update
-            .take()
-            .map(hpack::size_update_bytes)
-            .unwrap_or(([0; 6], 0));
-        let total = prefix_len + block.len();
-        let mut pos = 0;
-        loop {
-            let end = (pos + max).min(total);
-            let first = pos == 0;
-            let flags = if end == total { FLAG_END_HEADERS } else { 0 }
-                | if first { end_stream } else { 0 };
-            self.out.reserve(FRAME_HEADER_LEN + end - pos);
-            self.frame_header(
-                end - pos,
-                if first { HEADERS } else { CONTINUATION },
-                flags,
-                id,
-            );
-            if pos < prefix_len {
-                self.out
-                    .extend_from_slice(&prefix[pos..end.min(prefix_len)]);
+        // Most requests fit one HEADERS frame and owe no HPACK size update.
+        // Avoid the prefix/splitting loop for that common case.
+        if self.table_size_update.is_none() && block.len() <= max {
+            self.out.reserve(FRAME_HEADER_LEN + block.len());
+            self.frame_header(block.len(), HEADERS, FLAG_END_HEADERS | end_stream, id);
+            self.out.extend_from_slice(block);
+        } else {
+            let (prefix, prefix_len) = self
+                .table_size_update
+                .take()
+                .map(hpack::size_update_bytes)
+                .unwrap_or(([0; 6], 0));
+            let total = prefix_len + block.len();
+            let mut pos = 0;
+            loop {
+                let end = (pos + max).min(total);
+                let first = pos == 0;
+                let flags = if end == total { FLAG_END_HEADERS } else { 0 }
+                    | if first { end_stream } else { 0 };
+                self.out.reserve(FRAME_HEADER_LEN + end - pos);
+                self.frame_header(
+                    end - pos,
+                    if first { HEADERS } else { CONTINUATION },
+                    flags,
+                    id,
+                );
+                if pos < prefix_len {
+                    self.out
+                        .extend_from_slice(&prefix[pos..end.min(prefix_len)]);
+                }
+                if end > prefix_len {
+                    self.out.extend_from_slice(
+                        &block[pos.saturating_sub(prefix_len)..end - prefix_len],
+                    );
+                }
+                if end == total {
+                    break;
+                }
+                pos = end;
             }
-            if end > prefix_len {
-                self.out
-                    .extend_from_slice(&block[pos.saturating_sub(prefix_len)..end - prefix_len]);
-            }
-            if end == total {
-                break;
-            }
-            pos = end;
         }
 
         self.open.push(
@@ -622,10 +640,12 @@ impl Connection {
                 (0, Some(code)) if (200..600).contains(&code) => {
                     s.status = code;
                     s.no_body |= matches!(code, 204 | 304);
-                    events.push(Event::Status {
-                        stream_id: stream,
-                        status: code,
-                    });
+                    if self.emit_status {
+                        events.push(Event::Status {
+                            stream_id: stream,
+                            status: code,
+                        });
+                    }
                     true
                 }
                 // Trailers must finish the response.
@@ -900,6 +920,30 @@ mod tests {
     mod settings_bounds;
     mod settings_fold;
     mod windows;
+
+    #[test]
+    fn status_events_can_be_disabled_without_losing_completion_status() {
+        for enabled in [false, true] {
+            let mut c = connected();
+            c.set_status_events(enabled);
+            let id = c.start_stream(&[0x82, 0x84], &[]).unwrap();
+            let mut events = Vec::new();
+            c.feed(&frame(HEADERS, FLAG_END_HEADERS, id, &[0x88]), &mut events)
+                .unwrap();
+            assert_eq!(events.len(), usize::from(enabled));
+            if enabled {
+                assert!(
+                    matches!(events[0], Event::Status { stream_id, status: 200 } if stream_id == id)
+                );
+            }
+            events.clear();
+            c.feed(&frame(DATA, FLAG_END_STREAM, id, b"ok"), &mut events)
+                .unwrap();
+            assert!(
+                matches!(events.as_slice(), [Event::End { stream_id, status: 200 }] if *stream_id == id)
+            );
+        }
+    }
 
     fn frame(kind: u8, flags: u8, stream: u32, payload: &[u8]) -> Vec<u8> {
         let len = payload.len() as u32;

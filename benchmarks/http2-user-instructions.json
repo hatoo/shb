@@ -1,0 +1,2270 @@
+{
+  "baseline": "11853a4",
+  "binary_sha256": {
+    "base": "156f2bbcd9374342204e05399cf47198c01cf89c3c1a101197713c93753796bf",
+    "send": "f4258a27f33ac65be1e79f801188bba1f3d7408603493643b92e3df73a6657bc",
+    "status": "01d32eb29903ce2132d3e12f1036acca8521c15f559cb2419109007ba964ffc2",
+    "cache": "462451db30f5b177e0f1d72c09984d9ed43ac327a54b8e2cc537c61fff987594",
+    "final": "f37f93770464489b2aa4e5d659132e88224066a23510a07414c9a59c325f8787"
+  },
+  "method": "Screen: 3 alternating/rotating blocks, base/send/status/cache, 3 million requests each, perf instructions:u,cycles:u. WSL final: 3 counter pairs and 5 ordinary pairs, 3 million requests. Native final: 3 counter pairs and 3 ordinary pairs, 1 million requests. Warmups 100k per binary/case. All measured cases use nginx, h2c, 13-byte responses. WSL t16 with c32/p32 and c100/p100, 16 nginx workers. Native t1 on CPU2 with c8/p32 and c32/p100, nginx one worker on CPU0.",
+  "runs": {
+    "screen_wsl": [
+      {
+        "case": "c32-p32",
+        "rep": 0,
+        "variant": "base",
+        "rps": 547926.6369212528,
+        "user": 0.786413,
+        "system": 9.739983,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2590035277,
+          "cycles:u": 2648727709
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 0,
+        "variant": "send",
+        "rps": 605821.6290100749,
+        "user": 0.813794,
+        "system": 9.642749,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2431610774,
+          "cycles:u": 2562745466
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 0,
+        "variant": "status",
+        "rps": 474676.0924900012,
+        "user": 0.7505660000000001,
+        "system": 9.726368,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2526546183,
+          "cycles:u": 2653413932
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 0,
+        "variant": "cache",
+        "rps": 623888.5007833343,
+        "user": 0.7774420000000002,
+        "system": 9.750526,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2579743618,
+          "cycles:u": 2613541147
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 1,
+        "variant": "send",
+        "rps": 641030.1811082015,
+        "user": 0.7810609999999993,
+        "system": 9.718173,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2460133320,
+          "cycles:u": 2548698017
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 1,
+        "variant": "status",
+        "rps": 597121.6285721416,
+        "user": 0.7591140000000003,
+        "system": 9.581859999999999,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2539441583,
+          "cycles:u": 2576940283
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 1,
+        "variant": "cache",
+        "rps": 683015.2039947109,
+        "user": 0.795941,
+        "system": 9.660455999999996,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2568559468,
+          "cycles:u": 2590788001
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 1,
+        "variant": "base",
+        "rps": 696360.0016923498,
+        "user": 0.7606679999999999,
+        "system": 9.676045000000002,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2582981841,
+          "cycles:u": 2639990734
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 2,
+        "variant": "status",
+        "rps": 493117.1528029955,
+        "user": 0.7717559999999999,
+        "system": 10.039203,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2515739230,
+          "cycles:u": 2606771162
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 2,
+        "variant": "cache",
+        "rps": 634131.0231572646,
+        "user": 0.8731729999999995,
+        "system": 10.116804000000002,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2595134458,
+          "cycles:u": 2807931567
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 2,
+        "variant": "base",
+        "rps": 557155.9200056546,
+        "user": 0.7738750000000003,
+        "system": 10.124645999999998,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2580663782,
+          "cycles:u": 2671438472
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 2,
+        "variant": "send",
+        "rps": 618370.5361822919,
+        "user": 0.7743280000000006,
+        "system": 9.631073,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2441918939,
+          "cycles:u": 2519463072
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 0,
+        "variant": "base",
+        "rps": 978966.6499317866,
+        "user": 0.7739270000000005,
+        "system": 9.427757999999983,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2657017579,
+          "cycles:u": 2616598816
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 0,
+        "variant": "send",
+        "rps": 932579.6703162069,
+        "user": 0.6871659999999995,
+        "system": 9.196001000000024,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2532824175,
+          "cycles:u": 2514227437
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 0,
+        "variant": "status",
+        "rps": 983523.9545860057,
+        "user": 0.7976670000000006,
+        "system": 9.242418999999984,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2619479898,
+          "cycles:u": 2572154651
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 0,
+        "variant": "cache",
+        "rps": 925396.6173402467,
+        "user": 0.6838040000000003,
+        "system": 9.738157000000001,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2660580955,
+          "cycles:u": 2668102868
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 1,
+        "variant": "send",
+        "rps": 922164.3271268544,
+        "user": 0.7853960000000004,
+        "system": 9.394498999999996,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2526947537,
+          "cycles:u": 2580826568
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 1,
+        "variant": "status",
+        "rps": 957092.4899181384,
+        "user": 0.7428239999999988,
+        "system": 9.232638000000009,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2607252364,
+          "cycles:u": 2553075639
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 1,
+        "variant": "cache",
+        "rps": 959995.5695820466,
+        "user": 0.7123939999999997,
+        "system": 9.196955000000003,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2658299510,
+          "cycles:u": 2582041057
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 1,
+        "variant": "base",
+        "rps": 955859.502018668,
+        "user": 0.7755590000000012,
+        "system": 9.268459000000007,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2676512200,
+          "cycles:u": 2584605875
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 2,
+        "variant": "status",
+        "rps": 988321.7350620585,
+        "user": 0.7407140000000005,
+        "system": 9.232675999999998,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2619303512,
+          "cycles:u": 2558966044
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 2,
+        "variant": "cache",
+        "rps": 975485.7663051187,
+        "user": 0.721781,
+        "system": 9.29701399999999,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2647871877,
+          "cycles:u": 2620148180
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 2,
+        "variant": "base",
+        "rps": 973502.4035725669,
+        "user": 0.7513329999999989,
+        "system": 9.226084000000014,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2674288664,
+          "cycles:u": 2542420244
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 2,
+        "variant": "send",
+        "rps": 978432.9915620907,
+        "user": 0.6241790000000016,
+        "system": 9.315885999999978,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2515250706,
+          "cycles:u": 2488264842
+        }
+      }
+    ],
+    "screen_native": [
+      {
+        "case": "c8-p32",
+        "rep": 0,
+        "variant": "base",
+        "rps": 150001.05965998583,
+        "user": 0.3078,
+        "system": 2.669901,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2531849218,
+          "cycles:u": 890255235
+        }
+      },
+      {
+        "case": "c8-p32",
+        "rep": 0,
+        "variant": "send",
+        "rps": 152676.96109272537,
+        "user": 0.261805,
+        "system": 2.545203,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2438753194,
+          "cycles:u": 845033917
+        }
+      },
+      {
+        "case": "c8-p32",
+        "rep": 0,
+        "variant": "status",
+        "rps": 150033.0184640269,
+        "user": 0.3009099999999999,
+        "system": 2.701404,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2518407098,
+          "cycles:u": 895377520
+        }
+      },
+      {
+        "case": "c8-p32",
+        "rep": 0,
+        "variant": "cache",
+        "rps": 151597.67399993842,
+        "user": 0.2798680000000001,
+        "system": 2.65601,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2557553814,
+          "cycles:u": 878067877
+        }
+      },
+      {
+        "case": "c8-p32",
+        "rep": 1,
+        "variant": "send",
+        "rps": 151872.21796465502,
+        "user": 0.2613669999999999,
+        "system": 2.4849580000000007,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2426780946,
+          "cycles:u": 836769235
+        }
+      },
+      {
+        "case": "c8-p32",
+        "rep": 1,
+        "variant": "status",
+        "rps": 152665.73960735547,
+        "user": 0.31063799999999997,
+        "system": 2.589511,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2519507094,
+          "cycles:u": 901989135
+        }
+      },
+      {
+        "case": "c8-p32",
+        "rep": 1,
+        "variant": "cache",
+        "rps": 151208.71814332067,
+        "user": 0.2823100000000003,
+        "system": 2.4930999999999983,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2563684803,
+          "cycles:u": 884436075
+        }
+      },
+      {
+        "case": "c8-p32",
+        "rep": 1,
+        "variant": "base",
+        "rps": 150498.64688831253,
+        "user": 0.3309359999999999,
+        "system": 2.460809000000001,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2567832727,
+          "cycles:u": 916535372
+        }
+      },
+      {
+        "case": "c8-p32",
+        "rep": 2,
+        "variant": "status",
+        "rps": 151015.79586594916,
+        "user": 0.294311,
+        "system": 2.5901940000000003,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2511670266,
+          "cycles:u": 859041011
+        }
+      },
+      {
+        "case": "c8-p32",
+        "rep": 2,
+        "variant": "cache",
+        "rps": 149724.3391279752,
+        "user": 0.31997699999999973,
+        "system": 2.5981009999999998,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2562241848,
+          "cycles:u": 863739605
+        }
+      },
+      {
+        "case": "c8-p32",
+        "rep": 2,
+        "variant": "base",
+        "rps": 150142.49370206703,
+        "user": 0.2875310000000004,
+        "system": 2.6598679999999995,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2566016082,
+          "cycles:u": 917584272
+        }
+      },
+      {
+        "case": "c8-p32",
+        "rep": 2,
+        "variant": "send",
+        "rps": 151573.08855990085,
+        "user": 0.2786259999999996,
+        "system": 2.5936650000000014,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2431288742,
+          "cycles:u": 846885681
+        }
+      },
+      {
+        "case": "c32-p100",
+        "rep": 0,
+        "variant": "base",
+        "rps": 153982.3902950351,
+        "user": 0.35821400000000025,
+        "system": 2.244570999999997,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2501621629,
+          "cycles:u": 894780023
+        }
+      },
+      {
+        "case": "c32-p100",
+        "rep": 0,
+        "variant": "send",
+        "rps": 153610.30888859788,
+        "user": 0.29406099999999924,
+        "system": 2.291252,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2385799607,
+          "cycles:u": 810122965
+        }
+      },
+      {
+        "case": "c32-p100",
+        "rep": 0,
+        "variant": "status",
+        "rps": 152854.5465974843,
+        "user": 0.3265090000000006,
+        "system": 2.3142640000000014,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2470711608,
+          "cycles:u": 828094153
+        }
+      },
+      {
+        "case": "c32-p100",
+        "rep": 0,
+        "variant": "cache",
+        "rps": 152220.23110515098,
+        "user": 0.30461399999999994,
+        "system": 2.343153000000001,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2516534935,
+          "cycles:u": 853156003
+        }
+      },
+      {
+        "case": "c32-p100",
+        "rep": 1,
+        "variant": "send",
+        "rps": 152977.77869400816,
+        "user": 0.2884399999999996,
+        "system": 2.3240070000000017,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2376789095,
+          "cycles:u": 817763168
+        }
+      },
+      {
+        "case": "c32-p100",
+        "rep": 1,
+        "variant": "status",
+        "rps": 153726.66708226808,
+        "user": 0.3159010000000002,
+        "system": 2.2817620000000005,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2459902896,
+          "cycles:u": 846782872
+        }
+      },
+      {
+        "case": "c32-p100",
+        "rep": 1,
+        "variant": "cache",
+        "rps": 153569.31261135297,
+        "user": 0.31843600000000016,
+        "system": 2.2442489999999964,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2522834438,
+          "cycles:u": 849693411
+        }
+      },
+      {
+        "case": "c32-p100",
+        "rep": 1,
+        "variant": "base",
+        "rps": 152460.61760907958,
+        "user": 0.3319130000000001,
+        "system": 2.3039150000000035,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2525772982,
+          "cycles:u": 889110169
+        }
+      },
+      {
+        "case": "c32-p100",
+        "rep": 2,
+        "variant": "status",
+        "rps": 153982.5942773951,
+        "user": 0.3606619999999996,
+        "system": 2.1880039999999994,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2476753372,
+          "cycles:u": 857692657
+        }
+      },
+      {
+        "case": "c32-p100",
+        "rep": 2,
+        "variant": "cache",
+        "rps": 150898.83658578413,
+        "user": 0.2972999999999999,
+        "system": 2.392268999999999,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2520568639,
+          "cycles:u": 841991747
+        }
+      },
+      {
+        "case": "c32-p100",
+        "rep": 2,
+        "variant": "base",
+        "rps": 153681.504415893,
+        "user": 0.3503350000000003,
+        "system": 2.1890569999999983,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2517291672,
+          "cycles:u": 885032048
+        }
+      },
+      {
+        "case": "c32-p100",
+        "rep": 2,
+        "variant": "send",
+        "rps": 153663.4176015086,
+        "user": 0.3490000000000002,
+        "system": 2.1797260000000023,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2377459093,
+          "cycles:u": 848044021
+        }
+      }
+    ],
+    "final_counters_wsl": [
+      {
+        "case": "c32-p32",
+        "rep": 0,
+        "variant": "base",
+        "rps": 664448.8214026185,
+        "user": 0.717476,
+        "system": 10.041333,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2592191382,
+          "cycles:u": 2685136257
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 0,
+        "variant": "final",
+        "rps": 674344.6381297164,
+        "user": 0.6806630000000001,
+        "system": 10.52282,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2397780128,
+          "cycles:u": 2668921134
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 1,
+        "variant": "final",
+        "rps": 592386.4312321657,
+        "user": 0.8670429999999998,
+        "system": 9.633469999999999,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2421727571,
+          "cycles:u": 2622428548
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 1,
+        "variant": "base",
+        "rps": 665757.450740902,
+        "user": 0.7418430000000003,
+        "system": 10.219075,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2592712008,
+          "cycles:u": 2677084058
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 2,
+        "variant": "base",
+        "rps": 740949.5765556156,
+        "user": 0.8497429999999997,
+        "system": 9.898248000000002,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2581476507,
+          "cycles:u": 2657916274
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 2,
+        "variant": "final",
+        "rps": 622377.1609234029,
+        "user": 0.7304370000000002,
+        "system": 9.664271999999997,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2401327241,
+          "cycles:u": 2476522349
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 0,
+        "variant": "base",
+        "rps": 981481.393687365,
+        "user": 0.7125560000000002,
+        "system": 9.204191999999999,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2646402217,
+          "cycles:u": 2570722227
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 0,
+        "variant": "final",
+        "rps": 980174.4629973795,
+        "user": 0.675116,
+        "system": 9.192248000000006,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2469595754,
+          "cycles:u": 2458895180
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 1,
+        "variant": "final",
+        "rps": 926299.7487701863,
+        "user": 0.7639290000000001,
+        "system": 9.197442999999993,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2482035283,
+          "cycles:u": 2423703079
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 1,
+        "variant": "base",
+        "rps": 978013.4070850549,
+        "user": 0.7930450000000002,
+        "system": 8.906339000000003,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2664021742,
+          "cycles:u": 2538186013
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 2,
+        "variant": "base",
+        "rps": 951747.7388988717,
+        "user": 0.6957679999999993,
+        "system": 9.270427999999995,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2656271115,
+          "cycles:u": 2612776875
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 2,
+        "variant": "final",
+        "rps": 932264.7316384328,
+        "user": 0.8163270000000011,
+        "system": 9.443343000000013,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2481429406,
+          "cycles:u": 2541741374
+        }
+      }
+    ],
+    "final_counters_native": [
+      {
+        "case": "c8-p32",
+        "rep": 0,
+        "variant": "base",
+        "rps": 152154.13067125587,
+        "user": 0.11271599999999998,
+        "system": 0.8658560000000001,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        },
+        "counters": {
+          "instructions:u": 909201472,
+          "cycles:u": 331965252
+        }
+      },
+      {
+        "case": "c8-p32",
+        "rep": 0,
+        "variant": "final",
+        "rps": 153136.3321962565,
+        "user": 0.10350499999999999,
+        "system": 0.8648199999999999,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        },
+        "counters": {
+          "instructions:u": 874268858,
+          "cycles:u": 322302893
+        }
+      },
+      {
+        "case": "c8-p32",
+        "rep": 1,
+        "variant": "final",
+        "rps": 153369.96570363067,
+        "user": 0.09963700000000003,
+        "system": 0.904328,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        },
+        "counters": {
+          "instructions:u": 873196148,
+          "cycles:u": 319991817
+        }
+      },
+      {
+        "case": "c8-p32",
+        "rep": 1,
+        "variant": "base",
+        "rps": 153360.83569558352,
+        "user": 0.11116799999999999,
+        "system": 0.863219,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        },
+        "counters": {
+          "instructions:u": 934358349,
+          "cycles:u": 347402630
+        }
+      },
+      {
+        "case": "c8-p32",
+        "rep": 2,
+        "variant": "base",
+        "rps": 152074.9437147974,
+        "user": 0.11159000000000002,
+        "system": 0.8970819999999997,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        },
+        "counters": {
+          "instructions:u": 945072298,
+          "cycles:u": 353649971
+        }
+      },
+      {
+        "case": "c8-p32",
+        "rep": 2,
+        "variant": "final",
+        "rps": 153313.7391485804,
+        "user": 0.09522299999999995,
+        "system": 0.8849770000000001,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        },
+        "counters": {
+          "instructions:u": 875912635,
+          "cycles:u": 321627539
+        }
+      },
+      {
+        "case": "c32-p100",
+        "rep": 0,
+        "variant": "base",
+        "rps": 154851.96502960296,
+        "user": 0.11882999999999999,
+        "system": 0.7929709999999996,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        },
+        "counters": {
+          "instructions:u": 900056981,
+          "cycles:u": 327098203
+        }
+      },
+      {
+        "case": "c32-p100",
+        "rep": 0,
+        "variant": "final",
+        "rps": 154912.4226529264,
+        "user": 0.12271600000000016,
+        "system": 0.780081,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        },
+        "counters": {
+          "instructions:u": 872332068,
+          "cycles:u": 316200773
+        }
+      },
+      {
+        "case": "c32-p100",
+        "rep": 1,
+        "variant": "final",
+        "rps": 154940.94412667162,
+        "user": 0.13158199999999987,
+        "system": 0.7679739999999997,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        },
+        "counters": {
+          "instructions:u": 861448400,
+          "cycles:u": 310832402
+        }
+      },
+      {
+        "case": "c32-p100",
+        "rep": 1,
+        "variant": "base",
+        "rps": 153762.75964357296,
+        "user": 0.12594100000000008,
+        "system": 0.7970489999999995,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        },
+        "counters": {
+          "instructions:u": 931639528,
+          "cycles:u": 342664665
+        }
+      },
+      {
+        "case": "c32-p100",
+        "rep": 2,
+        "variant": "base",
+        "rps": 153902.247900696,
+        "user": 0.12302900000000005,
+        "system": 0.7997440000000005,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        },
+        "counters": {
+          "instructions:u": 928712015,
+          "cycles:u": 339095073
+        }
+      },
+      {
+        "case": "c32-p100",
+        "rep": 2,
+        "variant": "final",
+        "rps": 154160.00148128028,
+        "user": 0.11092099999999983,
+        "system": 0.797842000000001,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        },
+        "counters": {
+          "instructions:u": 870482818,
+          "cycles:u": 323783187
+        }
+      }
+    ],
+    "final_throughput_wsl": [
+      {
+        "case": "c32-p32",
+        "rep": 0,
+        "variant": "base",
+        "rps": 577826.0100704903,
+        "user": 0.757942,
+        "system": 8.383173,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 0,
+        "variant": "final",
+        "rps": 632839.6651024221,
+        "user": 0.7949929999999998,
+        "system": 8.411278,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 1,
+        "variant": "final",
+        "rps": 544773.8758534143,
+        "user": 0.7174050000000003,
+        "system": 8.502729000000002,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 1,
+        "variant": "base",
+        "rps": 752177.8536890823,
+        "user": 0.7780169999999997,
+        "system": 8.606270000000002,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 2,
+        "variant": "base",
+        "rps": 737576.3593197565,
+        "user": 0.7511200000000002,
+        "system": 8.258080999999997,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 2,
+        "variant": "final",
+        "rps": 558913.6510872638,
+        "user": 0.7128969999999999,
+        "system": 8.356015999999997,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 3,
+        "variant": "final",
+        "rps": 731347.8596001773,
+        "user": 0.7509750000000004,
+        "system": 8.640677000000004,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 3,
+        "variant": "base",
+        "rps": 735190.8696396915,
+        "user": 0.7946399999999993,
+        "system": 8.409588,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 4,
+        "variant": "base",
+        "rps": 680067.8835328501,
+        "user": 0.7566290000000002,
+        "system": 8.681084999999996,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 4,
+        "variant": "final",
+        "rps": 647211.2607281057,
+        "user": 0.8614569999999997,
+        "system": 8.605916000000008,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 0,
+        "variant": "base",
+        "rps": 985406.2762609541,
+        "user": 0.7226210000000002,
+        "system": 8.352647000000005,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 0,
+        "variant": "final",
+        "rps": 991394.6314799624,
+        "user": 0.8248689999999996,
+        "system": 8.386861999999994,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 1,
+        "variant": "final",
+        "rps": 944435.7020480043,
+        "user": 0.6558729999999997,
+        "system": 8.183796000000001,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 1,
+        "variant": "base",
+        "rps": 970554.4576582422,
+        "user": 0.8351129999999998,
+        "system": 8.295451999999997,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 2,
+        "variant": "base",
+        "rps": 970039.5624297946,
+        "user": 0.7176369999999999,
+        "system": 8.338453999999999,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 2,
+        "variant": "final",
+        "rps": 934031.9394089745,
+        "user": 0.6270110000000013,
+        "system": 8.237632000000005,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 3,
+        "variant": "final",
+        "rps": 954531.968353764,
+        "user": 0.6373160000000002,
+        "system": 8.085419000000002,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 3,
+        "variant": "base",
+        "rps": 954194.2222015043,
+        "user": 0.6668169999999982,
+        "system": 8.069759000000005,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 4,
+        "variant": "base",
+        "rps": 984151.4872182838,
+        "user": 0.7202160000000006,
+        "system": 8.245373,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 4,
+        "variant": "final",
+        "rps": 986297.56226803,
+        "user": 0.6976949999999995,
+        "system": 8.139774999999986,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      }
+    ],
+    "final_throughput_native": [
+      {
+        "case": "c8-p32",
+        "rep": 0,
+        "variant": "base",
+        "rps": 151193.33025779188,
+        "user": 0.11212199999999999,
+        "system": 0.8845189999999999,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "c8-p32",
+        "rep": 0,
+        "variant": "final",
+        "rps": 151499.40976239005,
+        "user": 0.11472299999999999,
+        "system": 0.850492,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "c8-p32",
+        "rep": 1,
+        "variant": "final",
+        "rps": 151740.35279839303,
+        "user": 0.10307900000000003,
+        "system": 0.851575,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "c8-p32",
+        "rep": 1,
+        "variant": "base",
+        "rps": 152991.1084306321,
+        "user": 0.11783499999999997,
+        "system": 0.8227739999999999,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "c8-p32",
+        "rep": 2,
+        "variant": "base",
+        "rps": 152681.06491116429,
+        "user": 0.115819,
+        "system": 0.8282150000000001,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "c8-p32",
+        "rep": 2,
+        "variant": "final",
+        "rps": 152897.80308196868,
+        "user": 0.10342200000000001,
+        "system": 0.7846590000000004,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "c32-p100",
+        "rep": 0,
+        "variant": "base",
+        "rps": 154400.32254301492,
+        "user": 0.12418099999999999,
+        "system": 0.7417300000000004,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "c32-p100",
+        "rep": 0,
+        "variant": "final",
+        "rps": 154793.45923903494,
+        "user": 0.12009900000000007,
+        "system": 0.7292639999999997,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "c32-p100",
+        "rep": 1,
+        "variant": "final",
+        "rps": 153771.38714595287,
+        "user": 0.11189500000000008,
+        "system": 0.7499320000000003,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "c32-p100",
+        "rep": 1,
+        "variant": "base",
+        "rps": 153992.42750984489,
+        "user": 0.11690899999999993,
+        "system": 0.7522349999999989,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "c32-p100",
+        "rep": 2,
+        "variant": "base",
+        "rps": 153900.90676924508,
+        "user": 0.12327999999999983,
+        "system": 0.737286000000001,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      },
+      {
+        "case": "c32-p100",
+        "rep": 2,
+        "variant": "final",
+        "rps": 154537.31344532335,
+        "user": 0.12240200000000012,
+        "system": 0.7202389999999994,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 1000000,
+          "total": 1000000
+        }
+      }
+    ],
+    "wsl_repeat_throughput": [
+      {
+        "case": "c32-p32",
+        "rep": 0,
+        "variant": "final",
+        "rps": 702935.6867337701,
+        "user": 0.719016,
+        "system": 8.926314,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 0,
+        "variant": "base",
+        "rps": 688637.9128478601,
+        "user": 0.8785549999999999,
+        "system": 8.539886,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 1,
+        "variant": "base",
+        "rps": 689865.8093792556,
+        "user": 0.8237960000000002,
+        "system": 8.535567,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 1,
+        "variant": "final",
+        "rps": 665116.8304949299,
+        "user": 0.741349,
+        "system": 8.602283000000003,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 2,
+        "variant": "final",
+        "rps": 660644.0577959522,
+        "user": 0.746734,
+        "system": 8.484815999999995,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 2,
+        "variant": "base",
+        "rps": 746485.6831304305,
+        "user": 0.8908860000000001,
+        "system": 8.342690000000005,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 3,
+        "variant": "base",
+        "rps": 585117.8282050504,
+        "user": 0.737724,
+        "system": 8.657142,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 3,
+        "variant": "final",
+        "rps": 587316.64451553,
+        "user": 0.7974689999999995,
+        "system": 8.551121999999992,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 4,
+        "variant": "final",
+        "rps": 712451.9550632413,
+        "user": 0.6770450000000006,
+        "system": 8.932482000000007,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 4,
+        "variant": "base",
+        "rps": 593468.6437488977,
+        "user": 0.8261139999999996,
+        "system": 8.640474999999995,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 0,
+        "variant": "final",
+        "rps": 982448.4352433573,
+        "user": 0.6761850000000003,
+        "system": 8.526530000000008,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 0,
+        "variant": "base",
+        "rps": 954331.3803183399,
+        "user": 0.7494249999999987,
+        "system": 8.674279999999996,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 1,
+        "variant": "base",
+        "rps": 982881.7645732934,
+        "user": 0.7622330000000002,
+        "system": 8.651560000000003,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 1,
+        "variant": "final",
+        "rps": 948718.9250389184,
+        "user": 0.6836580000000012,
+        "system": 8.589226999999994,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 2,
+        "variant": "final",
+        "rps": 944882.6858460424,
+        "user": 0.7280639999999998,
+        "system": 8.360183000000006,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 2,
+        "variant": "base",
+        "rps": 966252.4520302624,
+        "user": 0.7809709999999992,
+        "system": 8.279975000000007,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 3,
+        "variant": "base",
+        "rps": 957441.3285850085,
+        "user": 0.7596299999999996,
+        "system": 8.322536999999983,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 3,
+        "variant": "final",
+        "rps": 979308.6146076388,
+        "user": 0.7165100000000013,
+        "system": 8.364843000000008,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 4,
+        "variant": "final",
+        "rps": 948232.577840353,
+        "user": 0.7007149999999989,
+        "system": 8.559034999999994,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 4,
+        "variant": "base",
+        "rps": 920310.6208479409,
+        "user": 0.7955260000000006,
+        "system": 8.518057999999996,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        }
+      }
+    ],
+    "wsl_repeat_counters": [
+      {
+        "case": "c32-p32",
+        "rep": 0,
+        "variant": "final",
+        "rps": 731086.9527045117,
+        "user": 0.765019,
+        "system": 10.197683,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2412845410,
+          "cycles:u": 2673015146
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 0,
+        "variant": "base",
+        "rps": 749682.5656596356,
+        "user": 0.8194730000000001,
+        "system": 9.719889,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2595128015,
+          "cycles:u": 2782900172
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 1,
+        "variant": "base",
+        "rps": 598829.6603662668,
+        "user": 0.7491119999999998,
+        "system": 9.6814,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2589495961,
+          "cycles:u": 2625783830
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 1,
+        "variant": "final",
+        "rps": 560338.206409367,
+        "user": 0.7651470000000002,
+        "system": 10.005885999999997,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2401867688,
+          "cycles:u": 2604178379
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 2,
+        "variant": "final",
+        "rps": 670264.6396560075,
+        "user": 0.8127319999999996,
+        "system": 9.610302000000004,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2399918304,
+          "cycles:u": 2625298201
+        }
+      },
+      {
+        "case": "c32-p32",
+        "rep": 2,
+        "variant": "base",
+        "rps": 768960.3629389565,
+        "user": 0.8824700000000005,
+        "system": 9.826927999999995,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2609421152,
+          "cycles:u": 2830204678
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 0,
+        "variant": "final",
+        "rps": 979017.365328676,
+        "user": 0.739579,
+        "system": 9.347563000000001,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2464819807,
+          "cycles:u": 2537664640
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 0,
+        "variant": "base",
+        "rps": 978605.0404904131,
+        "user": 0.7465809999999999,
+        "system": 9.430722000000003,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2676327809,
+          "cycles:u": 2657662875
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 1,
+        "variant": "base",
+        "rps": 959432.7772017486,
+        "user": 0.8116670000000008,
+        "system": 9.135840000000002,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2647852371,
+          "cycles:u": 2593817031
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 1,
+        "variant": "final",
+        "rps": 949182.4098506753,
+        "user": 0.7290699999999992,
+        "system": 9.487201999999996,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2485399573,
+          "cycles:u": 2578162709
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 2,
+        "variant": "final",
+        "rps": 967906.6778838662,
+        "user": 0.7020990000000005,
+        "system": 9.246737999999993,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2477580141,
+          "cycles:u": 2500395119
+        }
+      },
+      {
+        "case": "c100-p100",
+        "rep": 2,
+        "variant": "base",
+        "rps": 972914.7947718451,
+        "user": 0.8053939999999997,
+        "system": 9.082344000000006,
+        "requests": {
+          "connectErrors": 0,
+          "errors": 0,
+          "ok": 3000000,
+          "total": 3000000
+        },
+        "counters": {
+          "instructions:u": 2668206535,
+          "cycles:u": 2564620126
+        }
+      }
+    ]
+  },
+  "wsl_repeat_method": "Same saved binaries and WSL/server/client conditions; 3 million requests/run, 100k warmups; five ordinary throughput pairs and three separate perf counter pairs. Final-first order alternates with base-first. All 32 runs had exact request/sample counts, only HTTP 200, no request/connect errors and no unresolved requests."
+}
