@@ -192,6 +192,7 @@ impl SendStream {
         self.next_send_with(max, credit, &[])
     }
 
+    #[inline(always)]
     pub(super) fn next_send_with<'a>(
         &'a self,
         max: usize,

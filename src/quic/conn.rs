@@ -1069,6 +1069,7 @@ impl Connection {
         // Each queued stream gets one turn per packet, and goes to the back if
         // it still has data, so a stream that cannot be emptied in one packet
         // does not hold up the ones behind it
+        let request = self.request.as_ref().map_or(&[][..], |r| r.as_slice());
         let mut turns = self.send_queue.len();
         while turns > 0 {
             turns -= 1;
@@ -1085,18 +1086,13 @@ impl Connection {
             let Some(pair) = self.streams[i].as_mut() else {
                 continue;
             };
-            pair.queued = false;
             let credit = self.max_data_peer.saturating_sub(self.data_sent);
-            let mut sent_len = 0;
-            if let Some((offset, data, fin)) = pair.send.next_send_with(
-                avail - 16,
-                credit,
-                self.request.as_ref().map_or(&[], |r| r.as_slice()),
-            ) {
+            if let Some((offset, data, fin)) = pair.send.next_send_with(avail - 16, credit, request)
+            {
                 let len = data.len();
                 frame::put_stream(out, id, offset, fin, data);
                 // What counts against the window is what is new
-                sent_len = pair.send.on_sent(offset, len, fin);
+                self.data_sent += pair.send.on_sent(offset, len, fin) as u64;
                 frames.push(SentFrame::Stream {
                     id,
                     offset,
@@ -1104,14 +1100,16 @@ impl Connection {
                     fin,
                 });
                 ack_eliciting = true;
+                // next_send_with drains lost ranges before returning FIN.
+                if fin {
+                    debug_assert!(!pair.send.has_pending());
+                    pair.queued = false;
+                    continue;
+                }
             }
-            self.data_sent += sent_len as u64;
-            if self
-                .stream_index(id)
-                .and_then(|i| self.streams[i].as_ref())
-                .is_some_and(|p| p.send.has_pending())
-            {
-                self.queue_send(id);
+            pair.queued = pair.send.has_pending();
+            if pair.queued {
+                self.send_queue.push_back(id);
             }
         }
         Ok(ack_eliciting)
@@ -2955,6 +2953,8 @@ mod tests {
         let mut frames = Vec::new();
         conn.fill_data_payload(&mut out, 1200, 0, &mut frames, false)
             .unwrap();
+        assert!(conn.send_queue.is_empty());
+        assert!(!conn.stream_mut(lost).unwrap().queued);
         let (blocked, _) = conn.send_oneshot(b"NEW").unwrap();
         conn.on_frame_lost(Space::Data, frames[0]);
         out.clear();
@@ -2970,7 +2970,11 @@ mod tests {
                 fin: false
             }]
         );
-        assert!(conn.send_queue.contains(&blocked));
+        // Blocked data and the lost stream's FIN each need one more turn.
+        assert_eq!(conn.send_queue, [blocked, lost]);
+        for id in [blocked, lost] {
+            assert!(conn.stream_mut(id).unwrap().queued);
+        }
         assert_eq!(conn.data_sent, 6);
     }
 
