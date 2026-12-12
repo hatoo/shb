@@ -212,6 +212,10 @@ fn is_status_index(index: u64) -> bool {
 /// Read the first status, assuming the server sends valid response metadata.
 /// The remainder is skipped by the outer HEADERS frame length.
 pub fn decode_status(section: &[u8]) -> Result<Option<u16>> {
+    // Zero insert count and base, followed by a one-byte static status.
+    if let [0, 0, first @ 0xd8..=0xdc, ..] = section {
+        return Ok(status_for_index(u64::from(first & 0x3f)));
+    }
     let (required_insert_count, mut pos) = decode_int(section, 0, 8)?;
     if required_insert_count != 0 {
         bail!("QPACK dynamic table reference");
