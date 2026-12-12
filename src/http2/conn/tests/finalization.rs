@@ -182,3 +182,38 @@ fn body_overflow_and_unterminated_header_carry_are_bounded() {
     );
     assert_eq!(c.header_block.len(), MAX_HEADER_BLOCK);
 }
+
+#[test]
+fn adjacent_data_matches_split_delivery_at_window_refresh() {
+    for (status, duplicate) in [
+        (200, false),
+        (204, false),
+        (304, false),
+        (404, false),
+        (200, true),
+    ] {
+        let first = frame(HEADERS, FLAG_END_HEADERS, 1, &headers(status, None));
+        let last = frame(DATA, FLAG_END_STREAM, 1, b"body");
+        let run = |split: bool| {
+            let mut c = connected();
+            c.start_stream(&[0x82], b"").unwrap();
+            c.take_output();
+            c.recv_consumed = WINDOW_REFRESH - 4;
+            let mut events = Vec::new();
+            if duplicate {
+                c.feed(&first, &mut events).unwrap();
+            }
+            if split {
+                c.feed(&first, &mut events).unwrap();
+                c.feed(&last, &mut events).unwrap();
+            } else {
+                c.feed(&[first.as_slice(), last.as_slice()].concat(), &mut events)
+                    .unwrap();
+            }
+            assert_eq!(c.recv_consumed, 0);
+            assert!(c.open.is_empty());
+            (events, c.take_output())
+        };
+        assert_eq!(run(false), run(true));
+    }
+}

@@ -199,3 +199,27 @@ fn shared_connection_credit_keeps_stream_order_across_a_retired_hole() {
     assert!(frames.last().unwrap().1);
     assert_eq!(c.send_window, 100_000 - (body.len() - 3) as i64);
 }
+
+#[test]
+fn body_scan_hint_clears_after_a_reset_or_the_last_write() {
+    let mut c = connected();
+    let body = b"abcd";
+    c.start_stream(&[0x82], body).unwrap();
+    assert!(!c.pending_bodies);
+    c.send_window = 2;
+    let id = c.start_stream(&[0x82], body).unwrap();
+    assert!(c.pending_bodies);
+    c.feed(
+        &frame(RST_STREAM, 0, id, &8u32.to_be_bytes()),
+        &mut Vec::new(),
+    )
+    .unwrap();
+    c.send_window = 3;
+    c.pump_bodies(body);
+    assert!(!c.pending_bodies);
+    c.start_stream(&[0x82], body).unwrap();
+    assert!(c.pending_bodies);
+    c.send_window = 1;
+    c.pump_bodies(body);
+    assert!(!c.pending_bodies);
+}
