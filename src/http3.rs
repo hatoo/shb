@@ -277,15 +277,6 @@ impl H3Init {
     }
 }
 
-// Keep stream notifications in receive order. Responses and peer streams are
-// parsed in the first pass; only then may the second pass count completions.
-#[derive(Clone, Copy)]
-enum StreamEvent {
-    Readable(u64),
-    ReadableFinished(u64),
-    Finished { id: u64, reset: Option<u64> },
-}
-
 struct Conn {
     fd: RawFd,
     is_head: bool,
@@ -309,8 +300,9 @@ struct Conn {
     /// is up to 64 segments, so building one from an empty Vec means growing
     /// it back to seventy kilobytes every time.
     spare: Vec<Vec<u8>>,
-    /// Reused scratch for parsing notifications before accounting completions.
-    stream_events: Vec<StreamEvent>,
+    /// Stream IDs and optional reset codes, in receive order. Delay accounting
+    /// until all readable events, including GOAWAY, have been parsed.
+    completions: Vec<(u64, Option<u64>)>,
     /// Pinned sendmsg bookkeeping for GSO sends
     msg_state: Box<MsgState>,
     sending: bool,
@@ -345,7 +337,7 @@ impl Conn {
             goaway: None,
             out_queue: VecDeque::new(),
             spare: Vec::new(),
-            stream_events: Vec::new(),
+            completions: Vec::new(),
             msg_state: Box::new(unsafe { std::mem::zeroed() }),
             sending: false,
             recv_armed: false,
@@ -839,8 +831,20 @@ fn drive_paced<P: Pacer, B: RunBudget>(
             return Ok(true);
         };
         let mut alive = true;
-        let mut stream_events = std::mem::take(&mut conn.stream_events);
-        stream_events.clear();
+        let mut completions = std::mem::take(&mut conn.completions);
+        completions.clear();
+
+        // A known critical stream closing invalidates the whole batch. For
+        // unknown stream types, remember FIN or reset before consuming data
+        // so that a newly identified critical stream fails at its read event.
+        let closed = quic.peer_closures().find(|&id| {
+            let reader = uni_reader(&mut conn.uni, id);
+            reader.closed = true;
+            reader.critical_closed()
+        });
+        if let Some(id) = closed {
+            check_critical_close(quic, uni_reader(&mut conn.uni, id))?;
+        }
 
         while let Some(event) = quic.poll_event() {
             match event {
@@ -861,11 +865,26 @@ fn drive_paced<P: Pacer, B: RunBudget>(
                     }
                     alive = false;
                 }
-                QuicEvent::Readable(id) | QuicEvent::Opened(id) => {
-                    stream_events.push(StreamEvent::Readable(id));
-                }
-                QuicEvent::ReadableFinished(id) => {
-                    stream_events.push(StreamEvent::ReadableFinished(id));
+                QuicEvent::Readable(id)
+                | QuicEvent::Opened(id)
+                | QuicEvent::ReadableFinished(id) => {
+                    if let Some(inflight) = conn.streams.get_mut(id) {
+                        let reader = &mut inflight.reader;
+                        quic.consume(id, |data| reader.feed(data))?;
+                        if P::TRACE {
+                            pace.trace_status(conn_idx, id, reader.status());
+                        }
+                        if matches!(event, QuicEvent::ReadableFinished(_)) {
+                            completions.push((id, None));
+                        }
+                    } else {
+                        let reader = uni_reader(&mut conn.uni, id);
+                        quic.consume(id, |data| reader.feed(data))?;
+                        check_critical_close(quic, reader)?;
+                        if let Some(id) = reader.goaway {
+                            conn.goaway = Some(conn.goaway.map_or(id, |prev| prev.min(id)));
+                        }
+                    }
                 }
                 // The rest of the request stays unsent; whether the server
                 // still answers is for the stream's end to say
@@ -874,54 +893,14 @@ fn drive_paced<P: Pacer, B: RunBudget>(
                         inflight.unsent = None;
                     }
                 }
-                QuicEvent::Finished { id, .. } if id & 3 == 3 => {
-                    let reader = uni_reader(&mut conn.uni, id);
-                    reader.closed = true;
-                    // Known critical closure wins over this batch's responses.
-                    // A reset before its type is remembered until readable data
-                    // identifies it; absent/partial/unknown types are tolerated.
-                    check_critical_close(quic, reader)?;
-                }
-                // Collected rather than acted on: the same datagram that ends
-                // a stream usually carries the response, and completing it
-                // here would retire the stream before its body is read
                 QuicEvent::Finished { id, reset } => {
-                    stream_events.push(StreamEvent::Finished { id, reset });
+                    if id & 3 != 3 {
+                        completions.push((id, reset));
+                    }
                 }
             }
         }
-
-        // Not deduplicated: the connection already drops the repeat that
-        // back-to-back frames would cause, and reading a stream that has
-        // nothing ready costs less than sorting the list would.
-        for &event in &stream_events {
-            let (StreamEvent::Readable(id) | StreamEvent::ReadableFinished(id)) = event else {
-                continue;
-            };
-            if let Some(inflight) = conn.streams.get_mut(id) {
-                let reader = &mut inflight.reader;
-                quic.consume(id, |data| reader.feed(data))?;
-                if P::TRACE {
-                    pace.trace_status(conn_idx, id, reader.status());
-                }
-                continue;
-            }
-            // A peer-opened stream: its control stream, or one of its QPACK
-            // streams, which never carry anything shb acts on beyond GOAWAY
-            let reader = uni_reader(&mut conn.uni, id);
-            quic.consume(id, |data| reader.feed(data))?;
-            check_critical_close(quic, reader)?;
-            if let Some(id) = reader.goaway {
-                conn.goaway = Some(conn.goaway.map_or(id, |prev| prev.min(id)));
-            }
-        }
-
-        for &event in &stream_events {
-            let (id, reset) = match event {
-                StreamEvent::ReadableFinished(id) => (id, None),
-                StreamEvent::Finished { id, reset } => (id, reset),
-                StreamEvent::Readable(_) => continue,
-            };
+        for &(id, reset) in &completions {
             let Some((status, complete, start)) = conn.streams.remove_with(id, |inflight| {
                 (
                     inflight.reader.status(),
@@ -1030,7 +1009,7 @@ fn drive_paced<P: Pacer, B: RunBudget>(
         }
         flush_unsent(quic, &mut conn.streams, &mut conn.has_unsent, request);
         // Back where the next pass will find it, with the capacity it grew.
-        conn.stream_events = stream_events;
+        conn.completions = completions;
         fill_streams_paced(
             conn, request, parallel, started, budget, stop, pace, conn_idx,
         )?;
