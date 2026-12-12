@@ -1777,7 +1777,7 @@ impl Connection {
 
     // ACKs update the send side and may release a retired request. Keep the
     // stream lookup and settlement check together instead of looking up the
-    // same stream again in settle(). Control streams are never retired.
+    // same stream again. Control streams are never retired.
     fn acknowledge_stream(&mut self, id: u64, acknowledge: impl FnOnce(&mut SendStream)) {
         if let Some(i) = self.stream_index(id) {
             let Some(pair) = self.streams[i].as_mut() else {
@@ -2248,28 +2248,18 @@ impl Connection {
             pair.finished = true;
             self.unanswered -= 1;
         }
+        // A fully acknowledged request needs neither a reset nor a slot
+        // waiting for a later ACK.
+        if pair.send.is_settled() {
+            self.recycle_stream(i);
+            return;
+        }
         pair.retired = true;
         if !pair.send.is_reset() && !pair.send.fully_sent() {
             let final_size = pair.send.reset();
             self.reset_pending.push((id, cancel, final_size));
             self.needs_send = true;
         }
-        self.settle(id);
-    }
-
-    /// Drop a retired stream once its send side has settled, releasing
-    /// its slot
-    fn settle(&mut self, id: u64) {
-        let Some(i) = self.stream_index(id) else {
-            return;
-        };
-        if !self.streams[i]
-            .as_ref()
-            .is_some_and(|pair| pair.retired && pair.send.is_settled())
-        {
-            return;
-        }
-        self.recycle_stream(i);
     }
 
     fn recycle_stream(&mut self, i: usize) {
