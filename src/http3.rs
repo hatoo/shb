@@ -1151,7 +1151,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
         .h3_request
         .get_or_init(|| {
             let field_section = build_field_section(target);
-            proto::request_bytes(&field_section, &target.body)
+            Arc::new(proto::request_bytes(&field_section, &target.body))
         })
         .as_slice();
     let tls_config = crate::tls::client_config(b"h3")?;
@@ -1211,11 +1211,14 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
         submitter
             .register_files_update(i as u32, &[conn.fd])
             .context("register_files_update failed")?;
-        conn.quic = Some(Connection::connect(
-            tls_config.clone(),
-            &target.host,
-            local_params(connect_timeout, timeout),
-        )?);
+        conn.quic = Some(
+            Connection::connect(
+                tls_config.clone(),
+                &target.host,
+                local_params(connect_timeout, timeout),
+            )?
+            .with_request(target.h3_request.get().cloned()),
+        );
         conn.arm_recv(&submitter, &mut sq, i, &recv_msg)?;
         pump_transmits(
             &submitter,
@@ -1869,11 +1872,14 @@ fn finish_close<B: RunBudget>(
         .register_files_update(conn_idx as u32, &[conn.fd])
         .context("register_files_update failed")?;
     let now = Instant::now();
-    conn.quic = Some(Connection::connect(
-        tls_config.clone(),
-        &target.host,
-        local_params(connect_timeout, timeout),
-    )?);
+    conn.quic = Some(
+        Connection::connect(
+            tls_config.clone(),
+            &target.host,
+            local_params(connect_timeout, timeout),
+        )?
+        .with_request(target.h3_request.get().cloned()),
+    );
     conn.arm_recv(submitter, sq, conn_idx, recv_msg)?;
     pump_transmits(
         submitter,

@@ -272,6 +272,8 @@ pub struct Connection {
     next_bidi: u64,
     next_uni: u64,
 
+    /// Shared across request streams, including retransmissions after retirement.
+    request: Option<Arc<Vec<u8>>>,
     /// Client-initiated bidirectional streams, indexed by number from `base`
     streams: VecDeque<Option<Box<StreamPair>>>,
     /// Streams with something to send, in the order they became ready. A
@@ -418,6 +420,7 @@ impl Connection {
             max_streams_bidi: 0,
             next_bidi: 0,
             next_uni: 0,
+            request: None,
             streams: VecDeque::new(),
             send_queue: VecDeque::new(),
             base_stream: 0,
@@ -1065,7 +1068,11 @@ impl Connection {
             pair.queued = false;
             let credit = self.max_data_peer.saturating_sub(self.data_sent);
             let mut sent_len = 0;
-            if let Some((offset, data, fin)) = pair.send.next_send(avail - 16, credit) {
+            if let Some((offset, data, fin)) = pair.send.next_send_with(
+                avail - 16,
+                credit,
+                self.request.as_ref().map_or(&[], |r| r.as_slice()),
+            ) {
                 let len = data.len();
                 frame::put_stream(out, id, offset, fin, data);
                 // What counts against the window is what is new
@@ -2062,6 +2069,12 @@ impl Connection {
         Some(id)
     }
 
+    pub fn with_request(mut self, request: Option<Arc<Vec<u8>>>) -> Self {
+        assert!(self.next_bidi == 0);
+        self.request = request;
+        self
+    }
+
     /// Open a bidirectional stream and put a whole request on it at once
     ///
     /// Every request a load generator sends is one stream opened, written
@@ -2073,7 +2086,15 @@ impl Connection {
         let id = self.open_bi()?;
         self.needs_send = true;
         let pair = self.streams.back_mut()?.as_mut()?;
-        let n = pair.send.write(data);
+        let n = if self
+            .request
+            .as_ref()
+            .is_some_and(|r| std::ptr::eq(r.as_slice(), data))
+        {
+            pair.send.share(data.len())
+        } else {
+            pair.send.write(data)
+        };
         if n == data.len() {
             pair.send.finish();
         }
@@ -2085,7 +2106,15 @@ impl Connection {
 
     pub fn write(&mut self, id: u64, data: &[u8]) -> usize {
         self.needs_send = true;
-        let n = self.send_mut(id).map_or(0, |send| send.write(data));
+        let n = if let Some(request) = &self.request
+            && let Some(i) = self.stream_index(id)
+        {
+            self.streams[i]
+                .as_mut()
+                .map_or(0, |pair| pair.send.resume(request, data))
+        } else {
+            self.send_mut(id).map_or(0, |send| send.write(data))
+        };
         self.queue_send(id);
         n
     }
@@ -2576,7 +2605,11 @@ impl Connection {
     pub(crate) fn test_buffered_request(&self, id: u64) -> Option<(&[u8], bool)> {
         let pair = self.streams.get(self.stream_index(id)?)?.as_ref()?;
         pair.send
-            .next_send(usize::MAX, u64::MAX)
+            .next_send_with(
+                usize::MAX,
+                u64::MAX,
+                self.request.as_ref().map_or(&[], |r| r.as_slice()),
+            )
             .map(|(offset, bytes, fin)| {
                 assert_eq!(offset, 0, "this fixture never transmits packets");
                 (bytes, fin)
@@ -2615,6 +2648,48 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    #[test]
+    fn oneshot_shares_the_configured_request_across_credit_grants() {
+        let request = Arc::new(vec![42; 2048]);
+        let mut conn = client().with_request(Some(request.clone()));
+        conn.max_streams_bidi = 4;
+        conn.params.initial_max_stream_data_bidi_remote = 4096;
+        for _ in 0..2 {
+            let (id, n) = conn.send_oneshot(&request).unwrap();
+            assert_eq!(n, request.len());
+            let (bytes, fin) = conn.test_buffered_request(id).unwrap();
+            assert!(fin && std::ptr::eq(bytes, request.as_slice()));
+        }
+        let other = vec![99; 2048];
+        let (id, _) = conn.send_oneshot(&other).unwrap();
+        assert_eq!(
+            conn.test_buffered_request(id),
+            Some((other.as_slice(), true))
+        );
+        conn.params.initial_max_stream_data_bidi_remote = 17;
+        let (id, n) = conn.send_oneshot(&request).unwrap();
+        assert_eq!(n, 17);
+        assert_eq!(
+            conn.test_buffered_request(id).unwrap().0.as_ptr(),
+            request.as_ptr()
+        );
+        assert_eq!(
+            conn.test_buffered_request(id),
+            Some((&request[..17], false))
+        );
+        conn.on_max_stream_data(id, 4096);
+        assert_eq!(conn.write(id, &request[n..]), request.len() - n);
+        conn.finish(id);
+        assert!(std::ptr::eq(
+            conn.test_buffered_request(id).unwrap().0,
+            request.as_slice()
+        ));
+        assert_eq!(
+            conn.test_buffered_request(id),
+            Some((request.as_slice(), true))
+        );
     }
 
     /// Retransmitted offsets already consumed MAX_DATA. A lost request or

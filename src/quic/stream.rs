@@ -52,6 +52,9 @@ pub const fn client_stream_id(dir: Dir, n: u64) -> u64 {
 pub struct SendStream {
     /// Written bytes; the live suffix starts at `buf_start` / `base_offset`.
     buf: Vec<u8>,
+    /// End of the accepted prefix in the connection’s immutable request.
+    /// Owned and shared bytes are mutually exclusive.
+    shared_len: usize,
     /// Acknowledged prefix retained until an append can reclaim it cheaply.
     buf_start: usize,
     /// Stream offset of `buf[buf_start]`
@@ -85,6 +88,7 @@ impl SendStream {
     /// payload buffer. Recovery state belongs to the old stream ID.
     pub(super) fn reinitialize(&mut self, limit: u64) {
         self.buf.clear();
+        self.shared_len = 0;
         self.buf.shrink_to(POOLED_CAPACITY);
         self.buf_start = 0;
         self.base_offset = 0;
@@ -106,21 +110,57 @@ impl SendStream {
         }
     }
 
+    fn buffered_end(&self) -> usize {
+        self.buf.len() + self.shared_len
+    }
+
+    /// Accept as much of the next request suffix as flow control permits.
+    /// Keep the absolute end across ACKs so a later grant resumes in place.
+    pub(super) fn share(&mut self, remaining: usize) -> usize {
+        debug_assert!(self.buf.is_empty());
+        let n = self.writable().min(remaining as u64) as usize;
+        self.shared_len += n;
+        n
+    }
+
+    pub(super) fn resume(&mut self, request: &[u8], data: &[u8]) -> usize {
+        if self.buf.is_empty()
+            && self.base_offset == self.buf_start as u64
+            && request
+                .get(self.shared_len..)
+                .is_some_and(|tail| std::ptr::eq(tail, data))
+        {
+            return self.share(data.len());
+        }
+        // A caller appending different bytes must retain the unacknowledged
+        // prefix for retransmission, even when it switches to owned storage.
+        if self.shared_len != 0 {
+            self.buf
+                .extend_from_slice(&request[self.buf_start..self.shared_len]);
+            self.buf_start = 0;
+            self.shared_len = 0;
+        }
+        self.write(data)
+    }
+
     /// How many bytes flow control still allows
     pub fn writable(&self) -> u64 {
         if self.reset {
             return 0;
         }
         self.limit
-            .saturating_sub(self.base_offset + (self.buf.len() - self.buf_start) as u64)
+            .saturating_sub(self.base_offset + (self.buffered_end() - self.buf_start) as u64)
     }
 
     pub fn write(&mut self, data: &[u8]) -> usize {
+        if self.shared_len != 0 {
+            return 0;
+        }
         let room = self.writable().min(data.len() as u64) as usize;
         // Move at most as many bytes as have been released since the last
         // compaction. Reclaiming on every ACK (or every append to a full Vec)
         // makes packet-sized progress through a large body quadratic.
-        let live = self.buf.len() - self.buf_start;
+        let live = self.buffered_end() - self.buf_start;
         if room != 0 && self.buf_start != 0 && self.buf_start >= live {
             self.buf.copy_within(self.buf_start.., 0);
             self.buf.truncate(live);
@@ -142,17 +182,30 @@ impl SendStream {
     pub fn has_pending(&self) -> bool {
         !self.reset
             && (!self.lost.is_empty()
-                || self.buf.len() - self.buf_start > self.sent
+                || self.buffered_end() - self.buf_start > self.sent
                 || (self.fin && !self.fin_sent))
     }
 
     /// Retransmissions use packet room but no new connection credit. Only
     /// previously unsent bytes are limited by `credit` (RFC 9000 Section 4.1).
     pub fn next_send(&self, max: usize, credit: u64) -> Option<(u64, &[u8], bool)> {
+        self.next_send_with(max, credit, &[])
+    }
+
+    pub(super) fn next_send_with<'a>(
+        &'a self,
+        max: usize,
+        credit: u64,
+        request: &'a [u8],
+    ) -> Option<(u64, &'a [u8], bool)> {
         if self.reset {
             return None;
         }
-        let buf = &self.buf[self.buf_start..];
+        let buf = if self.shared_len != 0 {
+            &request[self.buf_start..self.shared_len]
+        } else {
+            &self.buf[self.buf_start..]
+        };
         if let Some(&(start, end)) = self.lost.first() {
             if max == 0 {
                 return None;
@@ -217,7 +270,7 @@ impl SendStream {
     /// A peer that has answered has seen all of it, so a stream in this
     /// state has nothing left that is worth a RESET_STREAM.
     pub fn fully_sent(&self) -> bool {
-        self.fin && self.fin_sent && self.sent >= self.buf.len() - self.buf_start
+        self.fin && self.fin_sent && self.sent >= self.buffered_end() - self.buf_start
     }
 
     /// The peer has acknowledged everything, the FIN or the RESET_STREAM
@@ -227,7 +280,7 @@ impl SendStream {
         if self.reset {
             self.reset_acked
         } else {
-            self.fin && self.fin_acked && self.buf_start == self.buf.len()
+            self.fin && self.fin_acked && self.buf_start == self.buffered_end()
         }
     }
 
@@ -261,9 +314,9 @@ impl SendStream {
             }
             self.acked.drain(..consumed);
             let drop = (end - self.base_offset) as usize;
-            let drop = drop.min(self.buf.len() - self.buf_start);
+            let drop = drop.min(self.buffered_end() - self.buf_start);
             self.buf_start += drop;
-            if self.buf_start == self.buf.len() {
+            if self.shared_len == 0 && self.buf_start == self.buf.len() {
                 self.buf.clear();
                 self.buf_start = 0;
             }
@@ -344,7 +397,7 @@ impl SendStream {
         // sent. Clip the original absolute end as well as the start, or a
         // late loss can incorrectly classify fresh bytes as retransmissions.
         let end = (offset + len as u64)
-            .min(self.base_offset + self.sent.min(self.buf.len() - self.buf_start) as u64);
+            .min(self.base_offset + self.sent.min(self.buffered_end() - self.buf_start) as u64);
         for &(lo, hi) in &self.acked {
             if lo >= end {
                 break;
@@ -375,6 +428,7 @@ impl SendStream {
     pub fn reset(&mut self) -> u64 {
         self.reset = true;
         self.buf.clear();
+        self.shared_len = 0;
         self.buf_start = 0;
         self.lost.clear();
         self.acked.clear();

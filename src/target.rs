@@ -31,7 +31,7 @@ pub struct Target {
     /// Pre-encoded HTTP/1.1 request
     pub request_bytes: Vec<u8>,
     /// Shared immutable H3 wire request, initialized by the first worker.
-    pub h3_request: std::sync::OnceLock<Vec<u8>>,
+    pub h3_request: std::sync::OnceLock<std::sync::Arc<Vec<u8>>>,
     /// Close the connection after every response (HTTP/1.1 only). The request
     /// already carries `Connection: close`; the worker also drops the
     /// connection unconditionally, so a server that ignores the header cannot

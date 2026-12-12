@@ -389,3 +389,57 @@ fn reinitializing_send_stream_discards_recovery_and_terminal_state() {
     send.on_acked(0, 3, true);
     assert!(send.is_settled());
 }
+
+#[test]
+fn shared_request_preserves_bytes_for_retransmission_and_reuse() {
+    let data = body(3072);
+    let mut s = SendStream::new(4096);
+    s.share(data.len());
+    s.finish();
+    for start in [0, 1024, 2048] {
+        let (offset, bytes, fin) = s.next_send_with(1024, 1024, &data).unwrap();
+        assert_eq!(offset, start as u64);
+        assert_eq!(bytes.as_ptr(), data[start..].as_ptr());
+        assert_eq!(fin, start == 2048);
+        assert_eq!(s.on_sent(offset, 1024, fin), 1024);
+    }
+    s.on_acked(2048, 1024, true);
+    s.on_acked(0, 1024, false);
+    s.on_lost(0, 3072, true);
+    let (offset, bytes, fin) = s.next_send_with(2048, 0, &data).unwrap();
+    assert_eq!((offset, bytes, fin), (1024, &data[1024..2048], false));
+    assert_eq!(s.on_sent(offset, 1024, fin), 0);
+    s.on_acked(1024, 1024, false);
+    assert!(s.is_settled());
+    assert_eq!(s.buf.capacity(), 0);
+    s.reinitialize(4096);
+    s.share(data.len());
+    s.finish();
+    s.on_sent(0, 128, false);
+    assert_eq!(s.reset(), 128);
+    assert!(s.next_send_with(4096, 4096, &data).is_none());
+    s.reinitialize(4096);
+    assert_eq!(s.write(b"next"), 4);
+    assert_eq!(
+        s.next_send(4096, 4096),
+        Some((0, b"next".as_slice(), false))
+    );
+}
+
+#[test]
+fn shared_request_can_resume_after_full_prefix_ack_or_switch_storage() {
+    let data = body(2048);
+    let mut s = SendStream::new(64);
+    assert_eq!(s.share(data.len()), 64);
+    s.on_sent(0, 64, false);
+    s.on_acked(0, 64, false);
+    s.set_limit(1024);
+    assert_eq!(s.resume(&data, &data[64..]), 960);
+    let (offset, bytes, _) = s.next_send_with(4096, 4096, &data).unwrap();
+    assert_eq!(offset, 64);
+    assert_eq!(bytes.as_ptr(), data[64..].as_ptr());
+    s.set_limit(2048);
+    assert_eq!(s.resume(&data, b"new"), 3);
+    let (_, bytes, _) = s.next_send(4096, 4096).unwrap();
+    assert_eq!(bytes, [&data[64..1024], b"new"].concat());
+}
