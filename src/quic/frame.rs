@@ -128,37 +128,40 @@ impl Frame<'_> {
 /// Walks the frames in a decrypted packet payload
 pub struct Iter<'a> {
     buf: &'a [u8],
-    pos: usize,
 }
 
 impl<'a> Iter<'a> {
     pub fn new(buf: &'a [u8]) -> Self {
-        Self { buf, pos: 0 }
+        Self { buf }
     }
 
+    #[inline]
     fn varint(&mut self) -> Result<u64> {
-        // Frame types, small stream ids and ack ranges nearly all fit the
-        // one-byte form, and that one is cheap enough to read here.
-        if let Some(&b) = self.buf.get(self.pos)
-            && b < 0x40
+        // Frame types and small lengths fit in a byte. Stream IDs commonly
+        // take four bytes once a connection has opened 4096 requests.
+        if let Some((&first, rest)) = self.buf.split_first()
+            && first < 0x40
         {
-            self.pos += 1;
-            return Ok(b as u64);
+            self.buf = rest;
+            return Ok(u64::from(first));
         }
-        let Some((v, n)) = get_varint(&self.buf[self.pos..]) else {
+        if let Some((bytes, rest)) = self.buf.split_first_chunk::<4>()
+            && bytes[0] >> 6 == 2
+        {
+            self.buf = rest;
+            return Ok(u64::from(u32::from_be_bytes(*bytes) & 0x3fff_ffff));
+        }
+        let Some((v, n)) = get_varint(self.buf) else {
             bail!("truncated varint in frame");
         };
-        self.pos += n;
+        self.buf = &self.buf[n..];
         Ok(v)
     }
 
     fn take(&mut self, n: usize) -> Result<&'a [u8]> {
-        if self.buf.len() - self.pos < n {
-            bail!("frame runs past the end of the packet");
-        }
-        let out = &self.buf[self.pos..self.pos + n];
-        self.pos += n;
-        Ok(out)
+        self.buf
+            .split_off(..n)
+            .ok_or_else(|| anyhow::anyhow!("frame runs past the end of the packet"))
     }
 
     fn next_frame(&mut self) -> Result<Frame<'a>> {
@@ -168,8 +171,8 @@ impl<'a> Iter<'a> {
                 // Padding is a run of zero bytes; swallow it in one go rather
                 // than emitting a frame per byte, which is what makes a
                 // 1200-byte Initial cheap to parse
-                while self.pos < self.buf.len() && self.buf[self.pos] == 0 {
-                    self.pos += 1;
+                while let Some(rest) = self.buf.strip_prefix(&[0]) {
+                    self.buf = rest;
                 }
                 Frame::Padding
             }
@@ -179,12 +182,12 @@ impl<'a> Iter<'a> {
                 let delay = self.varint()?;
                 let range_count = self.varint()?;
                 let first_range = self.varint()?;
-                let start = self.pos;
+                let start = self.buf;
                 for _ in 0..range_count {
                     self.varint()?; // gap
                     self.varint()?; // range length
                 }
-                let ranges = &self.buf[start..self.pos];
+                let ranges = &start[..start.len() - self.buf.len()];
                 if kind == ACK_ECN {
                     self.varint()?;
                     self.varint()?;
@@ -210,7 +213,7 @@ impl<'a> Iter<'a> {
                     self.take(len)?
                 } else {
                     // No length means the frame runs to the end of the packet
-                    self.take(self.buf.len() - self.pos)?
+                    std::mem::take(&mut self.buf)
                 };
                 Frame::Stream {
                     id,
@@ -312,7 +315,7 @@ impl<'a> Iterator for Iter<'a> {
     type Item = Result<Frame<'a>>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.pos >= self.buf.len() {
+        if self.buf.is_empty() {
             return None;
         }
         match self.next_frame() {
@@ -320,7 +323,7 @@ impl<'a> Iterator for Iter<'a> {
             Err(e) => {
                 // Stop after an error rather than trying to resynchronise:
                 // frames are not self-delimiting, so the rest is meaningless
-                self.pos = self.buf.len();
+                self.buf = &[];
                 Some(Err(e))
             }
         }
@@ -401,7 +404,8 @@ pub fn put_stream(out: &mut Vec<u8>, id: u64, offset: u64, fin: bool, data: &[u8
     if fin {
         kind |= STREAM_FIN;
     }
-    put_varint(out, kind);
+    // STREAM types always fit in one byte.
+    out.push(kind as u8);
     put_varint(out, id);
     if offset != 0 {
         put_varint(out, offset);
@@ -514,6 +518,32 @@ mod tests {
                     "offset {offset}, fin {fin}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn stream_id_widths_and_truncated_headers() {
+        for id in [63, 64, 16383, 16384, (1 << 30) - 1, 1 << 30] {
+            let mut out = Vec::new();
+            put_stream(&mut out, id, 0, true, b"x");
+            for end in 1..out.len() {
+                let mut frames = Iter::new(&out[..end]);
+                assert!(frames.next().unwrap().is_err());
+                assert!(frames.next().is_none());
+            }
+            out.push(PING as u8);
+            assert_eq!(
+                frames(&out),
+                vec![
+                    Frame::Stream {
+                        id,
+                        offset: 0,
+                        fin: true,
+                        data: b"x"
+                    },
+                    Frame::Ping
+                ]
+            );
         }
     }
 
