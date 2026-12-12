@@ -77,6 +77,7 @@ const ASSUMED_MAX_CONCURRENT: u32 = 100;
 const WINDOW_REFRESH: u32 = 1 << 30;
 
 /// What the worker needs to hear about
+#[cfg_attr(test, derive(PartialEq, Eq))]
 #[derive(Debug, Clone, Copy)]
 pub enum Event {
     /// The response headers arrived; the stream may still be carrying a body
@@ -142,6 +143,8 @@ pub struct Connection {
     /// peer's word, which its first SETTINGS gives - by naming a figure, or
     /// by naming none
     max_concurrent_assumed: bool,
+    /// A body stalled on flow control during the last write or scan.
+    pending_bodies: bool,
     /// Our remaining connection-level send credit
     send_window: i64,
     /// The peer's SETTINGS_INITIAL_WINDOW_SIZE, the credit each new stream gets
@@ -208,6 +211,7 @@ impl Connection {
             open: H2Ring::new(),
             max_concurrent: ASSUMED_MAX_CONCURRENT,
             max_concurrent_assumed: true,
+            pending_bodies: false,
             send_window: 65535,
             peer_initial_window: 65535,
             peer_max_frame: DEFAULT_MAX_FRAME,
@@ -354,9 +358,12 @@ impl Connection {
     /// started at all, and nothing ever started it later: the run stopped with
     /// no error and no end.
     pub fn pump_bodies(&mut self, body: &[u8]) {
-        if body.is_empty() {
+        if body.is_empty() || !self.pending_bodies || self.send_window <= 0 {
             return;
         }
+        // A reset can leave the hint set. One scan clears it unless a live
+        // stream still needs more credit.
+        self.pending_bodies = false;
         for pos in 0..self.open.slot_count() {
             self.write_body(pos, body);
         }
@@ -379,6 +386,7 @@ impl Connection {
             let allowed = self.send_window.min(stream_window).max(0) as usize;
             let n = (body.len() - sent).min(max).min(allowed);
             if n == 0 {
+                self.pending_bodies = true;
                 return;
             }
             let flags = if sent + n == body.len() {
@@ -542,7 +550,17 @@ impl Connection {
 
             match kind {
                 DATA => self.on_data(stream, flags, payload, events)?,
-                HEADERS => self.on_headers(stream, flags, payload, events)?,
+                HEADERS => {
+                    if flags == FLAG_END_HEADERS
+                        && stream != 0
+                        && let Some(n) =
+                            self.paired_response(stream, payload, &buf[pos..], events)?
+                    {
+                        pos += n;
+                    } else {
+                        self.on_headers(stream, flags, payload, events)?;
+                    }
+                }
                 CONTINUATION => self.on_continuation(stream, flags, payload, events)?,
                 SETTINGS => self.on_settings(flags, payload)?,
                 WINDOW_UPDATE => self.on_window_update(stream, payload)?,
@@ -554,6 +572,74 @@ impl Connection {
             }
         }
         Ok(pos)
+    }
+
+    fn consume_data(&mut self, len: usize) {
+        // The whole frame counts against the connection window, padding included
+        self.recv_consumed += len as u32;
+        if self.recv_consumed >= WINDOW_REFRESH {
+            let credit = self.recv_consumed;
+            self.recv_consumed = 0;
+            self.window_update(0, credit);
+        }
+    }
+
+    // A complete final DATA right after HEADERS can retire the stream directly.
+    fn paired_response(
+        &mut self,
+        stream: u32,
+        block: &[u8],
+        next: &[u8],
+        events: &mut Vec<Event>,
+    ) -> Result<Option<usize>> {
+        let Some(h) = next.first_chunk::<FRAME_HEADER_LEN>() else {
+            return Ok(None);
+        };
+        if h[3] != DATA || h[4] != FLAG_END_STREAM || h[5..] != stream.to_be_bytes() {
+            return Ok(None);
+        }
+        let len = u32::from_be_bytes([0, h[0], h[1], h[2]]) as usize;
+        let end = FRAME_HEADER_LEN + len;
+        if len > DEFAULT_MAX_FRAME as usize || end > next.len() {
+            return Ok(None);
+        }
+        let headers = self.decode_headers(block)?;
+        let Some(status @ 200..=599) = headers.status else {
+            return Ok(None);
+        };
+        if headers.malformed {
+            return Ok(None);
+        }
+        if let Some((old, no_body, start)) = self
+            .open
+            .remove_with(stream.into(), |s| (s.status, s.no_body, s.start))
+        {
+            if old != 0 {
+                // A second final status fails at HEADERS, before DATA credit.
+                self.response_error(stream, events);
+                self.consume_data(len);
+                return Ok(Some(end));
+            }
+            if self.emit_status {
+                events.push(Event::Status {
+                    stream_id: stream,
+                    status,
+                });
+            }
+            self.consume_data(len);
+            if len != 0 && (no_body || matches!(status, 204 | 304)) {
+                self.response_error(stream, events);
+            } else {
+                events.push(Event::End {
+                    stream_id: stream,
+                    status,
+                    start,
+                });
+            }
+        } else {
+            self.consume_data(len);
+        }
+        Ok(Some(end))
     }
 
     fn on_data(
@@ -575,13 +661,7 @@ impl Connection {
         } else {
             payload.len()
         };
-        // The whole frame counts against the connection window, padding included
-        self.recv_consumed += payload.len() as u32;
-        if self.recv_consumed >= WINDOW_REFRESH {
-            let credit = self.recv_consumed;
-            self.recv_consumed = 0;
-            self.window_update(0, credit);
-        }
+        self.consume_data(payload.len());
         if flags & FLAG_END_STREAM != 0 {
             self.complete_response(stream, content_len, events);
         } else if let Some(s) = self.open.get_mut(stream as u64) {
