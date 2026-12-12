@@ -2,7 +2,7 @@ use super::*;
 use std::collections::BTreeMap;
 
 fn push(conn: &mut Conn, id: u32, start: Instant) {
-    conn.streams.push(id as u64, InFlight { start });
+    conn.mock_open(id as u64, start);
 }
 
 fn start_at(n: u64) -> Instant {
@@ -22,12 +22,12 @@ fn the_oldest_live_request_keeps_the_exact_timeout_boundary() {
     assert!(!conn.timed_out(now, limit + Duration::from_nanos(1), false));
     assert!(conn.timed_out(now, limit, false));
     assert!(conn.idle_since == now);
-    assert!(conn.streams.take(1).is_some());
+    assert!(conn.h2.as_mut().unwrap().open.take(1).is_some());
     assert!(conn.timed_out(now, limit, false));
-    assert!(conn.streams.take(3).is_some());
+    assert!(conn.h2.as_mut().unwrap().open.take(3).is_some());
     assert!(!conn.timed_out(now, limit, false));
     assert!(conn.timed_out(now, Duration::ZERO, false));
-    assert!(conn.streams.slot(0).unwrap().start == start_at(20));
+    assert!(conn.h2.as_mut().unwrap().open.slot(0).unwrap().start == start_at(20));
 }
 
 #[test]
@@ -38,22 +38,29 @@ fn a_pinned_request_and_compacted_prefix_preserve_the_oldest_start() {
     }
     // A held first request leaves thousands of holes behind it.
     for i in 1..4000 {
-        assert!(conn.streams.take(1 + 2 * i).is_some());
+        assert!(conn.h2.as_mut().unwrap().open.take(1 + 2 * i).is_some());
     }
     let now = start_at(5000);
     let limit = now.duration_since(start_at(0));
     assert!(conn.timed_out(now, limit, true));
-    assert_eq!(conn.streams.slot_count(), 4096);
-    assert!(conn.streams.take(1).is_some()); // Settles holes and compacts.
-    assert_eq!(conn.streams.slot_count(), 96);
-    assert!(conn.streams.slot(0).unwrap().start == start_at(4000));
+    assert_eq!(conn.h2.as_mut().unwrap().open.slot_count(), 4096);
+    assert!(conn.h2.as_mut().unwrap().open.take(1).is_some()); // Settles holes and compacts.
+    assert_eq!(conn.h2.as_mut().unwrap().open.slot_count(), 96);
+    assert!(conn.h2.as_mut().unwrap().open.slot(0).unwrap().start == start_at(4000));
     assert!(!conn.timed_out(now, limit, true));
     for i in 4096..8192 {
         push(&mut conn, 1 + 2 * i, start_at(i as u64));
-        assert!(conn.streams.take(1 + 2 * (i - 96) as u64).is_some());
-        assert!(conn.streams.slot(0).unwrap().start == start_at((i - 95) as u64));
+        assert!(
+            conn.h2
+                .as_mut()
+                .unwrap()
+                .open
+                .take(1 + 2 * (i - 96) as u64)
+                .is_some()
+        );
+        assert!(conn.h2.as_mut().unwrap().open.slot(0).unwrap().start == start_at((i - 95) as u64));
     }
-    assert_eq!(conn.streams.len(), 96);
+    assert_eq!(conn.live(), 96);
 }
 
 #[test]
@@ -112,7 +119,7 @@ fn reset_refusal_and_goaway_retire_only_their_own_timestamps() {
         true,
     );
     assert_eq!((stats.errors, started, conn.held), (1, 4, 2));
-    assert!(conn.streams.slot(0).unwrap().start == start_at(20));
+    assert!(conn.h2.as_mut().unwrap().open.slot(0).unwrap().start == start_at(20));
     let now = start_at(30);
     assert!(!conn.timed_out(now, now.duration_since(start_at(0)), false));
     assert!(conn.timed_out(now, now.duration_since(start_at(20)), false));
@@ -165,6 +172,7 @@ fn timeout_decisions_and_accounting_match_a_full_scan_model() {
                                 status: 200,
                             },
                             Event::End {
+                                start: Instant::ZERO,
                                 stream_id: id,
                                 status: 200,
                             },
@@ -194,10 +202,11 @@ fn timeout_decisions_and_accounting_match_a_full_scan_model() {
             "step {step}"
         );
         assert!(conn.idle_since == if live.is_empty() { idle_before } else { now });
-        assert_eq!(conn.streams.len(), live.len());
+        assert_eq!(conn.live(), live.len());
         assert!(
-            conn.streams
+            conn.h2
                 .iter()
+                .flat_map(|h| h.open.iter())
                 .map(|s| s.start)
                 .eq(live.values().copied())
         );

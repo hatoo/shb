@@ -162,7 +162,7 @@ fn final_send_completions_count_only_the_completed_bytes_once() {
     f.conn.out = b"partial send".to_vec();
     f.conn.sending = true;
     let start = Instant::now();
-    f.conn.streams.push(1, InFlight { start });
+    f.conn.mock_open(1, start);
     let mut stats = Stats {
         bytes_sent: 123,
         bytes_received: 456,
@@ -193,7 +193,7 @@ fn final_send_completions_count_only_the_completed_bytes_once() {
         assert_eq!(stats.latencies_ns, [17, 29]);
         assert_eq!(stats.status_counts[200], 2);
         assert_eq!(stats.status_counts.iter().sum::<u64>(), 2);
-        assert!(f.conn.streams.get_mut(1).unwrap().start == start);
+        assert!(f.conn.h2.as_mut().unwrap().open.get_mut(1).unwrap().start == start);
     }
     assert!(!f.conn.sending);
 }
@@ -557,12 +557,7 @@ fn blocked_send_retirement(draining: bool) {
     }
     let mut stats = Stats::default();
     if draining {
-        f.conn.streams.push(
-            1,
-            InFlight {
-                start: Instant::now(),
-            },
-        );
+        f.conn.mock_open(1, Instant::now());
         f.conn.held = 1;
         let mut control =
             RunControl::new(Budget::Duration(Duration::ZERO), Some(Duration::ZERO)).unwrap();
