@@ -252,7 +252,14 @@ impl ResponseReader {
             }
             // DATA and anything else the client may ignore: skip by length
             pos += header_len;
-            self.skip = len;
+            let remaining = (buf.len() - pos) as u64;
+            if len >= remaining {
+                // The payload fills the rest of this read. Only carry the
+                // missing byte count into the next one.
+                self.skip = len - remaining;
+                return Ok(buf.len());
+            }
+            pos += len as usize;
         }
     }
 }
