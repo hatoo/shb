@@ -2083,7 +2083,14 @@ impl Connection {
     }
 
     /// Open a bidirectional stream, if the peer's limit allows another
+    #[allow(dead_code)] // Also used by the standalone QUIC timer peer.
     pub fn open_bi(&mut self) -> Option<u64> {
+        let (id, pair) = self.new_bidi_stream()?;
+        self.streams.push_back(Some(pair));
+        Some(id)
+    }
+
+    fn new_bidi_stream(&mut self) -> Option<(u64, Box<StreamPair>)> {
         if self.next_bidi >= self.max_streams_bidi {
             return None;
         }
@@ -2100,8 +2107,7 @@ impl Connection {
                 queued: false,
             })
         });
-        self.streams.push_back(Some(pair));
-        Some(id)
+        Some((id, pair))
     }
 
     /// Open a unidirectional stream for the HTTP/3 control and QPACK streams
@@ -2130,9 +2136,8 @@ impl Connection {
     /// the write took everything: a peer with a tiny
     /// `initial_max_stream_data` leaves a remainder for `write` later.
     pub fn send_oneshot(&mut self, data: &[u8]) -> Option<(u64, usize)> {
-        let id = self.open_bi()?;
+        let (id, mut pair) = self.new_bidi_stream()?;
         self.needs_send = true;
-        let pair = self.streams.back_mut()?.as_mut()?;
         let n = if self
             .request
             .as_ref()
@@ -2147,6 +2152,7 @@ impl Connection {
         }
         // A stream this new cannot already be queued
         pair.queued = true;
+        self.streams.push_back(Some(pair));
         self.send_queue.push_back(id);
         Some((id, n))
     }
