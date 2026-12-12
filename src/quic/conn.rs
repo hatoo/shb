@@ -465,6 +465,14 @@ impl Connection {
         self.pto_probes > 0
     }
 
+    /// Peer unidirectional streams with a FIN or reset waiting in the event queue.
+    pub fn peer_closures(&self) -> impl Iterator<Item = u64> + '_ {
+        self.events.iter().filter_map(|e| match *e {
+            Event::Finished { id, .. } if id & 3 == 3 => Some(id),
+            _ => None,
+        })
+    }
+
     pub fn poll_event(&mut self) -> Option<Event> {
         self.events.pop_front()
     }
