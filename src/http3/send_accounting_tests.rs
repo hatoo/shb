@@ -122,10 +122,9 @@ fn final_singleton_and_gso_sends_match_socket_bytes_without_changing_samples() {
                     f.conns[index].streams.push(
                         0,
                         InFlight {
-                            stream_id: 0,
                             start,
                             reader: ResponseReader::default(),
-                            unsent: None,
+                            unsent: 0,
                         },
                     );
                     f.queue(index, b"abcdEFGHij", segment_size);
