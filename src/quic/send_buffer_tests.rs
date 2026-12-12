@@ -376,7 +376,11 @@ fn reinitializing_send_stream_discards_recovery_and_terminal_state() {
     send.on_acked(4096, 4096, true);
     send.reset();
     send.on_reset_acked();
+    assert!(send.lost.capacity() > 0);
+    assert!(send.acked.capacity() > 0);
     send.reinitialize(3);
+    assert_eq!(send.lost.capacity(), 0);
+    assert_eq!(send.acked.capacity(), 0);
     assert!(send.buf.capacity() <= super::POOLED_CAPACITY);
     assert_eq!(send.writable(), 3);
     assert!(!send.is_reset());
