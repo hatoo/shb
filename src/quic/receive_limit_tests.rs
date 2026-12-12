@@ -179,7 +179,7 @@ fn reinitializing_receive_stream_discards_gaps_fin_and_credit() {
     assert!(!recv.pending.is_empty());
     recv.reinitialize(2);
     assert!(recv.ready.capacity() <= super::POOLED_CAPACITY);
-    assert!(recv.pending.is_empty());
+    assert_eq!(recv.pending.capacity(), 0);
     assert!(!recv.size_known());
     assert_eq!(recv.push(2, b"x", false), Err(RecvError::FlowControl));
     assert_eq!(recv.push(0, b"ab", true), Ok(2));

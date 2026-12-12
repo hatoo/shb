@@ -93,8 +93,15 @@ impl SendStream {
         self.buf_start = 0;
         self.base_offset = 0;
         self.sent = 0;
-        self.lost = Vec::new();
-        self.acked = Vec::new();
+        // In-order delivery leaves both recovery vectors unallocated.
+        // Avoid rewriting their headers on every request, but release any
+        // allocation even if all ranges have already been removed.
+        if self.lost.capacity() != 0 {
+            self.lost = Vec::new();
+        }
+        if self.acked.capacity() != 0 {
+            self.acked = Vec::new();
+        }
         self.limit = limit;
         self.fin = false;
         self.fin_sent = false;
@@ -538,7 +545,10 @@ impl RecvStream {
     pub(super) fn reinitialize(&mut self, window: u64) {
         self.ready.clear();
         self.ready.shrink_to(POOLED_CAPACITY);
-        self.pending = Vec::new();
+        // Only out-of-order data allocates a pending queue.
+        if self.pending.capacity() != 0 {
+            self.pending = Vec::new();
+        }
         self.read_offset = 0;
         self.final_size = None;
         self.received = 0;
