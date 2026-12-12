@@ -647,7 +647,11 @@ impl Connection {
         if self.closed.is_some() && self.close_pending.is_none() {
             return Ok(0);
         }
-        self.pump_tls()?;
+        // After the handshake, on_crypto drains TLS output whenever new
+        // input arrives. Sending application data cannot produce more.
+        if !self.connected {
+            self.pump_tls()?;
+        }
         let start = out.len();
         let in_flight: usize = Space::ALL
             .iter()
@@ -791,16 +795,14 @@ impl Connection {
         // encrypted in place, so the two halves have to be split apart first;
         // payload_start is exactly where the packet number ends
         let (head, body) = out.split_at_mut(payload_start);
-        let tag = self
-            .local_keys(space)
-            .expect("checked by the caller")
+        let keys = self.local_keys(space).expect("checked by the caller");
+        let tag = keys
             .packet
             .encrypt_in_place(pn, &head[header_start..], body)
             .map_err(|e| anyhow::anyhow!("packet encryption: {e}"))?;
         out.extend_from_slice(tag.as_ref());
-        let hp = self.local_keys(space).expect("checked by the caller");
         protect_header(
-            hp.header.as_ref(),
+            keys.header.as_ref(),
             &mut out[header_start..],
             pn_offset - header_start,
             pn_len,

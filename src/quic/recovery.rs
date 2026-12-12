@@ -144,6 +144,9 @@ impl Rtt {
 pub struct SentPackets {
     /// Ascending by packet number, which is the order they were sent in
     packets: Vec<SentPacket>,
+    // Updated on insertion, acknowledgement and loss. A GSO batch checks
+    // congestion for each datagram, even when no packets have left flight.
+    in_flight: usize,
     pub largest_acked: Option<u64>,
     /// When the most recent ack-eliciting packet went out, for the PTO timer
     pub last_ack_eliciting: Option<Instant>,
@@ -152,13 +155,15 @@ pub struct SentPackets {
 impl SentPackets {
     pub fn push(&mut self, packet: SentPacket) {
         if packet.ack_eliciting {
+            debug_assert!(packet.size > 0);
+            self.in_flight += packet.size;
             self.last_ack_eliciting = Some(packet.time_sent);
         }
         self.packets.push(packet);
     }
 
     pub fn any_ack_eliciting(&self) -> bool {
-        self.packets.iter().any(|p| p.ack_eliciting)
+        self.in_flight != 0
     }
 
     /// Move the packets the peer has acknowledged out of flight and into
@@ -167,9 +172,13 @@ impl SentPackets {
         // Preserve packet order while compacting survivors only once. Repeated
         // Vec::remove shifts the same suffix for every acknowledged packet.
         acked.extend(self.packets.extract_if(.., |p| {
-            ranges
+            let matched = ranges
                 .iter()
-                .any(|&(lo, hi)| p.number >= lo && p.number <= hi)
+                .any(|&(lo, hi)| p.number >= lo && p.number <= hi);
+            if matched && p.ack_eliciting {
+                self.in_flight -= p.size;
+            }
+            matched
         }));
         if let Some(max) = acked.iter().map(|p| p.number).max() {
             self.largest_acked = Some(match self.largest_acked {
@@ -199,6 +208,9 @@ impl SentPackets {
                 let by_reorder = largest_acked >= p.number + REORDER_THRESHOLD;
                 let deadline = p.time_sent + loss_delay;
                 if by_reorder || deadline <= now {
+                    if p.ack_eliciting {
+                        self.in_flight -= p.size;
+                    }
                     true
                 } else {
                     next_deadline = Some(match next_deadline {
@@ -223,11 +235,7 @@ impl SentPackets {
     /// the count. The request in flight at that moment was never sent, and the
     /// run waited on it for ever.
     pub fn bytes_in_flight(&self) -> usize {
-        self.packets
-            .iter()
-            .filter(|p| p.ack_eliciting)
-            .map(|p| p.size)
-            .sum()
+        self.in_flight
     }
 }
 
@@ -452,6 +460,14 @@ mod tests {
             });
             packets.push(packet);
         }
+        let expected_bytes = |numbers: &[u64]| {
+            numbers
+                .iter()
+                .filter(|&&n| n % 3 != 0)
+                .map(|&n| 900 + n as usize)
+                .sum::<usize>()
+        };
+        assert_eq!(packets.bytes_in_flight(), expected_bytes(&live));
         let mut largest = None;
         let mut acked = Vec::new();
         for round in 0..8 {
@@ -470,6 +486,7 @@ mod tests {
             packets.drain_acked(&ranges, &mut acked);
             assert_eq!(acked.iter().map(|p| p.number).collect::<Vec<_>>(), expected);
             live.retain(|n| !expected.contains(n));
+            assert_eq!(packets.bytes_in_flight(), expected_bytes(&live));
             for packet in &acked {
                 assert_eq!(
                     packet.frames,
@@ -512,12 +529,7 @@ mod tests {
                 packets.packets.iter().map(|p| p.number).collect::<Vec<_>>(),
                 live
             );
-            let bytes: usize = live
-                .iter()
-                .filter(|&&n| n % 3 != 0)
-                .map(|&n| 900 + n as usize)
-                .sum();
-            assert_eq!(packets.bytes_in_flight(), bytes);
+            assert_eq!(packets.bytes_in_flight(), expected_bytes(&live));
         }
         acked.clear();
         packets.drain_acked(&[(0, u64::MAX)], &mut acked);
