@@ -896,6 +896,16 @@ fn drive_paced<P: Pacer, B: RunBudget>(
                 }
                 QuicEvent::Finished { id, reset } => {
                     if id & 3 != 3 {
+                        // Direct delivery can finish without a readable event.
+                        // Publish its status in the same order as buffered reads.
+                        if reset.is_none()
+                            && let Some(inflight) = conn.streams.get_mut(id)
+                        {
+                            inflight.reader.on_readable();
+                            if P::TRACE {
+                                pace.trace_status(conn_idx, id, inflight.reader.status());
+                            }
+                        }
                         completions.push((id, reset));
                     }
                 }
