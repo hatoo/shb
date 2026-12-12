@@ -463,3 +463,25 @@ fn shared_request_can_resume_after_full_prefix_ack_or_switch_storage() {
     let (_, bytes, _) = s.next_send(4096, 4096).unwrap();
     assert_eq!(bytes, [&data[64..1024], b"new"].concat());
 }
+
+#[test]
+fn fresh_shared_request_respects_packet_room_and_connection_credit() {
+    let data = body(64);
+    let mut s = SendStream::new(64);
+    s.share(data.len());
+    s.finish();
+    for (room, credit) in [(0usize, 64), (64, 0), (63, 64), (64, 63), (64, 64)] {
+        let len = room.min(credit as usize);
+        assert_eq!(
+            s.next_send_with(room, credit, &data),
+            (len > 0).then_some((0, &data[..len], len == data.len()))
+        );
+    }
+    assert_eq!(s.on_sent(0, 64, true), 64);
+    s.on_lost(0, 64, true);
+    assert_eq!(s.next_send_with(64, 0, &data), Some((0, &data[..], false)));
+    assert_eq!(s.on_sent(0, 64, false), 0);
+    assert_eq!(s.next_send_with(64, 0, &data), Some((64, &[][..], true)));
+    assert_eq!(s.on_sent(64, 0, true), 0);
+    assert!(!s.has_pending());
+}
