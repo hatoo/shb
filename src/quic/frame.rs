@@ -203,18 +203,7 @@ impl<'a> Iter<'a> {
             }
             STREAM_BASE..=STREAM_MAX => {
                 let id = self.varint()?;
-                let offset = if kind & STREAM_OFF != 0 {
-                    self.varint()?
-                } else {
-                    0
-                };
-                let data = if kind & STREAM_LEN != 0 {
-                    let len = self.varint()? as usize;
-                    self.take(len)?
-                } else {
-                    // No length means the frame runs to the end of the packet
-                    std::mem::take(&mut self.buf)
-                };
+                let (offset, data) = self.stream_data(kind)?;
                 Frame::Stream {
                     id,
                     offset,
@@ -229,6 +218,32 @@ impl<'a> Iter<'a> {
             },
             _ => self.rare_frame(kind)?,
         })
+    }
+
+    fn stream_data(&mut self, kind: u64) -> Result<(u64, &'a [u8])> {
+        // Short STREAM frames can carry two single-byte varints. Check
+        // both widths together before advancing past the pair.
+        const BOTH: u64 = STREAM_OFF | STREAM_LEN;
+        if kind & BOTH == BOTH
+            && let Some((&[offset, len], rest)) = self.buf.split_first_chunk::<2>()
+            && (offset | len) < 64
+        {
+            self.buf = rest;
+            return Ok((u64::from(offset), self.take(usize::from(len))?));
+        }
+        let offset = if kind & STREAM_OFF != 0 {
+            self.varint()?
+        } else {
+            0
+        };
+        let data = if kind & STREAM_LEN != 0 {
+            let len = self.varint()? as usize;
+            self.take(len)?
+        } else {
+            // No length means the frame runs to the end of the packet
+            std::mem::take(&mut self.buf)
+        };
+        Ok((offset, data))
     }
 
     /// Parse the frames a steady run does not carry
@@ -516,6 +531,35 @@ mod tests {
                         data: b"hello",
                     }],
                     "offset {offset}, fin {fin}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn stream_offset_and_length_widths_are_independent() {
+        for offset in [0, 63, 64] {
+            for len in [0, 63, 64] {
+                let data = &[42; 64][..len];
+                let mut out = vec![(STREAM_BASE | STREAM_OFF | STREAM_LEN) as u8, 4];
+                put_varint(&mut out, offset);
+                put_varint(&mut out, len as u64);
+                out.extend_from_slice(data);
+                for end in 1..out.len() {
+                    assert!(Iter::new(&out[..end]).next().unwrap().is_err());
+                }
+                out.push(PING as u8);
+                assert_eq!(
+                    frames(&out),
+                    vec![
+                        Frame::Stream {
+                            id: 4,
+                            offset,
+                            fin: false,
+                            data
+                        },
+                        Frame::Ping
+                    ]
                 );
             }
         }
