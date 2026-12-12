@@ -253,10 +253,9 @@ mod tests {
             conn.streams.push(
                 id,
                 InFlight {
-                    stream_id: id,
                     start: start + Duration::from_secs(offset),
                     reader: ResponseReader::default(),
-                    unsent: None,
+                    unsent: 0,
                 },
             );
         }

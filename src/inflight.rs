@@ -38,6 +38,17 @@ pub type H2Ring<T> = Ring<T, 1, 1>;
 /// HTTP/3 client bidirectional streams are 0, 4, 8 (RFC 9000 Section 2.1)
 pub type H3Ring<T> = Ring<T, 2, 0>;
 
+impl<T> H3Ring<T> {
+    /// Derive client bidirectional stream IDs before skipping holes.
+    pub fn entries_mut(&mut self) -> impl Iterator<Item = (u64, &mut T)> {
+        let base = self.base;
+        self.slots[self.head..]
+            .iter_mut()
+            .enumerate()
+            .filter_map(move |(i, slot)| Some(((base + i as u64) << 2, slot.as_mut()?)))
+    }
+}
+
 impl<T> H2Ring<T> {
     /// Retire streams above a GOAWAY's last-stream id, in ascending order.
     /// The boundary can be even (or zero), although our stream ids are odd.
@@ -230,6 +241,7 @@ impl<T, const SHIFT: u32, const OFFSET: u64> Ring<T, SHIFT, OFFSET> {
         self.slots.len()
     }
 
+    #[cfg(test)]
     pub fn iter(&self) -> impl Iterator<Item = &T> {
         self.slots[self.head..].iter().flatten()
     }
@@ -334,6 +346,24 @@ mod tests {
     /// HTTP/2: client streams are 1, 3, 5
     fn h2() -> H2Ring<u32> {
         H2Ring::new()
+    }
+
+    #[test]
+    fn h3_entries_preserve_ids_across_holes_and_compaction() {
+        let mut ring = h3();
+        for n in 0..96 {
+            ring.push(4 * n, n as u32);
+        }
+        ring.take(4 * 80);
+        for n in 0..65 {
+            ring.take(4 * n);
+        }
+        let entries: Vec<_> = ring.entries_mut().map(|(id, value)| (id, *value)).collect();
+        let expected: Vec<_> = (65..96)
+            .filter(|&n| n != 80)
+            .map(|n| (4 * n, n as u32))
+            .collect();
+        assert_eq!(entries, expected);
     }
 
     #[test]

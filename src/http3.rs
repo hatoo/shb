@@ -228,13 +228,14 @@ impl GiveBacks {
     }
 }
 
+// Keep each request in a single 64-byte cache line on 64-bit targets.
+#[cfg_attr(target_pointer_width = "64", repr(align(64)))]
 struct InFlight {
-    stream_id: u64,
     start: Instant,
     /// Response frame reader for this stream
     reader: ResponseReader,
-    /// Offset into the shared request; None once all bytes have been accepted.
-    unsent: Option<usize>,
+    /// Bytes of the shared request still waiting for stream credit.
+    unsent: usize,
 }
 
 /// Three critical streams, kept open after their prefixes have been queued.
@@ -432,12 +433,14 @@ fn flush_unsent(
         return;
     }
     let mut remaining = false;
-    for inflight in streams.iter_mut().filter(|s| s.unsent.is_some()) {
-        let offset = inflight.unsent.unwrap();
-        let offset = offset + quic.write(inflight.stream_id, &request[offset..]);
-        inflight.unsent = (offset < request.len()).then_some(offset);
-        if inflight.unsent.is_none() {
-            quic.finish(inflight.stream_id);
+    for (id, inflight) in streams.entries_mut() {
+        if inflight.unsent == 0 {
+            continue;
+        }
+        let offset = request.len() - inflight.unsent;
+        inflight.unsent -= quic.write(id, &request[offset..]);
+        if inflight.unsent == 0 {
+            quic.finish(id);
         } else {
             remaining = true;
         }
@@ -502,10 +505,9 @@ fn fill_streams_paced<P: Pacer, B: RunBudget>(
         conn.streams.push(
             qsid,
             InFlight {
-                stream_id: qsid,
                 start: request_start,
                 reader: ResponseReader::new(conn.is_head),
-                unsent: (sent < request.len()).then_some(sent),
+                unsent: request.len() - sent,
             },
         );
         *started += 1;
@@ -891,7 +893,7 @@ fn drive_paced<P: Pacer, B: RunBudget>(
                 // still answers is for the stream's end to say
                 QuicEvent::Stopped(id) => {
                     if let Some(inflight) = conn.streams.get_mut(id) {
-                        inflight.unsent = None;
+                        inflight.unsent = 0;
                     }
                 }
                 QuicEvent::Finished { id, reset } => {
@@ -977,8 +979,8 @@ fn drive_paced<P: Pacer, B: RunBudget>(
             // close, so the replacement is not waiting on it.
             let unprocessed: Vec<u64> = conn
                 .streams
-                .iter()
-                .map(|s| s.stream_id)
+                .entries_mut()
+                .map(|(id, _)| id)
                 .filter(|&id| id >= goaway)
                 .collect();
             if narrate && !unprocessed.is_empty() {

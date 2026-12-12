@@ -15,10 +15,9 @@ fn push(conn: &mut Conn, id: u64, start: Instant) {
     conn.streams.push(
         id,
         InFlight {
-            stream_id: id,
             start,
             reader: ResponseReader::default(),
-            unsent: None,
+            unsent: 0,
         },
     );
 }
@@ -60,7 +59,7 @@ fn a_held_oldest_request_survives_holes_compaction_and_partial_sends() {
     for n in 0..4096 {
         push(&mut conn, 4 * n, at(n));
     }
-    conn.streams.get_mut(0).unwrap().unsent = Some(0);
+    conn.streams.get_mut(0).unwrap().unsent = 1;
     for n in 1..4000 {
         conn.streams.take(4 * n).unwrap();
     }
