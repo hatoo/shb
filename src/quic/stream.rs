@@ -245,6 +245,13 @@ impl SendStream {
     /// the server had no reason to send.
     pub fn on_sent(&mut self, offset: u64, len: usize, fin: bool) -> usize {
         let start = (offset - self.base_offset) as usize;
+        // Lost ranges only cover bytes below the send frontier.
+        // A frame starting at the frontier spends exactly len bytes of credit.
+        if start == self.sent {
+            self.sent += len;
+            self.fin_sent |= fin;
+            return len;
+        }
         let mut new = 0;
         if let Some(pos) = self.lost.iter().position(|&(s, e)| s == start && e > start) {
             let (s, e) = self.lost[pos];
