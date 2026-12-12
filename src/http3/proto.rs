@@ -88,6 +88,9 @@ pub struct ResponseReader {
     /// Bytes still to skip from the frame being read
     skip: u64,
     /// Status from the final response HEADERS (0 = not seen yet)
+    decoded_status: u16,
+    // Direct parsing can run ahead of a fatal error on a control stream.
+    // Publish the final status only when its readable event is processed.
     status: u16,
     /// Sum of declared DATA lengths; `skip == 0` proves they all arrived.
     body: u64,
@@ -114,6 +117,32 @@ impl ResponseReader {
 
     pub fn status(&self) -> u16 {
         self.status
+    }
+
+    pub fn on_readable(&mut self) {
+        self.status = self.decoded_status;
+    }
+
+    /// Parse directly from a decrypted STREAM frame. Commit only if the
+    /// entire slice was consumed. Partial headers and errors go through
+    /// the usual buffered path, in event order.
+    pub fn try_direct(&mut self, data: &[u8]) -> bool {
+        if self.skip >= data.len() as u64 {
+            self.skip -= data.len() as u64;
+            return true;
+        }
+        if !self.pending.is_empty() {
+            return false;
+        }
+        let mut next = Self {
+            pending: Vec::new(),
+            ..*self
+        };
+        if !matches!(next.run(data), Ok(n) if n == data.len()) {
+            return false;
+        }
+        *self = next;
+        true
     }
 
     /// Consume stream data
@@ -148,6 +177,7 @@ impl ResponseReader {
             self.pending = buf;
         }
         let used = self.run(data)?;
+        self.on_readable();
         self.pending.extend_from_slice(&data[used..]);
         Ok(())
     }
@@ -175,7 +205,7 @@ impl ResponseReader {
                 if len > 1 << 20 {
                     bail!("oversized HTTP/3 field section");
                 }
-                if self.status != 0 {
+                if self.decoded_status != 0 {
                     if self.trailers {
                         bail!("multiple HTTP/3 trailer sections");
                     }
@@ -198,10 +228,10 @@ impl ResponseReader {
                 // Section 15.2); neither is the status this request gets
                 // answered with
                 let status = qpack::decode_status(section)?;
-                match (self.status, status) {
+                match (self.decoded_status, status) {
                     (0, Some(code)) if (100..200).contains(&code) && code != 101 => {}
                     (0, Some(code)) if (200..600).contains(&code) => {
-                        self.status = code;
+                        self.decoded_status = code;
                         self.no_body |= matches!(code, 204 | 304);
                     }
                     _ => bail!("invalid HTTP/3 response headers"),
@@ -210,7 +240,7 @@ impl ResponseReader {
                 continue;
             }
             if kind == FRAME_DATA {
-                if self.status == 0 || self.trailers {
+                if self.decoded_status == 0 || self.trailers {
                     bail!("DATA outside response body");
                 }
                 self.body = self
@@ -354,6 +384,30 @@ mod tests {
         let mut bytes = frame(FRAME_HEADERS, &section);
         bytes.extend(frame(FRAME_DATA, body));
         bytes
+    }
+
+    #[test]
+    fn direct_and_buffered_delivery_can_alternate_at_every_split() {
+        let bytes = response(25, None, b"body");
+        for split in 0..=bytes.len() {
+            let mut r = ResponseReader::default();
+            for data in [&bytes[..split], &bytes[split..]] {
+                if !r.try_direct(data) {
+                    r.on_readable();
+                    r.feed(data).unwrap();
+                }
+            }
+            r.on_readable();
+            assert!(r.complete(), "split {split}");
+            assert_eq!((r.status(), r.body), (200, 4));
+        }
+        let mut r = ResponseReader::default();
+        let mut invalid = bytes;
+        invalid.extend(frame(4, b""));
+        assert!(!r.try_direct(&invalid));
+        r.on_readable();
+        assert_eq!((r.status(), r.body), (0, 0));
+        assert!(r.feed(&invalid).is_err());
     }
 
     fn check_splits(bytes: &[u8], head: bool, expected: bool) {
@@ -544,7 +598,7 @@ mod tests {
         }
         let mut reader = ResponseReader {
             body: u64::MAX,
-            status: 200,
+            decoded_status: 200,
             ..Default::default()
         };
         assert!(reader.feed(&frame(FRAME_DATA, b"x")).is_err());

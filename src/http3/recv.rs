@@ -113,7 +113,11 @@ pub(super) fn complete(
         stats.bytes_received += received.payload.len() as u64;
         if let Some(quic) = conn.quic.as_mut() {
             for datagram in received.payload.chunks_mut(received.segment_size) {
-                if let Err(e) = quic.handle_datagram(now, datagram) {
+                if let Err(e) = quic.handle_datagram_with(now, datagram, &mut |id, data| {
+                    conn.streams
+                        .get_mut(id)
+                        .is_some_and(|s| s.reader.try_direct(data))
+                }) {
                     if narrate {
                         eprintln!("[datagram] {e:#}");
                     }
