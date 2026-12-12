@@ -7,6 +7,7 @@
 //! HPACK table is never written to - though the peer has to be told so when
 //! it shrinks its side of it.
 
+use crate::clock::Instant;
 use crate::inflight::H2Ring;
 use anyhow::{Result, bail};
 
@@ -76,12 +77,16 @@ const ASSUMED_MAX_CONCURRENT: u32 = 100;
 const WINDOW_REFRESH: u32 = 1 << 30;
 
 /// What the worker needs to hear about
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub enum Event {
     /// The response headers arrived; the stream may still be carrying a body
     Status { stream_id: u32, status: u16 },
     /// The response reached END_STREAM at a complete frame boundary
-    End { stream_id: u32, status: u16 },
+    End {
+        stream_id: u32,
+        status: u16,
+        start: Instant,
+    },
     /// The peer gave up, or its response was malformed
     Reset { stream_id: u32 },
     /// The peer never acted on this stream, so the request is not lost: it
@@ -92,7 +97,8 @@ pub enum Event {
 }
 
 /// A stream we have opened and not yet finished
-struct OpenStream {
+pub(super) struct OpenStream {
+    pub(super) start: Instant,
     id: u32,
     /// How much of the request body has gone out
     sent: usize,
@@ -129,7 +135,7 @@ pub struct Connection {
     /// RST_STREAM, and that arrives after the stream has already ended.
     /// Retiring by count would take the slot of whichever stream happens to be
     /// open instead, and that stream's own end would then be dropped.
-    open: H2Ring<OpenStream>,
+    pub(super) open: H2Ring<OpenStream>,
     /// The peer's SETTINGS_MAX_CONCURRENT_STREAMS
     max_concurrent: u32,
     /// Whether `max_concurrent` is still the assumption rather than the
@@ -165,6 +171,30 @@ pub struct Connection {
 }
 
 impl Connection {
+    #[cfg(test)]
+    pub(super) fn mock_open(&mut self, id: u64, start: Instant) {
+        self.open.push(
+            id,
+            OpenStream {
+                id: id as u32,
+                start,
+                sent: 0,
+                window: 0,
+                received: 0,
+                status: 0,
+                no_body: false,
+            },
+        );
+    }
+
+    /// Called once immediately after the worker claims the newly opened stream.
+    pub(super) fn mark_start(&mut self, start: Instant) {
+        self.open
+            .slot_mut(self.open.slot_count() - 1)
+            .unwrap()
+            .start = start;
+    }
+
     pub fn new() -> Self {
         Connection {
             out: Vec::with_capacity(4096),
@@ -302,6 +332,7 @@ impl Connection {
         self.open.push(
             id as u64,
             OpenStream {
+                start: Instant::ZERO,
                 id,
                 sent: 0,
                 window: self.peer_initial_window as i64,
@@ -551,16 +582,15 @@ impl Connection {
             self.recv_consumed = 0;
             self.window_update(0, credit);
         }
-        if let Some(s) = self.open.get_mut(stream as u64) {
+        if flags & FLAG_END_STREAM != 0 {
+            self.complete_response(stream, content_len, events);
+        } else if let Some(s) = self.open.get_mut(stream as u64) {
             let total = s.received.checked_add(content_len as u64);
             if s.status == 0 || total.is_none_or(|n| s.no_body && n != 0) {
                 self.reject_response(stream, events);
                 return Ok(());
             }
             s.received = total.unwrap();
-        }
-        if flags & FLAG_END_STREAM != 0 {
-            self.complete_response(stream, events);
         }
         Ok(())
     }
@@ -655,7 +685,7 @@ impl Connection {
         if !valid {
             self.reject_response(stream, events);
         } else if end_stream {
-            self.complete_response(stream, events);
+            self.complete_response(stream, 0, events);
         }
         Ok(())
     }
@@ -704,15 +734,22 @@ impl Connection {
         events.push(Event::Reset { stream_id: stream });
     }
 
-    fn complete_response(&mut self, stream: u32, events: &mut Vec<Event>) {
-        let Some(s) = self.open.take(stream as u64) else {
+    // Validate the final DATA while retiring the slot. HEADERS carry no body bytes.
+    fn complete_response(&mut self, stream: u32, last: usize, events: &mut Vec<Event>) {
+        let Some((status, start)) = self.open.remove_with(stream as u64, |s| {
+            let valid = s
+                .received
+                .checked_add(last as u64)
+                .is_some_and(|n| !s.no_body || n == 0);
+            (if valid { s.status } else { 0 }, s.start)
+        }) else {
             return;
         };
-        let complete = s.status != 0 && (!s.no_body || s.received == 0);
-        if complete {
+        if status != 0 {
             events.push(Event::End {
                 stream_id: stream,
-                status: s.status,
+                status,
+                start,
             });
         } else {
             self.response_error(stream, events);
@@ -940,7 +977,7 @@ mod tests {
             c.feed(&frame(DATA, FLAG_END_STREAM, id, b"ok"), &mut events)
                 .unwrap();
             assert!(
-                matches!(events.as_slice(), [Event::End { stream_id, status: 200 }] if *stream_id == id)
+                matches!(events.as_slice(), [Event::End { stream_id, status: 200, .. }] if *stream_id == id)
             );
         }
     }
@@ -1330,7 +1367,8 @@ mod tests {
                     events[1],
                     Event::End {
                         stream_id: 1,
-                        status: 503
+                        status: 503,
+                        ..
                     }
                 ));
             }

@@ -19,7 +19,7 @@ use crate::clock::Instant;
 use self::conn::{Connection, Event};
 use crate::budget::{Budget, Counted, RunBudget, Timed};
 use crate::buf_ring::BufRing;
-use crate::inflight::H2Ring;
+
 use crate::rate::{Pacer, Unlimited};
 use crate::ready::ReadySlots;
 use crate::stats::Stats;
@@ -168,11 +168,6 @@ fn warn_once(what: &str) {
     }
 }
 
-/// An in-flight request (one open stream)
-struct InFlight {
-    start: Instant,
-}
-
 struct Conn<T: Transport = Plaintext> {
     fd: RawFd,
     /// Whether the TCP connection is established (true after a successful Connect CQE)
@@ -193,8 +188,6 @@ struct Conn<T: Transport = Plaintext> {
     /// generation (e.g. a cancelled multishot recv) are identified via
     /// user_data and ignored
     generation: u64,
-    /// In-flight requests, up to the configured parallelism
-    streams: H2Ring<InFlight>,
     /// Responses received on this connection since it was opened
     answered: u64,
     /// Requests the peer gave back before it had answered anything on this
@@ -208,6 +201,19 @@ struct Conn<T: Transport = Plaintext> {
 }
 
 impl<T: Transport> Conn<T> {
+    fn live(&self) -> usize {
+        self.h2.as_ref().map_or(0, |h| h.open.len())
+    }
+    fn oldest(&self) -> Option<Instant> {
+        Some(self.h2.as_ref()?.open.slot(0)?.start)
+    }
+    #[cfg(test)]
+    fn mock_open(&mut self, id: u64, start: Instant) {
+        self.h2
+            .get_or_insert_with(Connection::new)
+            .mock_open(id, start);
+    }
+
     fn new() -> Self {
         Conn {
             fd: -1,
@@ -220,7 +226,6 @@ impl<T: Transport> Conn<T> {
             recv_armed: false,
             goaway: false,
             generation: 0,
-            streams: H2Ring::new(),
             answered: 0,
             held: 0,
             idle_since: Instant::now(),
@@ -241,7 +246,7 @@ impl<T: Transport> Conn<T> {
         self.out_off = 0;
         self.h2 = None;
         self.transport.reset();
-        self.streams.clear();
+
         self.answered = 0;
         self.held = 0;
         self.idle_since = Instant::now();
@@ -254,19 +259,21 @@ impl<T: Transport> Conn<T> {
     /// answered nothing: it has now answered nothing at all, and those were
     /// not requests it declined but a connection it declined
     fn fail_inflight(&mut self, stats: &mut Stats) {
-        stats.errors += self.streams.len() as u64 + self.held;
-        self.streams.clear();
+        stats.errors += self.live() as u64 + self.held;
+        if let Some(h2) = self.h2.as_mut() {
+            h2.open.clear();
+        }
         self.held = 0;
     }
 
     fn timed_out(&mut self, now: Instant, limit: Duration, may_start: bool) -> bool {
-        if let Some(oldest) = self.streams.slot(0) {
+        if let Some(oldest) = self.oldest() {
             self.idle_since = now;
             // fill_streams timestamps requests once, in increasing stream-id
             // order. Ring keeps the oldest live request at slot zero, even
             // after out-of-order completions and compaction. If it has not
             // expired, no younger request can have expired either.
-            now.duration_since(oldest.start) >= limit
+            now.duration_since(oldest) >= limit
         } else {
             // Nothing in flight and something still to send is a wait on
             // SETTINGS, a handshake, or a refused first flight. An exhausted
@@ -343,19 +350,14 @@ fn fill_streams_paced<P: Pacer, B: RunBudget, T: Transport>(
     if conn.goaway {
         return;
     }
-    while conn.streams.len() < parallel && control.may_start(*started) && pace.ready() {
+    while h2.open.len() < parallel && control.may_start(*started) && pace.ready() {
         let Some(stream_id) = h2.start_stream(header_block, body) else {
             break;
         };
         pace.claim(conn_idx, stream_id as u64);
         let request_start = Instant::now();
         pace.trace_start(conn_idx, stream_id as u64, request_start, conn.generation);
-        conn.streams.push(
-            stream_id as u64,
-            InFlight {
-                start: request_start,
-            },
-        );
+        h2.mark_start(request_start);
         *started += 1;
     }
     // Out of stream ids: this connection can carry no more requests, which is
@@ -412,7 +414,7 @@ fn ready_to_start<T: Transport>(conn: &Conn<T>, parallel: usize) -> bool {
     conn.fd < 0
         || (!conn.transport.is_handshaking()
             && !conn.goaway
-            && conn.streams.len() < parallel
+            && conn.live() < parallel
             && conn.h2.as_ref().is_some_and(Connection::can_open))
 }
 
@@ -543,7 +545,36 @@ fn process_events<T: Transport>(
     started: &mut u64,
     retry: bool,
 ) {
-    process_events_paced(conn, events, stats, started, retry, &mut Unlimited, 0);
+    // These worker fixtures synthesize events without calling feed.
+    let mut events = events.to_vec();
+    for event in &mut events {
+        match event {
+            Event::End {
+                stream_id, start, ..
+            } => {
+                *start = conn
+                    .h2
+                    .as_mut()
+                    .unwrap()
+                    .open
+                    .take((*stream_id).into())
+                    .unwrap()
+                    .start;
+            }
+            Event::Reset { stream_id } | Event::Unprocessed { stream_id } => {
+                assert!(
+                    conn.h2
+                        .as_mut()
+                        .unwrap()
+                        .open
+                        .take((*stream_id).into())
+                        .is_some()
+                );
+            }
+            _ => {}
+        }
+    }
+    process_events_paced(conn, &events, stats, started, retry, &mut Unlimited, 0);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -559,38 +590,36 @@ fn process_events_paced<P: Pacer, T: Transport>(
     for event in events {
         match *event {
             Event::Status { stream_id, status } => {
-                if P::TRACE && conn.streams.get_mut(stream_id as u64).is_some() {
+                if P::TRACE {
                     pace.trace_status(conn_idx, stream_id as u64, status);
                 }
             }
-            Event::End { stream_id, status } => {
-                if let Some(inflight) = conn.streams.take(stream_id as u64) {
-                    pace.record(stats, status, inflight.start, conn_idx, stream_id as u64);
-                    conn.answered += 1;
-                    // The connection does answer, so what it gave back
-                    // before this can go and be sent again.
-                    *started -= conn.held;
-                    conn.held = 0;
-                }
+            Event::End {
+                stream_id,
+                status,
+                start,
+            } => {
+                pace.record(stats, status, start, conn_idx, stream_id as u64);
+                conn.answered += 1;
+                // The connection does answer, so what it gave back
+                // before this can go and be sent again.
+                *started -= conn.held;
+                conn.held = 0;
             }
             Event::Reset { stream_id } => {
                 pace.trace_failure(conn_idx, stream_id as u64, crate::trace::Outcome::Reset);
-                if conn.streams.take(stream_id as u64).is_some() {
-                    stats.errors += 1;
-                }
+                stats.errors += 1;
             }
             Event::Unprocessed { stream_id } => {
                 pace.trace_failure(conn_idx, stream_id as u64, crate::trace::Outcome::Rejected);
-                if conn.streams.take(stream_id as u64).is_some() {
-                    // A rate slot is one attempt. Retrying as a fresh arrival
-                    // would erase its original queue delay and distort load.
-                    if P::ENABLED || !retry {
-                        stats.errors += 1;
-                    } else if conn.answered > 0 {
-                        *started -= 1;
-                    } else {
-                        conn.held += 1;
-                    }
+                // A rate slot is one attempt. Retrying as a fresh arrival
+                // would erase its original queue delay and distort load.
+                if P::ENABLED || !retry {
+                    stats.errors += 1;
+                } else if conn.answered > 0 {
+                    *started -= 1;
+                } else {
+                    conn.held += 1;
                 }
             }
             Event::Goaway => conn.goaway = true,
@@ -848,7 +877,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
                 && (control.drain.is_none()
                     || conns
                         .iter()
-                        .all(|conn| conn.streams.is_empty() && conn.held == 0 && !conn.sending)))
+                        .all(|conn| conn.live() == 0 && conn.held == 0 && !conn.sending)))
         {
             break;
         }
@@ -901,8 +930,8 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
                 let request_deadline = conns
                     .iter()
                     .filter_map(|conn| {
-                        if let Some(oldest) = conn.streams.slot(0) {
-                            oldest.start.checked_add(limit)
+                        if let Some(oldest) = conn.oldest() {
+                            oldest.checked_add(limit)
                         } else {
                             let awaiting = if P::ENABLED {
                                 conn.transport.is_handshaking() && pace.ready()
@@ -953,7 +982,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
                 if !wedged {
                     continue;
                 }
-                if conn.streams.is_empty() && conn.held == 0 {
+                if conn.live() == 0 && conn.held == 0 {
                     // It carried nothing at all: a connect that did not work
                     // out, which is what it costs the budget
                     if !P::ENABLED || (control.may_start(started) && pace.ready()) {
@@ -1202,7 +1231,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
                             // GOAWAY and every stream the peer was still
                             // going to answer has been answered: nothing is
                             // gained by waiting for it to close
-                            Ok(()) if conn.goaway && conn.streams.is_empty() => conn_broken = true,
+                            Ok(()) if conn.goaway && conn.live() == 0 => conn_broken = true,
                             Ok(()) => {
                                 fill_streams_paced::<_, _, T>(
                                     conn,
@@ -1306,7 +1335,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
         started,
         conns
             .iter()
-            .map(|conn| conn.streams.len() as u64 + conn.held)
+            .map(|conn| conn.live() as u64 + conn.held)
             .sum(),
     )?;
 
@@ -1368,12 +1397,7 @@ mod tests {
     fn open(conn: &mut Conn, ids: impl IntoIterator<Item = u32>) -> u64 {
         let mut started = 0;
         for id in ids {
-            conn.streams.push(
-                id as u64,
-                InFlight {
-                    start: Instant::now(),
-                },
-            );
+            conn.mock_open(id as u64, Instant::now());
             started += 1;
         }
         started
@@ -1386,6 +1410,7 @@ mod tests {
                 status: 200,
             },
             Event::End {
+                start: Instant::ZERO,
                 stream_id: id,
                 status: 200,
             },

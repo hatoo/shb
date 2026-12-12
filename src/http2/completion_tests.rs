@@ -107,9 +107,9 @@ impl Ledger {
             counts[usize::from(status)] += 1;
         }
         assert_eq!(*stats.status_counts, counts);
-        assert_eq!(conn.streams.len(), self.live.len());
+        assert_eq!(conn.live(), self.live.len());
         for &id in self.live.keys() {
-            assert!(conn.streams.get_mut(id.into()).is_some());
+            assert!(conn.h2.as_mut().unwrap().open.get_mut(id.into()).is_some());
         }
     }
 }
@@ -130,7 +130,7 @@ fn run_schedule_with_ids(frames: &[Frame], cuts: &[usize], ids: &[u32]) {
         assert_eq!(protocol.start_stream(&[0x82], b""), Some(id));
         let start = Instant::now();
         starts.insert(id, start);
-        conn.streams.push(u64::from(id), InFlight { start });
+        protocol.mark_start(start);
     }
     protocol.take_output();
     conn.h2 = Some(protocol);
@@ -182,11 +182,28 @@ fn run_schedule_with_ids(frames: &[Frame], cuts: &[usize], ids: &[u32]) {
         model.apply(&expected);
         let before = Instant::now();
         // Production processes parsed events even if a later frame failed.
-        process_events(&mut conn, &events, &mut stats, &mut started, true);
+        process_events_paced(
+            &mut conn,
+            &events,
+            &mut stats,
+            &mut started,
+            true,
+            &mut Unlimited,
+            0,
+        );
         let after = Instant::now();
         model.check(&mut conn, &stats, started);
         for &id in model.live.keys() {
-            assert_eq!(conn.streams.get_mut(id.into()).unwrap().start, starts[&id]);
+            assert_eq!(
+                conn.h2
+                    .as_mut()
+                    .unwrap()
+                    .open
+                    .get_mut(id.into())
+                    .unwrap()
+                    .start,
+                starts[&id]
+            );
         }
         for (index, &(id, _)) in model.successes.iter().enumerate().skip(samples_before) {
             let low = before.duration_since(starts[&id]).as_nanos() as u64;

@@ -33,7 +33,7 @@ fn deadline_stops_issuing_before_the_timer_cqe_is_seen() {
         &control,
     );
     assert_eq!(started, 0);
-    assert!(conn.streams.is_empty());
+    assert!(conn.live() == 0);
     control.refresh(std::slice::from_mut(&mut conn), &mut Stats::default());
     assert!(control.draining());
     assert!(!control.expired());
@@ -48,40 +48,34 @@ fn refused_requests_and_held_retries_are_charged_once_when_issuing_ends() {
         let start = Instant::now();
         conn.answered = answered;
         conn.held = 2;
-        conn.streams.push(1, InFlight { start });
-        conn.streams.push(3, InFlight { start });
+        conn.mock_open(1, start);
+        conn.mock_open(3, start);
         let mut stats = Stats::default();
         let mut started = 4;
         control.stop(std::slice::from_mut(&mut conn), &mut stats);
         control.stop(std::slice::from_mut(&mut conn), &mut stats);
         assert_eq!((conn.held, stats.errors), (0, 2));
-        assert!(conn.streams.get_mut(1).unwrap().start == start);
-        process_events(
-            &mut conn,
-            &[
-                Event::Unprocessed { stream_id: 3 },
-                Event::End {
-                    stream_id: 1,
-                    status: 200,
-                },
-            ],
-            &mut stats,
-            &mut started,
-            false,
-        );
-        process_events(
-            &mut conn,
-            &[
-                Event::Unprocessed { stream_id: 3 },
-                Event::End {
-                    stream_id: 1,
-                    status: 200,
-                },
-            ],
-            &mut stats,
-            &mut started,
-            false,
-        );
+        assert!(conn.h2.as_mut().unwrap().open.get_mut(1).unwrap().start == start);
+        // Feed duplicates through the protocol, which owns stream retirement.
+        let wire = [
+            0, 0, 0, 4, 0, 0, 0, 0, 0, // SETTINGS
+            0, 0, 4, 3, 0, 0, 0, 0, 3, 0, 0, 0, 7, // REFUSED_STREAM
+            0, 0, 1, 1, 5, 0, 0, 0, 1, 0x88, // 200 END_STREAM
+        ];
+        for expected in [3, 0] {
+            let mut events = Vec::new();
+            conn.h2.as_mut().unwrap().feed(&wire, &mut events).unwrap();
+            assert_eq!(events.len(), expected);
+            process_events_paced(
+                &mut conn,
+                &events,
+                &mut stats,
+                &mut started,
+                false,
+                &mut Unlimited,
+                0,
+            );
+        }
         control.fail_connect(&mut stats, &mut started);
         conn.fail_inflight(&mut stats);
         assert_eq!(
@@ -97,7 +91,7 @@ fn drain_expiry_accounts_for_unsent_requests_without_success_samples() {
     let mut conn = Conn::<Plaintext>::new();
     let start = Instant::now();
     for id in [1, 3, 5] {
-        conn.streams.push(id, InFlight { start });
+        conn.mock_open(id, start);
     }
     // Neither receipt of headers nor bytes left in a partial Send completes a
     // response. The same accounting applies to requests not yet on the wire.

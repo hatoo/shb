@@ -23,6 +23,7 @@ fn answer(conn: &mut Conn, stats: &mut Stats, started: &mut u64, stream_id: u32)
                 status: 200,
             },
             Event::End {
+                start: Instant::ZERO,
                 stream_id,
                 status: 200,
             },
@@ -47,13 +48,28 @@ fn late_connect_failures_preserve_live_requests_and_their_timestamps() {
     let budget = Budget::Requests(3);
     open(&mut conn, &mut started, budget);
     assert_eq!(started, 3);
-    let starts: Vec<_> = conn.streams.iter().map(|s| s.start).collect();
+    let starts: Vec<_> = conn
+        .h2
+        .as_mut()
+        .unwrap()
+        .open
+        .iter()
+        .map(|s| s.start)
+        .collect();
     // Several other connections fail while all units belong to this one.
     for _ in 0..4 {
         fail_connect(&mut stats, &mut started, budget);
     }
     assert_eq!((started, stats.errors, stats.connect_errors), (3, 0, 0));
-    assert!(conn.streams.iter().map(|s| s.start).eq(starts));
+    assert!(
+        conn.h2
+            .as_mut()
+            .unwrap()
+            .open
+            .iter()
+            .map(|s| s.start)
+            .eq(starts)
+    );
     for id in [3, 5, 1] {
         answer(&mut conn, &mut stats, &mut started, id);
         fail_connect(&mut stats, &mut started, budget);
@@ -100,9 +116,9 @@ fn exhausted_budget_still_fails_live_requests_and_held_give_backs_once() {
         &mut started,
         true,
     );
-    assert_eq!((conn.streams.len(), conn.held, started), (1, 2, 3));
+    assert_eq!((conn.live(), conn.held, started), (1, 2, 3));
     stats
-        .finish_requests(started, conn.streams.len() as u64 + conn.held)
+        .finish_requests(started, conn.live() as u64 + conn.held)
         .unwrap();
     assert_eq!((stats.budget_used, stats.unresolved), (3, 3));
     fail_connect(&mut stats, &mut started, budget);
@@ -111,7 +127,7 @@ fn exhausted_budget_still_fails_live_requests_and_held_give_backs_once() {
     conn.fail_inflight(&mut stats);
     assert_eq!((started, stats.errors, stats.connect_errors), (3, 3, 0));
     stats
-        .finish_requests(started, conn.streams.len() as u64 + conn.held)
+        .finish_requests(started, conn.live() as u64 + conn.held)
         .unwrap();
     assert_eq!((stats.budget_used, stats.unresolved), (3, 0));
     assert_samples(&stats, 0);
@@ -137,7 +153,7 @@ fn a_confirmed_give_back_can_pay_for_a_later_connect_failure() {
     let samples = stats.latencies_ns.clone();
     assert_eq!((started, conn.held), (2, 0));
     stats
-        .finish_requests(started, conn.streams.len() as u64 + conn.held)
+        .finish_requests(started, conn.live() as u64 + conn.held)
         .unwrap();
     assert_eq!((stats.budget_used, stats.unresolved), (2, 1));
     fail_connect(&mut stats, &mut started, budget);
