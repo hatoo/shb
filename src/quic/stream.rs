@@ -297,6 +297,16 @@ impl SendStream {
         if fin {
             self.fin_acked = true;
             self.fin_sent = true;
+            // A single STREAM frame covered the entire shared request.
+            // Its ACK also supersedes any queued retransmissions.
+            if offset == 0 && len == self.shared_len && len != 0 {
+                self.buf_start = len;
+                self.base_offset = len as u64;
+                self.sent = 0;
+                self.acked.clear();
+                self.lost.clear();
+                return;
+            }
         }
         let mut end = offset + len as u64;
         if len == 0 || end <= self.base_offset {
