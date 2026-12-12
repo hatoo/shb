@@ -306,6 +306,7 @@ pub struct Connection {
     pto_space: Space,
     idle_deadline: Option<Instant>,
     events: VecDeque<Event>,
+    pending_peer_closure: bool,
     /// Set when something needs sending that is not stream data
     needs_send: bool,
     /// A PATH_CHALLENGE the peer sent that we owe an answer to
@@ -435,6 +436,7 @@ impl Connection {
             pto_space: Space::Initial,
             idle_deadline: None,
             events: VecDeque::new(),
+            pending_peer_closure: false,
             needs_send: true,
             path_response: None,
         })
@@ -470,14 +472,24 @@ impl Connection {
 
     /// Peer unidirectional streams with a FIN or reset waiting in the event queue.
     pub fn peer_closures(&self) -> impl Iterator<Item = u64> + '_ {
-        self.events.iter().filter_map(|e| match *e {
+        // Most batches contain only request events. Scan them only after
+        // a peer unidirectional stream has ended.
+        let count = if self.pending_peer_closure {
+            self.events.len()
+        } else {
+            0
+        };
+        self.events.iter().take(count).filter_map(|e| match *e {
             Event::Finished { id, .. } if id & 3 == 3 => Some(id),
             _ => None,
         })
     }
 
     pub fn poll_event(&mut self) -> Option<Event> {
-        self.events.pop_front()
+        self.events.pop_front().or_else(|| {
+            self.pending_peer_closure = false;
+            None
+        })
     }
 
     /// A one-line summary for working out why a connection is not moving
@@ -2332,14 +2344,21 @@ impl Connection {
                 self.unanswered -= 1;
             }
             if readable && done {
+                // A direct read through FIN leaves no buffered data and
+                // needs no additional stream credit.
+                let finished = if delivered {
+                    Event::Finished { id, reset: None }
+                } else {
+                    Event::ReadableFinished(id)
+                };
                 // Headers and body often arrive in adjacent STREAM frames.
                 // Upgrade a queued readable event instead of notifying twice.
                 if let Some(event @ Event::Readable(_)) = self.events.back_mut()
                     && matches!(event, Event::Readable(prev) if *prev == id)
                 {
-                    *event = Event::ReadableFinished(id);
+                    *event = finished;
                 } else {
-                    self.events.push_back(Event::ReadableFinished(id));
+                    self.events.push_back(finished);
                 }
             } else if readable {
                 self.push_readable(id);
@@ -2388,6 +2407,7 @@ impl Connection {
             let stream = &mut self.peer_uni[pos];
             if stream.recv.is_finished() && !stream.finished {
                 stream.finished = true;
+                self.pending_peer_closure = true;
                 self.events.push_back(Event::Finished { id, reset: None });
             }
             new
@@ -2442,6 +2462,7 @@ impl Connection {
             let stream = &mut self.peer_uni[pos];
             if !stream.finished {
                 stream.finished = true;
+                self.pending_peer_closure = true;
                 self.events.push_back(Event::Finished {
                     id,
                     reset: Some(error),

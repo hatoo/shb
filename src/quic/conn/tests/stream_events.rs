@@ -67,3 +67,41 @@ fn filling_a_gap_completes_once_but_empty_fin_after_consumption_stays_separate()
     assert_eq!(events(&mut conn), [Event::Finished { id: b, reset: None }]);
     assert_eq!(conn.unanswered, 0);
 }
+
+#[test]
+fn direct_fin_replaces_adjacent_readable_and_leaves_no_buffered_bytes() {
+    let (mut conn, a, b) = fixture();
+    conn.on_stream_with(a, 0, b"headers", false, &mut |_, _| true)
+        .unwrap();
+    conn.on_stream_with(a, 7, b"body", true, &mut |_, _| true)
+        .unwrap();
+    conn.on_stream_with(a, 7, b"body", true, &mut |_, _| panic!())
+        .unwrap();
+    conn.on_stream_with(b, 0, b"all", true, &mut |_, _| true)
+        .unwrap();
+    assert_eq!(
+        events(&mut conn),
+        [
+            Event::Finished { id: a, reset: None },
+            Event::Finished { id: b, reset: None },
+        ]
+    );
+    for id in [a, b] {
+        assert_eq!(conn.consume(id, |_| panic!()).unwrap(), 0);
+    }
+    assert_eq!(conn.unanswered, 0);
+}
+
+#[test]
+fn peer_closure_scan_tracks_fin_and_reset_across_batches() {
+    let (mut conn, a, _) = fixture();
+    conn.on_stream(a, 0, b"x", true).unwrap();
+    assert_eq!(conn.peer_closures().next(), None);
+    conn.on_stream(3, 0, b"control", true).unwrap();
+    conn.on_reset(7, 0, 0).unwrap();
+    assert_eq!(conn.peer_closures().collect::<Vec<_>>(), [3, 7]);
+    events(&mut conn);
+    assert!(!conn.pending_peer_closure);
+    conn.on_reset(11, 0, 0).unwrap();
+    assert_eq!(conn.peer_closures().collect::<Vec<_>>(), [11]);
+}
