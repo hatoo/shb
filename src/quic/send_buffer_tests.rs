@@ -391,6 +391,26 @@ fn reinitializing_send_stream_discards_recovery_and_terminal_state() {
 }
 
 #[test]
+fn whole_shared_request_ack_supersedes_partial_retransmissions() {
+    let mut s = SendStream::new(128);
+    s.share(128);
+    s.finish();
+    s.on_sent(0, 128, true);
+    s.on_lost(0, 128, true);
+    s.on_sent(0, 32, false);
+    s.on_sent(32, 32, false);
+    s.on_acked(32, 32, false);
+    assert!(s.has_pending());
+    s.on_acked(0, 128, true);
+    s.on_lost(0, 32, false);
+    assert!(s.is_settled());
+    assert!(!s.has_pending());
+    assert!(s.acked.is_empty());
+    assert!(s.lost.is_empty());
+    assert_eq!(s.reset(), 128);
+}
+
+#[test]
 fn shared_request_preserves_bytes_for_retransmission_and_reuse() {
     let data = body(3072);
     let mut s = SendStream::new(4096);

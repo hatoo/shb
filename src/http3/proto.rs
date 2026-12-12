@@ -76,6 +76,19 @@ pub fn request_bytes(field_section: &[u8], body: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Accept an empty suffix or exactly one complete DATA frame.
+fn single_data_len(tail: &[u8]) -> Option<u64> {
+    if tail.is_empty() {
+        return Some(0);
+    }
+    let (&kind, rest) = tail.split_first()?;
+    if u64::from(kind) != FRAME_DATA {
+        return None;
+    }
+    let (len, width) = get_varint(rest)?;
+    (len == (rest.len() - width) as u64).then_some(len)
+}
+
 /// Reader for one response stream
 ///
 /// Frames may be split across QUIC reads, so whatever is left of a partial
@@ -133,6 +146,22 @@ impl ResponseReader {
         }
         if !self.pending.is_empty() {
             return false;
+        }
+        // A complete HEADERS frame, optionally followed by one DATA frame,
+        // can be committed without copying the reader. Let run handle any
+        // other layout, including informational responses and trailers.
+        if self.decoded_status == 0
+            && self.skip == 0
+            && let [kind, len @ 0..=63, rest @ ..] = data
+            && u64::from(*kind) == FRAME_HEADERS
+            && let Some((section, tail)) = rest.split_at_checked(*len as usize)
+            && let Some(body) = single_data_len(tail)
+            && let Ok(Some(status @ 200..=599)) = qpack::decode_status(section)
+        {
+            self.decoded_status = status;
+            self.no_body |= matches!(status, 204 | 304);
+            self.body = body;
+            return true;
         }
         let mut next = Self {
             pending: Vec::new(),
@@ -415,6 +444,26 @@ mod tests {
         r.on_readable();
         assert_eq!((r.status(), r.body), (0, 0));
         assert!(r.feed(&invalid).is_err());
+    }
+
+    #[test]
+    fn direct_headers_and_data_match_buffered_delivery() {
+        for code in [25, 26, 27, 28] {
+            for head in [false, true] {
+                for len in [0, 1, 63, 64, 1024] {
+                    let bytes = response(code, None, &vec![0; len]);
+                    let mut buffered = ResponseReader::new(head);
+                    buffered.feed(&bytes).unwrap();
+                    let mut direct = ResponseReader::new(head);
+                    assert!(direct.try_direct(&bytes));
+                    assert_eq!(direct.status(), 0);
+                    direct.on_readable();
+                    assert_eq!(direct.status(), buffered.status());
+                    assert_eq!(direct.complete(), buffered.complete());
+                    assert_eq!(direct.body, buffered.body);
+                }
+            }
+        }
     }
 
     fn check_splits(bytes: &[u8], head: bool, expected: bool) {
