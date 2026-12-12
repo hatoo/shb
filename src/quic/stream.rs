@@ -562,6 +562,19 @@ impl RecvStream {
         fin: bool,
         connection_credit: u64,
     ) -> Result<u64, RecvError> {
+        self.push_direct(offset, data, fin, connection_credit, |_| false)
+    }
+
+    /// Only offer new, contiguous bytes after checking both credit limits.
+    /// Overlaps and gaps always use the reassembly path.
+    pub fn push_direct(
+        &mut self,
+        offset: u64,
+        data: &[u8],
+        fin: bool,
+        connection_credit: u64,
+        deliver: impl FnOnce(&[u8]) -> bool,
+    ) -> Result<u64, RecvError> {
         let end = offset
             .checked_add(data.len() as u64)
             .filter(|end| *end < (1 << 62))
@@ -571,6 +584,15 @@ impl RecvStream {
             self.final_size = Some(end);
         }
         self.received = self.received.max(end);
+        if offset == self.read_offset
+            && self.ready.is_empty()
+            && self.pending.is_empty()
+            && !data.is_empty()
+            && deliver(data)
+        {
+            self.read_offset = end;
+            return Ok(new);
+        }
 
         if offset <= self.read_offset + self.ready.len() as u64 {
             // In order, or overlapping what we already have: the common case,
@@ -719,6 +741,23 @@ mod tests {
         assert_eq!(stream_dir(3), Dir::Uni);
         assert!(is_client_initiated(4));
         assert!(!is_client_initiated(3), "a server-initiated uni stream");
+    }
+
+    #[test]
+    fn direct_delivery_checks_credit_and_never_replays_consumed_bytes() {
+        let mut r = RecvStream::default();
+        assert!(r.push_direct(0, b"abc", true, 2, |_| panic!()).is_err());
+        assert_eq!(
+            r.push_direct(0, b"abc", false, 3, |data| data == b"abc")
+                .unwrap(),
+            3
+        );
+        assert!(!r.has_data());
+        assert_eq!(r.push_direct(0, b"abc", false, 0, |_| panic!()).unwrap(), 0);
+        r.push_direct(5, b"f", true, 3, |_| panic!()).unwrap();
+        r.push_direct(2, b"cde", false, 0, |_| panic!()).unwrap();
+        assert_eq!(read_all(&mut r), b"def");
+        assert!(r.is_finished());
     }
 
     #[test]

@@ -41,16 +41,20 @@ impl Fixture {
     }
 
     fn stream(&mut self, id: u64, offset: u64, data: &[u8], fin: bool) {
-        self.conn
-            .quic
-            .as_mut()
-            .unwrap()
-            .test_receive_frame(Frame::Stream {
+        self.conn.quic.as_mut().unwrap().test_receive_direct(
+            Frame::Stream {
                 id,
                 offset,
                 data,
                 fin,
-            });
+            },
+            |id, data| {
+                self.conn
+                    .streams
+                    .get_mut(id)
+                    .is_some_and(|s| s.reader.try_direct(data))
+            },
+        );
     }
 
     fn reset(&mut self, id: u64, final_size: u64) {

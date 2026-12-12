@@ -870,6 +870,7 @@ fn drive_paced<P: Pacer, B: RunBudget>(
                 | QuicEvent::ReadableFinished(id) => {
                     if let Some(inflight) = conn.streams.get_mut(id) {
                         let reader = &mut inflight.reader;
+                        reader.on_readable();
                         quic.consume(id, |data| reader.feed(data))?;
                         if P::TRACE {
                             pace.trace_status(conn_idx, id, reader.status());

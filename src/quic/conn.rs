@@ -1112,7 +1112,20 @@ impl Connection {
 
 impl Connection {
     /// Take one datagram, which may hold several coalesced packets
+    #[allow(dead_code)] // Used by the standalone QUIC timer peer.
     pub fn handle_datagram(&mut self, now: Instant, datagram: &mut [u8]) -> Result<()> {
+        self.handle_datagram_with(now, datagram, &mut |_, _| false)
+    }
+
+    /// Offer contiguous response bytes to the application before buffering.
+    /// Returning true consumes the full slice. Readable events still drive
+    /// flow control, tracing and request completion in their original order.
+    pub fn handle_datagram_with(
+        &mut self,
+        now: Instant,
+        datagram: &mut [u8],
+        deliver: &mut impl FnMut(u64, &[u8]) -> bool,
+    ) -> Result<()> {
         if self.closed.is_some() {
             return Ok(());
         }
@@ -1124,7 +1137,7 @@ impl Connection {
         let mut processed = false;
         let mut pos = 0;
         while pos < datagram.len() {
-            let (consumed, ok) = match self.handle_packet(now, &mut datagram[pos..]) {
+            let (consumed, ok) = match self.handle_packet(now, &mut datagram[pos..], deliver) {
                 Ok(result) => result,
                 Err(error) => {
                     if let Some(error) = error.downcast_ref::<RecvError>() {
@@ -1173,7 +1186,12 @@ impl Connection {
 
     /// Returns how much of the buffer this packet took, and whether it was
     /// authenticated (including a duplicate, for idle/reset handling)
-    fn handle_packet(&mut self, now: Instant, buf: &mut [u8]) -> Result<(usize, bool)> {
+    fn handle_packet(
+        &mut self,
+        now: Instant,
+        buf: &mut [u8],
+        deliver: &mut impl FnMut(u64, &[u8]) -> bool,
+    ) -> Result<(usize, bool)> {
         // Nothing in a header has been authenticated, so a packet whose
         // header cannot be read - a version we do not speak, a connection
         // ID longer than allowed, a length past the datagram, a 0-RTT type
@@ -1302,7 +1320,7 @@ impl Connection {
         for f in frame::Iter::new(&buf[payload_range]) {
             let f = f?;
             ack_eliciting |= f.ack_eliciting();
-            self.handle_frame(space, f, now)?;
+            self.handle_frame_with(space, f, now, deliver)?;
         }
         self.spaces[space as usize]
             .ack
@@ -1315,7 +1333,18 @@ impl Connection {
         Ok((end, true))
     }
 
+    #[cfg(test)]
     fn handle_frame(&mut self, space: Space, f: Frame<'_>, now: Instant) -> Result<()> {
+        self.handle_frame_with(space, f, now, &mut |_, _| false)
+    }
+
+    fn handle_frame_with(
+        &mut self,
+        space: Space,
+        f: Frame<'_>,
+        now: Instant,
+        deliver: &mut impl FnMut(u64, &[u8]) -> bool,
+    ) -> Result<()> {
         match f {
             Frame::Padding | Frame::Ping | Frame::NewToken => {}
             Frame::Ack {
@@ -1332,7 +1361,7 @@ impl Connection {
                 offset,
                 fin,
                 data,
-            } => self.on_stream(id, offset, data, fin)?,
+            } => self.on_stream_with(id, offset, data, fin, deliver)?,
             Frame::ResetStream {
                 id,
                 error,
@@ -2271,7 +2300,19 @@ impl Connection {
         Ok(())
     }
 
+    #[cfg(test)]
     fn on_stream(&mut self, id: u64, offset: u64, data: &[u8], fin: bool) -> Result<()> {
+        self.on_stream_with(id, offset, data, fin, &mut |_, _| false)
+    }
+
+    fn on_stream_with(
+        &mut self,
+        id: u64,
+        offset: u64,
+        data: &[u8],
+        fin: bool,
+        deliver: &mut impl FnMut(u64, &[u8]) -> bool,
+    ) -> Result<()> {
         let credit = self.max_data_local - self.data_received;
         let new = if let Some(i) = self.stream_index(id) {
             let Some(pair) = self.streams[i].as_mut().filter(|p| !p.retired) else {
@@ -2279,8 +2320,12 @@ impl Connection {
                 // caring about, which is not an error
                 return Ok(());
             };
-            let new = pair.recv.push_with_credit(offset, data, fin, credit)?;
-            let readable = pair.recv.has_data();
+            let mut delivered = false;
+            let new = pair.recv.push_direct(offset, data, fin, credit, |bytes| {
+                delivered = deliver(id, bytes);
+                delivered
+            })?;
+            let readable = delivered || pair.recv.has_data();
             let done = pair.recv.is_finished() && !pair.finished;
             if done {
                 pair.finished = true;
@@ -2597,6 +2642,15 @@ impl Connection {
                 (*id, data.to_vec(), fin)
             })
             .collect()
+    }
+
+    pub(crate) fn test_receive_direct(
+        &mut self,
+        frame: Frame<'_>,
+        mut deliver: impl FnMut(u64, &[u8]) -> bool,
+    ) {
+        self.handle_frame_with(Space::Data, frame, Instant::now(), &mut deliver)
+            .unwrap();
     }
 
     pub(crate) fn test_receive_frame(&mut self, frame: Frame<'_>) {
