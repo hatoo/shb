@@ -297,12 +297,18 @@ impl Connection {
         if self.table_size_update.is_none() && block.len() <= max {
             self.out.reserve(FRAME_HEADER_LEN + block.len());
             self.frame_header(block.len(), HEADERS, FLAG_END_HEADERS | end_stream, id);
-            // Inline the first 16 bytes of short request blocks.
-            if let Some((head, tail)) = block.split_first_chunk::<16>()
-                && tail.len() < 16
-            {
-                self.out.extend_from_slice(head);
-                self.out.extend_from_slice(tail);
+            // Two fixed-size copies cover a short block. Overlapping bytes
+            // are written twice with the same value.
+            if (16..=32).contains(&block.len()) {
+                use std::mem::MaybeUninit;
+                let head = block.first_chunk::<16>().unwrap();
+                let tail = block.last_chunk::<16>().unwrap();
+                let dst = &mut self.out.spare_capacity_mut()[..block.len()];
+                dst[..16].copy_from_slice(&head.map(MaybeUninit::new));
+                dst[block.len() - 16..].copy_from_slice(&tail.map(MaybeUninit::new));
+                // SAFETY: for lengths 16..=32 the writes cover every byte of
+                // dst, which was sliced from the vector's spare capacity.
+                unsafe { self.out.set_len(self.out.len() + block.len()) };
             } else {
                 self.out.extend_from_slice(block);
             }
@@ -1269,15 +1275,20 @@ mod tests {
     #[test]
     fn short_request_blocks_are_copied_exactly() {
         let block: Vec<u8> = (0..=64).collect();
+        let mut c = connected();
+        let mut expected = Vec::new();
         for len in 0..=block.len() {
-            let mut c = connected();
             let block = &block[..len];
-            assert_eq!(c.start_stream(block, b""), Some(1));
-            assert_eq!(
-                c.take_output().unwrap(),
-                frame(HEADERS, FLAG_END_HEADERS | FLAG_END_STREAM, 1, block),
-            );
+            let id = 2 * len as u32 + 1;
+            assert_eq!(c.start_stream(block, b""), Some(id));
+            expected.extend(frame(
+                HEADERS,
+                FLAG_END_HEADERS | FLAG_END_STREAM,
+                id,
+                block,
+            ));
         }
+        assert_eq!(c.take_output().unwrap(), expected);
     }
 
     /// The frame header from RFC 9113 Section 4.1, asserted as bytes: a
