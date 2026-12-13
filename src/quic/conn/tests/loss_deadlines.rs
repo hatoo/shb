@@ -332,3 +332,27 @@ fn retry_resets_the_initial_loss_timer_with_its_flight() {
         "the old flight cannot be recovered"
     );
 }
+
+#[test]
+fn closing_the_last_gap_clears_loss_until_a_new_gap_opens() {
+    let now = Instant::now();
+    let mut conn = connection(now);
+    let space = Space::Data;
+    let index = space as usize;
+    let ack_at = now + Duration::from_millis(10);
+    let deadline = arm(&mut conn, space, now, ack_at);
+    assert_eq!(conn.spaces[index].loss_deadline, Some(deadline));
+
+    // A late ACK for 0 leaves only packets newer than the ACK for 1.
+    conn.spaces[index].sent.push(ack_only(2, ack_at));
+    conn.spaces[index].sent.push(ack_only(3, ack_at));
+    conn.on_ack(space, 0, 0, 0, &[], ack_at).unwrap();
+    assert_eq!(conn.spaces[index].loss_deadline, None);
+
+    // ACKing 3 leaves 2 behind, so loss detection must run again.
+    conn.on_ack(space, 3, 0, 0, &[], ack_at).unwrap();
+    assert_eq!(
+        conn.spaces[index].loss_deadline,
+        Some(ack_at + conn.rtt.loss_delay())
+    );
+}

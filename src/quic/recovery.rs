@@ -198,6 +198,15 @@ impl SentPackets {
         let Some(largest_acked) = self.largest_acked else {
             return (Vec::new(), None);
         };
+        // Packets stay in send order. If the oldest outstanding packet
+        // is newer than the largest ACK, none can be declared lost yet.
+        if self
+            .packets
+            .first()
+            .is_none_or(|p| p.number > largest_acked)
+        {
+            return (Vec::new(), None);
+        }
         let mut next_deadline: Option<Instant> = None;
         let lost = self
             .packets
