@@ -615,13 +615,19 @@ impl Connection {
         if len > DEFAULT_MAX_FRAME as usize || end > next.len() {
             return Ok(None);
         }
-        let headers = self.decode_headers(block)?;
-        let Some(status @ 200..=599) = headers.status else {
-            return Ok(None);
+        // All seven indexed HPACK statuses are valid final responses.
+        let status = if let Some(status) = hpack::leading_status(block) {
+            status
+        } else {
+            let hpack::ResponseHeaders {
+                status: Some(status @ 200..=599),
+                malformed: false,
+            } = self.decode_cached_headers(block)?
+            else {
+                return Ok(None);
+            };
+            status
         };
-        if headers.malformed {
-            return Ok(None);
-        }
         if let Some((old, no_body, start)) = self
             .open
             .remove_response(stream, |s| (s.status, s.no_body, s.start))
@@ -784,8 +790,11 @@ impl Connection {
 
     #[inline]
     fn decode_headers(&mut self, block: &[u8]) -> Result<hpack::ResponseHeaders> {
-        if let Some(headers) = hpack::leading_status(block) {
-            return Ok(headers);
+        if let Some(status) = hpack::leading_status(block) {
+            return Ok(hpack::ResponseHeaders {
+                status: Some(status),
+                malformed: false,
+            });
         }
         self.decode_cached_headers(block)
     }
