@@ -464,13 +464,13 @@ impl Connection {
     }
 
     fn frame_header(&mut self, len: usize, kind: u8, flags: u8, stream: u32) {
-        let len = (len as u32).to_be_bytes();
-        let stream = stream.to_be_bytes();
-        // One append rather than two: the header is nine bytes and splitting it
-        // buys a second capacity check and a second copy for no reason
-        self.out.extend_from_slice(&[
-            len[1], len[2], len[3], kind, flags, stream[0], stream[1], stream[2], stream[3],
-        ]);
+        // The 24-bit length and 8-bit type form the first word on the wire.
+        let prefix = ((len as u32) << 8) | u32::from(kind);
+        let mut header = [0; FRAME_HEADER_LEN];
+        header[..4].copy_from_slice(&prefix.to_be_bytes());
+        header[4] = flags;
+        header[5..].copy_from_slice(&stream.to_be_bytes());
+        self.out.extend_from_slice(&header);
     }
 
     fn window_update(&mut self, stream: u32, increment: u32) {
