@@ -282,6 +282,7 @@ impl Connection {
     /// Open a stream carrying `block` (and `body`), returning its id
     ///
     /// `block` is the header block built once by [`super::hpack::encode_request`].
+    #[inline(always)]
     pub fn start_stream(&mut self, block: &[u8], body: &[u8]) -> Option<u32> {
         if !self.can_open() {
             return None;
@@ -306,39 +307,7 @@ impl Connection {
                 self.out.extend_from_slice(block);
             }
         } else {
-            let (prefix, prefix_len) = self
-                .table_size_update
-                .take()
-                .map(hpack::size_update_bytes)
-                .unwrap_or(([0; 6], 0));
-            let total = prefix_len + block.len();
-            let mut pos = 0;
-            loop {
-                let end = (pos + max).min(total);
-                let first = pos == 0;
-                let flags = if end == total { FLAG_END_HEADERS } else { 0 }
-                    | if first { end_stream } else { 0 };
-                self.out.reserve(FRAME_HEADER_LEN + end - pos);
-                self.frame_header(
-                    end - pos,
-                    if first { HEADERS } else { CONTINUATION },
-                    flags,
-                    id,
-                );
-                if pos < prefix_len {
-                    self.out
-                        .extend_from_slice(&prefix[pos..end.min(prefix_len)]);
-                }
-                if end > prefix_len {
-                    self.out.extend_from_slice(
-                        &block[pos.saturating_sub(prefix_len)..end - prefix_len],
-                    );
-                }
-                if end == total {
-                    break;
-                }
-                pos = end;
-            }
+            self.write_split_headers(block, id, end_stream, max);
         }
 
         self.open.push(
@@ -357,6 +326,43 @@ impl Connection {
             self.write_body(self.open.slot_count() - 1, body);
         }
         Some(id)
+    }
+
+    // A table size update precedes the block and counts toward the frame limit.
+    #[inline(never)]
+    fn write_split_headers(&mut self, block: &[u8], id: u32, end_stream: u8, max: usize) {
+        let (prefix, prefix_len) = self
+            .table_size_update
+            .take()
+            .map(hpack::size_update_bytes)
+            .unwrap_or(([0; 6], 0));
+        let total = prefix_len + block.len();
+        let mut pos = 0;
+        loop {
+            let end = (pos + max).min(total);
+            let first = pos == 0;
+            let flags = if end == total { FLAG_END_HEADERS } else { 0 }
+                | if first { end_stream } else { 0 };
+            self.out.reserve(FRAME_HEADER_LEN + end - pos);
+            self.frame_header(
+                end - pos,
+                if first { HEADERS } else { CONTINUATION },
+                flags,
+                id,
+            );
+            if pos < prefix_len {
+                self.out
+                    .extend_from_slice(&prefix[pos..end.min(prefix_len)]);
+            }
+            if end > prefix_len {
+                self.out
+                    .extend_from_slice(&block[pos.saturating_sub(prefix_len)..end - prefix_len]);
+            }
+            if end == total {
+                break;
+            }
+            pos = end;
+        }
     }
 
     /// Send more of `body` on every stream a window has unblocked
