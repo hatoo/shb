@@ -50,6 +50,22 @@ impl<T> H3Ring<T> {
 }
 
 impl<T> H2Ring<T> {
+    /// Responses often arrive in request order. For the oldest stream the
+    /// slot is already known, including after jumping over completed streams.
+    #[inline(always)]
+    pub fn remove_response<R>(
+        &mut self,
+        stream_id: u32,
+        inspect: impl FnOnce(&T) -> R,
+    ) -> Option<R> {
+        let id = u64::from(stream_id);
+        if id == (self.base << 1) | 1 {
+            self.remove_at(self.head, inspect)
+        } else {
+            self.remove_with(id, inspect)
+        }
+    }
+
     /// Retire streams above a GOAWAY's last-stream id, in ascending order.
     /// The boundary can be even (or zero), although our stream ids are odd.
     /// Keep the suffix's empty slots while a prefix survives: subsequent ids
@@ -175,8 +191,14 @@ impl<T, const SHIFT: u32, const OFFSET: u64> Ring<T, SHIFT, OFFSET> {
     #[inline(always)]
     pub fn remove_with<R>(&mut self, stream_id: u64, inspect: impl FnOnce(&T) -> R) -> Option<R> {
         let i = self.index(stream_id)?;
-        let result = inspect(self.slots[i].as_ref()?);
-        self.slots[i] = None;
+        self.remove_at(i, inspect)
+    }
+
+    #[inline(always)]
+    fn remove_at<R>(&mut self, i: usize, inspect: impl FnOnce(&T) -> R) -> Option<R> {
+        let slot = self.slots.get_mut(i)?;
+        let result = inspect(slot.as_ref()?);
+        *slot = None;
         self.removed(i);
         Some(result)
     }
@@ -275,6 +297,24 @@ mod goaway_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn h2_response_removal_handles_gaps_and_stale_ids() {
+        let mut ring = H2Ring::new();
+        let remove = |ring: &mut H2Ring<u32>, id| ring.remove_response(id, |value| *value);
+        assert_eq!(remove(&mut ring, 1), None);
+        for id in [5, 7, 9] {
+            ring.push(id.into(), id);
+        }
+        assert_eq!(remove(&mut ring, 4), None);
+        assert_eq!(remove(&mut ring, 7), Some(7));
+        assert_eq!(remove(&mut ring, 7), None);
+        assert_eq!(remove(&mut ring, 5), Some(5));
+        assert_eq!(remove(&mut ring, 5), None);
+        assert_eq!(remove(&mut ring, 9), Some(9));
+        assert_eq!(remove(&mut ring, 11), None);
+        assert!(ring.is_empty());
+    }
 
     #[test]
     fn inspect_and_remove_drops_once_and_settles_holes() {

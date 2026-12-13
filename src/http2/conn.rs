@@ -624,7 +624,7 @@ impl Connection {
         }
         if let Some((old, no_body, start)) = self
             .open
-            .remove_with(stream.into(), |s| (s.status, s.no_body, s.start))
+            .remove_response(stream, |s| (s.status, s.no_body, s.start))
         {
             if old != 0 {
                 // A second final status fails at HEADERS, before DATA credit.
@@ -836,7 +836,7 @@ impl Connection {
 
     // Validate the final DATA while retiring the slot. HEADERS carry no body bytes.
     fn complete_response(&mut self, stream: u32, last: usize, events: &mut Vec<Event>) {
-        let Some((status, start)) = self.open.remove_with(stream as u64, |s| {
+        let Some((status, start)) = self.open.remove_response(stream, |s| {
             let valid = s
                 .received
                 .checked_add(last as u64)
