@@ -153,3 +153,29 @@ fn uni_stream_grant_after_stop_sending_cannot_resume_data_or_fin() {
     assert!(conn.send_mut(id).unwrap().is_settled());
     flush(&mut conn, &[]);
 }
+
+#[test]
+fn drained_uni_streams_resume_on_loss_write_and_fin() {
+    let mut conn = fixture(8);
+    let first = conn.open_uni().unwrap();
+    let second = conn.open_uni().unwrap();
+    assert_eq!(conn.write(first, b"a"), 1);
+    assert_eq!(conn.write(second, b"bc"), 2);
+    conn.max_data_peer = 1;
+    let original = flush(&mut conn, &[(first, 0, b"a", false)])[0];
+    assert!(conn.local_uni_pending);
+    conn.handle_frame(Space::Data, Frame::MaxData(4), Instant::now())
+        .unwrap();
+    flush(&mut conn, &[(second, 0, b"bc", false)]);
+    assert!(!conn.local_uni_pending);
+
+    conn.on_frame_lost(Space::Data, original);
+    flush(&mut conn, &[(first, 0, b"a", false)]);
+    assert!(!conn.local_uni_pending);
+    assert_eq!(conn.write(second, b"d"), 1);
+    flush(&mut conn, &[(second, 2, b"d", false)]);
+    assert!(!conn.local_uni_pending);
+    conn.finish(first);
+    flush(&mut conn, &[(first, 1, b"", true)]);
+    assert!(!conn.local_uni_pending);
+}

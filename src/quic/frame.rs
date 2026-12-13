@@ -412,6 +412,15 @@ pub fn put_crypto(out: &mut Vec<u8>, offset: u64, data: &[u8]) {
 
 /// A STREAM frame, always with an explicit length so more frames can follow
 pub fn put_stream(out: &mut Vec<u8>, id: u64, offset: u64, fin: bool, data: &[u8]) {
+    // A small request usually fits in one frame. After the first 4096
+    // requests the stream ID takes four bytes, so emit the header at once.
+    if offset == 0 && fin && data.len() < 64 && (0x4000..0x4000_0000).contains(&id) {
+        let [a, b, c, d] = ((id as u32) | 0x8000_0000).to_be_bytes();
+        let kind = (STREAM_BASE | STREAM_LEN | STREAM_FIN) as u8;
+        out.extend_from_slice(&[kind, a, b, c, d, data.len() as u8]);
+        out.extend_from_slice(data);
+        return;
+    }
     let mut kind = STREAM_BASE | STREAM_LEN;
     if offset != 0 {
         kind |= STREAM_OFF;
@@ -561,6 +570,22 @@ mod tests {
                         Frame::Ping
                     ]
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn complete_stream_header_matches_varints_at_width_boundaries() {
+        for id in [16383, 16384, 0x1234_5678, (1 << 30) - 1, 1 << 30] {
+            for len in [0, 1, 63, 64] {
+                let data = &[42; 64][..len];
+                let mut expected = vec![PING as u8, (STREAM_BASE | STREAM_LEN | STREAM_FIN) as u8];
+                put_varint(&mut expected, id);
+                put_varint(&mut expected, len as u64);
+                expected.extend_from_slice(data);
+                let mut out = vec![PING as u8];
+                put_stream(&mut out, id, 0, true, data);
+                assert_eq!(out, expected);
             }
         }
     }
