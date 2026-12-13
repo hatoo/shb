@@ -275,12 +275,9 @@ pub struct ResponseHeaders {
 /// A leading indexed :status is the entire result of decode_response.
 /// Only a single-byte indexed field can refer to these static entries.
 #[inline]
-pub(super) fn leading_status(block: &[u8]) -> Option<ResponseHeaders> {
+pub(super) fn leading_status(block: &[u8]) -> Option<u16> {
     let slot = block.first()?.wrapping_sub(0x80 | STATUS_INDEX_LO as u8);
-    Some(ResponseHeaders {
-        status: Some(*STATUS_BY_INDEX.get(slot as usize)?),
-        malformed: false,
-    })
+    STATUS_BY_INDEX.get(slot as usize).copied()
 }
 
 /// Read the first status and ignore the rest of the complete field block.
@@ -662,8 +659,9 @@ mod tests {
             if (0x88..=0x8e).contains(&first) {
                 let fast = leading_status(&block).unwrap();
                 let decoded = decode_response(&block).unwrap();
-                assert_eq!(fast.status, decoded.status);
-                assert_eq!(fast.malformed, decoded.malformed);
+                assert_eq!(Some(fast), decoded.status);
+                assert!(!decoded.malformed);
+                assert!((200..=599).contains(&fast));
             } else {
                 assert!(leading_status(&block).is_none(), "{first:#x}");
             }
