@@ -169,6 +169,20 @@ impl SentPackets {
     /// Move the packets the peer has acknowledged out of flight and into
     /// `acked`, which the caller reuses rather than allocating one a time
     pub fn drain_acked(&mut self, ranges: &[(u64, u64)], acked: &mut Vec<SentPacket>) {
+        // Packets stay in send order. When one ACK range covers the entire
+        // flight, exchange the reusable buffers without moving each packet.
+        if let &[(lo, hi)] = ranges
+            && let Some(first) = self.packets.first()
+            && lo <= first.number
+            && let Some(last) = self.packets.last()
+            && last.number <= hi
+            && acked.is_empty()
+        {
+            self.largest_acked = self.largest_acked.max(Some(last.number));
+            self.in_flight = 0;
+            std::mem::swap(&mut self.packets, acked);
+            return;
+        }
         // Preserve packet order while compacting survivors only once. Repeated
         // Vec::remove shifts the same suffix for every acknowledged packet.
         acked.extend(self.packets.extract_if(.., |p| {
@@ -438,6 +452,37 @@ mod tests {
             ack_eliciting,
             frames: Vec::new(),
         }
+    }
+
+    #[test]
+    fn full_ack_preserves_the_high_water_mark_and_reuses_buffers() {
+        let now = Instant::now();
+        let mut packets = SentPackets::default();
+        for n in 0..4 {
+            packets.push(sent(n, now, n != 1));
+        }
+        let mut acked = Vec::new();
+        packets.drain_acked(&[(3, 3)], &mut acked);
+        assert_eq!(packets.bytes_in_flight(), 2400);
+        acked.clear();
+        let flight = packets.packets.as_ptr();
+        let spare = acked.as_ptr();
+        packets.drain_acked(&[(0, 2)], &mut acked);
+        assert_eq!(acked.as_ptr(), flight);
+        assert_eq!(packets.packets.as_ptr(), spare);
+        assert_eq!(
+            acked.iter().map(|p| p.number).collect::<Vec<_>>(),
+            [0, 1, 2]
+        );
+        assert_eq!(packets.largest_acked, Some(3));
+        assert_eq!(packets.bytes_in_flight(), 0);
+
+        // A caller appending to a nonempty output must keep its earlier packets.
+        packets.push(sent(4, now, true));
+        packets.drain_acked(&[(4, 4)], &mut acked);
+        assert_eq!(acked.len(), 4);
+        assert_eq!(packets.largest_acked, Some(4));
+        assert_eq!(packets.bytes_in_flight(), 0);
     }
 
     #[test]
