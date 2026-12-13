@@ -812,6 +812,10 @@ cheap:
   which stops the peer indexing too — response decoding then needs no dynamic
   table, and only `:status` is decoded while every other field is measured and
   stepped over.
+- **HTTP/2 streams keep individual start times.** When one socket read
+  completes several responses, shb timestamps them together after parsing.
+  This keeps the time spent recording earlier samples out of later samples.
+  With `--rate` or `--request-trace`, shb timestamps each completion separately.
 - **HTTP/3 does the same for QPACK**: the request field section is encoded
   once from static-table references, and `QPACK_MAX_TABLE_CAPACITY: 0` stops
   the peer inserting, so responses decode without a dynamic table and never

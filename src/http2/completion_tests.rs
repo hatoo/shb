@@ -224,6 +224,31 @@ fn run_schedule_with_ids(frames: &[Frame], cuts: &[usize], ids: &[u32]) {
 }
 
 #[test]
+fn unlimited_completions_in_one_receive_share_an_end_time() {
+    let mut conn = Conn::<Plaintext>::new();
+    let mut stats = Stats::default();
+    let mut started = 2;
+    let start = Instant::now();
+    let events = [1, 3].map(|stream_id| Event::End {
+        stream_id,
+        status: 200,
+        start,
+    });
+    process_events_paced(
+        &mut conn,
+        &events,
+        &mut stats,
+        &mut started,
+        true,
+        &mut Unlimited,
+        0,
+    );
+    let samples: Vec<_> = stats.latencies_ns.iter().collect();
+    assert_eq!(samples.len(), 2);
+    assert_eq!(samples[0], samples[1]);
+}
+
+#[test]
 fn completion_schedules_preserve_notices_accounting_and_samples_at_every_cut() {
     use Notice::*;
     let ok = || frame(1, 5, 1, &[0x88], &[Status(1, 200), End(1)]);
