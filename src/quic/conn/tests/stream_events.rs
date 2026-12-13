@@ -105,3 +105,14 @@ fn peer_closure_scan_tracks_fin_and_reset_across_batches() {
     conn.on_reset(11, 0, 0).unwrap();
     assert_eq!(conn.peer_closures().collect::<Vec<_>>(), [11]);
 }
+
+#[test]
+fn stream_index_rejects_retired_and_distant_streams() {
+    let (mut conn, a, b) = fixture();
+    conn.recycle_stream(0);
+    assert_eq!(conn.stream_index(a), None);
+    assert_eq!(conn.stream_index(b), Some(0));
+    assert_eq!(conn.stream_index(b + 4), None);
+    assert_eq!(conn.stream_index(b + (1u64 << 34)), None);
+    assert_eq!(conn.stream_index((1u64 << 62) - 4), None);
+}
