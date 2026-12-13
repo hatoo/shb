@@ -296,7 +296,15 @@ impl Connection {
         if self.table_size_update.is_none() && block.len() <= max {
             self.out.reserve(FRAME_HEADER_LEN + block.len());
             self.frame_header(block.len(), HEADERS, FLAG_END_HEADERS | end_stream, id);
-            self.out.extend_from_slice(block);
+            // Inline the first 16 bytes of short request blocks.
+            if let Some((head, tail)) = block.split_first_chunk::<16>()
+                && tail.len() < 16
+            {
+                self.out.extend_from_slice(head);
+                self.out.extend_from_slice(tail);
+            } else {
+                self.out.extend_from_slice(block);
+            }
         } else {
             let (prefix, prefix_len) = self
                 .table_size_update
@@ -770,7 +778,15 @@ impl Connection {
         Ok(())
     }
 
+    #[inline]
     fn decode_headers(&mut self, block: &[u8]) -> Result<hpack::ResponseHeaders> {
+        if let Some(headers) = hpack::leading_status(block) {
+            return Ok(headers);
+        }
+        self.decode_cached_headers(block)
+    }
+
+    fn decode_cached_headers(&mut self, block: &[u8]) -> Result<hpack::ResponseHeaders> {
         const CACHE_LIMIT: usize = 128;
         if block.len() > CACHE_LIMIT {
             return hpack::decode_response(block);
@@ -1234,6 +1250,20 @@ mod tests {
                 ));
                 assert!(c.open.is_empty());
             }
+        }
+    }
+
+    #[test]
+    fn short_request_blocks_are_copied_exactly() {
+        let block: Vec<u8> = (0..=64).collect();
+        for len in 0..=block.len() {
+            let mut c = connected();
+            let block = &block[..len];
+            assert_eq!(c.start_stream(block, b""), Some(1));
+            assert_eq!(
+                c.take_output().unwrap(),
+                frame(HEADERS, FLAG_END_HEADERS | FLAG_END_STREAM, 1, block),
+            );
         }
     }
 
