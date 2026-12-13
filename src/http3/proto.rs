@@ -77,6 +77,7 @@ pub fn request_bytes(field_section: &[u8], body: &[u8]) -> Vec<u8> {
 }
 
 /// Accept an empty suffix or exactly one complete DATA frame.
+#[inline(always)]
 fn single_data_len(tail: &[u8]) -> Option<u64> {
     if tail.is_empty() {
         return Some(0);
