@@ -289,6 +289,7 @@ pub struct Connection {
     peer_uni: Vec<PeerUni>,
     /// Our own unidirectional streams
     local_uni: Vec<(u64, SendStream)>,
+    local_uni_pending: bool,
 
     rtt: Rtt,
     /// When the first RTT sample was taken. Persistent congestion is only
@@ -428,6 +429,7 @@ impl Connection {
             max_peer_uni: local_params.initial_max_streams_uni,
             peer_uni: Vec::new(),
             local_uni: Vec::new(),
+            local_uni_pending: false,
             rtt: Rtt::default(),
             rtt_sampled_at: None,
             congestion: Congestion::default(),
@@ -1045,27 +1047,28 @@ impl Connection {
         // for the three of them - they are stream data like any other and
         // count against the connection's limit (RFC 9000 Section 4.1). Leaving
         // them out let the total drift below what the peer was counting.
-        for i in 0..self.local_uni.len() {
-            let credit = self.max_data_peer.saturating_sub(self.data_sent);
-            let avail = room(out);
-            if avail < 16 {
-                break;
+        if self.local_uni_pending {
+            for (id, send) in &mut self.local_uni {
+                let avail = room(out);
+                if avail < 16 {
+                    break;
+                }
+                let credit = self.max_data_peer.saturating_sub(self.data_sent);
+                if let Some((offset, data, fin)) = send.next_send(avail - 16, credit) {
+                    let len = data.len();
+                    frame::put_stream(out, *id, offset, fin, data);
+                    self.data_sent += send.on_sent(offset, len, fin) as u64;
+                    frames.push(SentFrame::Stream {
+                        id: *id,
+                        offset,
+                        len,
+                        fin,
+                    });
+                    ack_eliciting = true;
+                }
             }
-            let (id, ref mut send) = self.local_uni[i];
-            let mut sent_len = 0;
-            if let Some((offset, data, fin)) = send.next_send(avail - 16, credit) {
-                let len = data.len();
-                frame::put_stream(out, id, offset, fin, data);
-                sent_len = send.on_sent(offset, len, fin);
-                frames.push(SentFrame::Stream {
-                    id,
-                    offset,
-                    len,
-                    fin,
-                });
-                ack_eliciting = true;
-            }
-            self.data_sent += sent_len as u64;
+            // Keep blocked or partially sent streams eligible for the next packet.
+            self.local_uni_pending = self.local_uni.iter().any(|(_, send)| send.has_pending());
         }
 
         // Each queued stream gets one turn per packet, and goes to the back if
@@ -2072,6 +2075,9 @@ impl Connection {
     /// limit unblocks one.
     fn queue_send(&mut self, id: u64) {
         let Some(i) = self.stream_index(id) else {
+            if is_client_initiated(id) && stream_dir(id) == Dir::Uni {
+                self.local_uni_pending = true;
+            }
             return;
         };
         let Some(pair) = self.streams[i].as_mut() else {
@@ -2781,6 +2787,7 @@ mod tests {
             assert_eq!(send.write(b"abcdefNEW"), 9);
             send.finish();
             conn.local_uni.push((2, send));
+            conn.queue_send(2);
             2
         } else {
             conn.max_streams_bidi = 1;
