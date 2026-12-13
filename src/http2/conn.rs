@@ -1,7 +1,7 @@
 //! HTTP/2 client connection, sized for a load generator
 //!
 //! Only the parts a benchmark client exercises are implemented: open a stream
-//! with a pre-encoded header block, read the response's `:status`, count the
+//! with a pre-encoded header block, read the response's `:status`, check the
 //! body, and keep the flow-control windows out of the way. Priority and push
 //! are declined at the SETTINGS level rather than implemented, and the dynamic
 //! HPACK table is never written to - though the peer has to be told so when
@@ -105,11 +105,17 @@ pub(super) struct OpenStream {
     sent: usize,
     /// What this stream's flow-control window still allows
     window: i64,
-    /// Response content only, excluding DATA padding.
-    received: u64,
     /// Zero until final response headers arrive.
     status: u16,
     no_body: bool,
+}
+
+impl OpenStream {
+    // Body eligibility is fixed once the final status arrives. Reject the
+    // first nonempty DATA on a bodyless response, even before END_STREAM.
+    fn accepts_data(&self, content_len: usize) -> bool {
+        self.status != 0 && (!self.no_body || content_len == 0)
+    }
 }
 
 pub struct Connection {
@@ -183,7 +189,6 @@ impl Connection {
                 start,
                 sent: 0,
                 window: 0,
-                received: 0,
                 status: 0,
                 no_body: false,
             },
@@ -323,7 +328,6 @@ impl Connection {
                 id,
                 sent: 0,
                 window: self.peer_initial_window as i64,
-                received: 0,
                 status: 0,
                 no_body: self.is_head,
             },
@@ -688,13 +692,10 @@ impl Connection {
         self.consume_data(payload.len());
         if flags & FLAG_END_STREAM != 0 {
             self.complete_response(stream, content_len, events);
-        } else if let Some(s) = self.open.get_mut(stream as u64) {
-            let total = s.received.checked_add(content_len as u64);
-            if s.status == 0 || total.is_none_or(|n| s.no_body && n != 0) {
-                self.reject_response(stream, events);
-                return Ok(());
-            }
-            s.received = total.unwrap();
+        } else if let Some(s) = self.open.get_mut(stream as u64)
+            && !s.accepts_data(content_len)
+        {
+            self.reject_response(stream, events);
         }
         Ok(())
     }
@@ -852,11 +853,7 @@ impl Connection {
     // Validate the final DATA while retiring the slot. HEADERS carry no body bytes.
     fn complete_response(&mut self, stream: u32, last: usize, events: &mut Vec<Event>) {
         let Some((status, start)) = self.open.remove_response(stream, |s| {
-            let valid = s
-                .received
-                .checked_add(last as u64)
-                .is_some_and(|n| !s.no_body || n == 0);
-            (if valid { s.status } else { 0 }, s.start)
+            (if s.accepts_data(last) { s.status } else { 0 }, s.start)
         }) else {
             return;
         };

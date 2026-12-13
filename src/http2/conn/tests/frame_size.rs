@@ -73,7 +73,7 @@ fn complete_oversized_data_cannot_complete_a_response() {
     let wire = frame(DATA, FLAG_END_STREAM, 1, &vec![0; 16385]);
     assert!(c.feed(&wire, &mut events).is_err());
     assert!(events.is_empty());
-    assert_eq!(c.open.get_mut(1).unwrap().received, 0);
+    assert_eq!(c.open.get_mut(1).unwrap().status, 200);
     assert_eq!(c.recv_consumed, 0);
 }
 
