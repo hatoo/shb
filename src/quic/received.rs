@@ -18,6 +18,13 @@ impl ReceivedPackets {
 
     /// Record an authenticated packet, returning true only for a new number.
     pub(super) fn insert(&mut self, pn: u64) -> bool {
+        // The next packet extends the newest range even if older gaps remain.
+        if let Some((_, largest)) = self.ranges.first_mut()
+            && largest.checked_add(1) == Some(pn)
+        {
+            *largest = pn;
+            return true;
+        }
         if pn < self.minimum {
             return false;
         }

@@ -2044,7 +2044,7 @@ impl Connection {
         }
         let n = id / 4;
         n.checked_sub(self.base_stream)
-            .map(|i| i as usize)
+            .and_then(|i| usize::try_from(i).ok())
             .filter(|&i| i < self.streams.len())
     }
 

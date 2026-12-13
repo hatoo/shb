@@ -26,6 +26,13 @@ impl AckState {
         if ack_eliciting {
             self.ack_eliciting_pending = true;
         }
+        if let Some((_, largest)) = self.ranges.first_mut()
+            && largest.checked_add(1) == Some(pn)
+        {
+            *largest = pn;
+            self.largest_received_at = Some(now);
+            return;
+        }
         if self.ranges.first().is_none_or(|&(_, largest)| pn > largest) {
             self.largest_received_at = Some(now);
         }
@@ -177,6 +184,24 @@ mod tests {
         let mut s = state(&[0, 1, 2, 5, 6]);
         s.trim_below(2);
         assert_eq!(s.ranges(), &[(5, 6)]);
+    }
+
+    #[test]
+    fn extending_the_newest_range_updates_delay_even_across_a_gap() {
+        let mut s = AckState::default();
+        let now = Instant::now();
+        let later = now + std::time::Duration::from_millis(1);
+        s.record(0, false, now);
+        s.record(2, true, now);
+        s.record(3, false, later);
+        assert_eq!(s.ranges(), &[(2, 3), (0, 0)]);
+        assert_eq!(s.delay(later, 0), 0);
+        assert!(s.take_pending());
+
+        s.record(1, false, later + std::time::Duration::from_millis(1));
+        assert_eq!(s.ranges(), &[(0, 3)]);
+        assert_eq!(s.largest_received_at, Some(later));
+        assert!(!s.take_pending());
     }
 
     #[test]
