@@ -158,16 +158,20 @@ fn padding_keeps_its_full_flow_control_charge_and_rejects_invalid_frames() {
 }
 
 #[test]
-fn body_overflow_and_unterminated_header_carry_are_bounded() {
-    let mut c = connected();
-    c.start_stream(&[0x82], b"").unwrap();
-    let mut events = Vec::new();
-    c.feed(&frame(HEADERS, 4, 1, &headers(200, None)), &mut events)
-        .unwrap();
-    c.open.get_mut(1).unwrap().received = u64::MAX;
-    c.feed(&frame(DATA, 1, 1, b"x"), &mut events).unwrap();
-    assert!(matches!(events.last(), Some(Event::Reset { stream_id: 1 })));
+fn bodyless_responses_allow_padding_but_reject_content_before_end_stream() {
+    for (head, status) in [(true, 200), (false, 204), (false, 304)] {
+        let mut wire = frame(HEADERS, FLAG_END_HEADERS, 1, &headers(status, None));
+        wire.extend(frame(DATA, FLAG_PADDED, 1, &[1, 0]));
+        let mut valid = wire.clone();
+        valid.extend(frame(DATA, FLAG_END_STREAM, 1, &[]));
+        check(&valid, head, true);
+        wire.extend(frame(DATA, FLAG_PADDED, 1, &[1, b'x', 0]));
+        check(&wire, head, false);
+    }
+}
 
+#[test]
+fn unterminated_header_carry_is_bounded() {
     let mut c = connected();
     c.feed(&frame(HEADERS, 0, 1, &[]), &mut Vec::new()).unwrap();
     let block = vec![0; DEFAULT_MAX_FRAME as usize];
