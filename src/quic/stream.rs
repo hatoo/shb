@@ -304,6 +304,7 @@ impl SendStream {
     }
 
     /// Remember the acknowledged run and release any now-contiguous prefix.
+    #[inline]
     pub fn on_acked(&mut self, offset: u64, len: usize, fin: bool) {
         if self.reset {
             return;
@@ -322,6 +323,13 @@ impl SendStream {
                 return;
             }
         }
+        self.acknowledge_range(offset, len);
+    }
+
+    // Keep range merging and retransmission bookkeeping out of the
+    // common path where one ACK covers the entire request.
+    #[inline(never)]
+    fn acknowledge_range(&mut self, offset: u64, len: usize) {
         let mut end = offset + len as u64;
         if len == 0 || end <= self.base_offset {
             return;
