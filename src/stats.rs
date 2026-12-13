@@ -102,7 +102,7 @@ impl Stats {
         );
     }
 
-    /// Tracing supplies the completion clock it also writes to the trace.
+    /// Record a completion timestamp supplied by tracing or the receive loop.
     pub fn record_success_at(&mut self, status_code: u16, request_start: Instant, end: Instant) {
         self.completed += 1;
         self.status_counts[usize::from(status_code)] += 1;

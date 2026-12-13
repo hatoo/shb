@@ -587,6 +587,10 @@ fn process_events_paced<P: Pacer, T: Transport>(
     pace: &mut P,
     conn_idx: usize,
 ) {
+    // All completions from this receive have already been parsed. Share the
+    // first completion timestamp so later streams don't pay for earlier
+    // streams' bookkeeping in their latency. Keep tracing and pacing intact.
+    let mut batch_end = None;
     for event in events {
         match *event {
             Event::Status { stream_id, status } => {
@@ -599,7 +603,12 @@ fn process_events_paced<P: Pacer, T: Transport>(
                 status,
                 start,
             } => {
-                pace.record(stats, status, start, conn_idx, stream_id as u64);
+                if P::TRACE || P::ENABLED {
+                    pace.record(stats, status, start, conn_idx, stream_id as u64);
+                } else {
+                    let end = *batch_end.get_or_insert_with(Instant::now);
+                    stats.record_success_at(status, start, end);
+                }
                 conn.answered += 1;
                 // The connection does answer, so what it gave back
                 // before this can go and be sent again.
