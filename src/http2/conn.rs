@@ -513,16 +513,16 @@ impl Connection {
         if !self.peer_preface_seen && buf.starts_with(b"HTTP/") {
             bail!("server answered the HTTP/2 preface with HTTP/1.1; is h2c enabled?");
         }
-        let mut pos = 0;
-        while buf.len() - pos >= FRAME_HEADER_LEN {
-            let h = &buf[pos..pos + FRAME_HEADER_LEN];
+        let mut remaining = buf;
+        while let Some((h, rest)) = remaining.split_first_chunk::<FRAME_HEADER_LEN>() {
             // The length is the top three bytes of the frame header and the
             // type is the fourth, so one 32-bit load carries both
             let head = u32::from_be_bytes([h[0], h[1], h[2], h[3]]);
             let len = (head >> 8) as usize;
             let kind = head as u8;
             let flags = h[4];
-            let stream = u32::from_be_bytes([h[5] & 0x7f, h[6], h[7], h[8]]);
+            // Mask the reserved bit after loading the entire stream id.
+            let stream = u32::from_be_bytes(*h.last_chunk::<4>().unwrap()) & MAX_STREAM_ID;
 
             // The server's preface is a SETTINGS frame, and it MUST be the
             // first frame it sends; anything else is a connection error of
@@ -549,12 +549,10 @@ impl Connection {
                 bail!("HTTP/2 frame size {len} exceeds local limit {DEFAULT_MAX_FRAME}");
             }
 
-            let end = pos + FRAME_HEADER_LEN + len;
-            if buf.len() < end {
+            let Some((payload, next)) = rest.split_at_checked(len) else {
                 break;
-            }
-            let payload = &buf[pos + FRAME_HEADER_LEN..end];
-            pos = end;
+            };
+            remaining = next;
 
             // A HEADERS awaiting END_HEADERS may only be followed by
             // CONTINUATION on the same stream (RFC 9113 Section 6.10)
@@ -567,10 +565,9 @@ impl Connection {
                 HEADERS => {
                     if flags == FLAG_END_HEADERS
                         && stream != 0
-                        && let Some(n) =
-                            self.paired_response(stream, payload, &buf[pos..], events)?
+                        && let Some(n) = self.paired_response(stream, payload, remaining, events)?
                     {
-                        pos += n;
+                        remaining = &remaining[n..];
                     } else {
                         self.on_headers(stream, flags, payload, events)?;
                     }
@@ -585,7 +582,7 @@ impl Connection {
                 _ => {}
             }
         }
-        Ok(pos)
+        Ok(buf.len() - remaining.len())
     }
 
     fn consume_data(&mut self, len: usize) {
@@ -609,10 +606,11 @@ impl Connection {
         let Some(h) = next.first_chunk::<FRAME_HEADER_LEN>() else {
             return Ok(None);
         };
-        if h[3] != DATA || h[4] != FLAG_END_STREAM || h[5..] != stream.to_be_bytes() {
+        let head = u32::from_be_bytes(*h.first_chunk::<4>().unwrap());
+        if head as u8 != DATA || h[4] != FLAG_END_STREAM || h[5..] != stream.to_be_bytes() {
             return Ok(None);
         }
-        let len = u32::from_be_bytes([0, h[0], h[1], h[2]]) as usize;
+        let len = (head >> 8) as usize;
         let end = FRAME_HEADER_LEN + len;
         if len > DEFAULT_MAX_FRAME as usize || end > next.len() {
             return Ok(None);
@@ -1331,6 +1329,23 @@ mod tests {
             _ => panic!("expected a status"),
         }
         assert!(matches!(events[1], Event::End { stream_id, .. } if stream_id == id));
+    }
+
+    #[test]
+    fn paired_response_masks_reserved_stream_bit_and_counts_data_bytes() {
+        let mut c = connected();
+        c.next_id = 0x0123_4567;
+        let id = c.start_stream(&[0x82], b"").unwrap();
+        let mut data = frame(HEADERS, FLAG_END_HEADERS, id | 0x8000_0000, &[0x88]);
+        data.extend(frame(DATA, FLAG_END_STREAM, id, &[0; 0x102]));
+        let mut events = Vec::new();
+        c.feed(&data, &mut events).unwrap();
+        assert!(matches!(
+            events.as_slice(),
+            [Event::Status { status: 200, .. }, Event::End { stream_id, .. }] if *stream_id == id
+        ));
+        assert_eq!(c.recv_consumed, 0x102);
+        assert!(c.pending.is_empty());
     }
 
     #[test]
