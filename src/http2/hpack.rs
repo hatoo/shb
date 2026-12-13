@@ -272,6 +272,17 @@ pub struct ResponseHeaders {
     pub malformed: bool,
 }
 
+/// A leading indexed :status is the entire result of decode_response.
+/// Only a single-byte indexed field can refer to these static entries.
+#[inline]
+pub(super) fn leading_status(block: &[u8]) -> Option<ResponseHeaders> {
+    let slot = block.first()?.wrapping_sub(0x80 | STATUS_INDEX_LO as u8);
+    Some(ResponseHeaders {
+        status: Some(*STATUS_BY_INDEX.get(slot as usize)?),
+        malformed: false,
+    })
+}
+
 /// Read the first status and ignore the rest of the complete field block.
 /// The peer is told to use a zero-sized dynamic table.
 pub fn decode_response(block: &[u8]) -> Result<ResponseHeaders> {
@@ -641,6 +652,22 @@ mod tests {
             block,
             b"\x83\x87\x01\x01h\x84\x0f\x00\x05utf-8\x0f\x0d\x041234"
         );
+    }
+
+    #[test]
+    fn leading_status_only_accepts_static_indexed_status_fields() {
+        assert!(leading_status(&[]).is_none());
+        for first in 0..=u8::MAX {
+            let block = [first, 0x88];
+            if (0x88..=0x8e).contains(&first) {
+                let fast = leading_status(&block).unwrap();
+                let decoded = decode_response(&block).unwrap();
+                assert_eq!(fast.status, decoded.status);
+                assert_eq!(fast.malformed, decoded.malformed);
+            } else {
+                assert!(leading_status(&block).is_none(), "{first:#x}");
+            }
+        }
     }
 
     #[test]
