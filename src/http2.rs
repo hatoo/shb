@@ -608,6 +608,7 @@ fn process_events_paced<P: Pacer, T: Transport>(
                 if let Some(end) = batch_end {
                     stats.record_success_at(status, start, end);
                 } else {
+                    // record consumes the scheduled start and any active trace.
                     pace.record(stats, status, start, conn_idx, stream_id as u64);
                 }
                 conn.answered += 1;
@@ -619,6 +620,7 @@ fn process_events_paced<P: Pacer, T: Transport>(
             Event::Reset { stream_id } => {
                 pace.trace_failure(conn_idx, stream_id as u64, crate::trace::Outcome::Reset);
                 stats.errors += 1;
+                pace.discard(conn_idx, stream_id as u64);
             }
             Event::Unprocessed { stream_id } => {
                 pace.trace_failure(conn_idx, stream_id as u64, crate::trace::Outcome::Rejected);
@@ -631,14 +633,9 @@ fn process_events_paced<P: Pacer, T: Transport>(
                 } else {
                     conn.held += 1;
                 }
+                pace.discard(conn_idx, stream_id as u64);
             }
             Event::Goaway => conn.goaway = true,
-        }
-        match *event {
-            Event::End { stream_id, .. }
-            | Event::Reset { stream_id }
-            | Event::Unprocessed { stream_id } => pace.discard(conn_idx, stream_id as u64),
-            _ => {}
         }
     }
 }

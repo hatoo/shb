@@ -224,6 +224,42 @@ fn run_schedule_with_ids(frames: &[Frame], cuts: &[usize], ids: &[u32]) {
 }
 
 #[test]
+fn paced_completions_discard_only_failed_streams() {
+    struct Discards(Vec<u64>);
+    impl Pacer for Discards {
+        const ENABLED: bool = true;
+
+        fn discard(&mut self, _: usize, stream: u64) {
+            self.0.push(stream);
+        }
+    }
+
+    let mut pace = Discards(Vec::new());
+    let mut stats = Stats::default();
+    let mut started = 3;
+    let events = [
+        Event::End {
+            stream_id: 1,
+            status: 200,
+            start: Instant::now(),
+        },
+        Event::Reset { stream_id: 3 },
+        Event::Unprocessed { stream_id: 5 },
+    ];
+    process_events_paced(
+        &mut Conn::<Plaintext>::new(),
+        &events,
+        &mut stats,
+        &mut started,
+        true,
+        &mut pace,
+        0,
+    );
+    assert_eq!(pace.0, [3, 5]);
+    assert_eq!((stats.completed, stats.errors), (1, 2));
+}
+
+#[test]
 fn unlimited_completions_in_one_receive_share_an_end_time() {
     let mut conn = Conn::<Plaintext>::new();
     let mut stats = Stats::default();
