@@ -7,12 +7,14 @@ An HTTP load generator for Linux built on `io_uring`, speaking HTTP/1.1, HTTP/2
 and HTTP/3, with unrestricted throughput and fixed arrival-rate modes.
 
 Each client used 16 threads against nginx on the same 16-core machine.
+For each configuration, we tested shb with and without `--busy-poll`
+and used the higher median of three runs per mode.
 
-| Protocol | Config | shb | [wrk] | [h2load] |
-| --- | --- | ---: | ---: | ---: |
-| HTTP/1.1 | 1000 connections | **947,128** | 825,529† | 750,827 |
-| HTTP/2 (h2c) | 100 conns × 100 streams | **1,398,416** | — | 1,136,973 |
-| HTTP/3 | 32 conns × 32 streams | **2,405,393** | — | 1,274,394 |
+| Protocol | Config | shb | shb mode | [wrk] | [h2load] |
+| --- | --- | ---: | --- | ---: | ---: |
+| HTTP/1.1 | 1000 connections | **968,495** | `--busy-poll` | 825,529† | 750,827 |
+| HTTP/2 (h2c) | 100 conns × 100 streams | **1,398,416** | default | — | 1,136,973 |
+| HTTP/3 | 32 conns × 32 streams | **2,903,289** | `--busy-poll` | — | 1,274,394 |
 
 Requests per second, measured on loopback with client and server sharing the
 machine. See [Comparison](#comparison-with-wrk-and-h2load) for the full
@@ -586,32 +588,39 @@ run; it does not expose individual samples or change timestamp collection.
 
 ## Comparison with wrk and h2load
 
-The tables show median requests per second over three 10-second runs on
-2026-12-14. Each client in the first table used 16 threads. Clients ran
-sequentially in rotating order against nginx 1.31.8 serving a 13-byte body.
-See the [commands and rates](benchmarks/2026-12-14.json) and
-[raw output](benchmarks/2026-12-14-raw.json) for all 54 runs.
+Each value is the median requests per second over three 10-second runs on
+2026-12-14 against nginx 1.31.8 serving a 13-byte body. Each client in
+the first table used 16 threads. We ran clients sequentially in rotating
+order for the [54 baseline runs](benchmarks/2026-12-14.json)
+([raw output](benchmarks/2026-12-14-raw.json)), then ran shb alone with
+[`--busy-poll` for 24 more runs](benchmarks/2026-12-14-busy-poll.json).
 
-shb used default batching, unrestricted throughput and no drain timeout.
+**Bold** marks the higher shb median in each row, used for the summary
+above. The default mode batches completions. `--busy-poll` keeps workers
+active even when no completions are ready, so it can cost more CPU.
+Small differences can reflect run-to-run variation. Both modes ran
+without a rate limit or drain timeout.
+
 Each tool reports its own rate. h2load divides successful responses by the
 requested duration. shb includes setup and final accounting in elapsed time.
-At cutoff, shb had 44–9,882 unresolved requests per run. These are excluded
+At cutoff, shb had 30–9,943 unresolved requests per run. These are excluded
 from throughput and latency samples. shb and h2load reported no request errors.
 All wrk runs are included, with timeout counts (†) below.
 
-| Protocol | Config | shb | [wrk] | [h2load] |
-| --- | --- | ---: | ---: | ---: |
-| HTTP/1.1 | 1000 connections | **947,128** | 825,529† | 750,827 |
-| HTTP/2 (h2c) | 32 conns × 32 streams | **1,003,164** | — | 855,763 |
-| HTTP/2 (h2c) | 100 conns × 100 streams | **1,398,416** | — | 1,136,973 |
-| HTTP/3 | 32 conns × 32 streams | **2,405,393** | — | 1,274,394 |
-| HTTP/3 | 16 conns × 128 streams | **1,757,669** | — | 1,054,229 |
+| Protocol | Config | shb default | shb `--busy-poll` | [wrk] | [h2load] |
+| --- | --- | ---: | ---: | ---: | ---: |
+| HTTP/1.1 | 1000 connections | 947,128 | **968,495** | 825,529† | 750,827 |
+| HTTP/2 (h2c) | 32 conns × 32 streams | **1,003,164** | 795,379 | — | 855,763 |
+| HTTP/2 (h2c) | 100 conns × 100 streams | **1,398,416** | 970,958 | — | 1,136,973 |
+| HTTP/3 | 32 conns × 32 streams | 2,405,393 | **2,903,289** | — | 1,274,394 |
+| HTTP/3 | 16 conns × 128 streams | 1,757,669 | **2,253,630** | — | 1,054,229 |
 
 [wrk]: https://github.com/wg/wrk
 [h2load]: https://nghttp2.org/documentation/h2load-howto.html
 
 ```console
 $ shb    -z 10s -c 1000 -t 16 http://127.0.0.1:3010/
+$ shb    -z 10s -c 1000 -t 16 --busy-poll http://127.0.0.1:3010/
 $ wrk    -d 10s -c 1000 -t 16 http://127.0.0.1:3010/
 $ h2load --h1 -D 10 -c 1000 -t 16 http://127.0.0.1:3010/
 ```
@@ -628,11 +637,11 @@ client.
 
 Each client used one worker thread against the same nginx server.
 
-| Protocol | Config | shb | [wrk] | [h2load] |
-| --- | --- | ---: | ---: | ---: |
-| HTTP/1.1 | 64 connections | **41,364** | 29,183 | 27,888 |
-| HTTP/2 (h2c) | 4 conns × 32 streams | **327,473** | — | 224,430 |
-| HTTP/3 | 4 conns × 32 streams | **648,820** | — | 212,078 |
+| Protocol | Config | shb default | shb `--busy-poll` | [wrk] | [h2load] |
+| --- | --- | ---: | ---: | ---: | ---: |
+| HTTP/1.1 | 64 connections | **41,364** | 39,859 | 29,183 | 27,888 |
+| HTTP/2 (h2c) | 4 conns × 32 streams | 327,473 | **332,574** | — | 224,430 |
+| HTTP/3 | 4 conns × 32 streams | 648,820 | **857,263** | — | 212,078 |
 
 † wrk reported 364 timeouts in the second 16-thread run and none in the
 other five runs. In wrk 4.1.0, the
@@ -742,6 +751,8 @@ cp benchmarks/nginx.conf ../nginx-h3/benchmark.conf
 python3 scripts/benchmark.py --h2load /path/to/http3-enabled/h2load \
   --allow-wrk-timeouts --output ../nginx-h3/results-2026-12-14
 
+python3 scripts/benchmark.py --busy-poll-only --output ../nginx-h3/results-2026-12-14-busy-poll
+
 # Stop only this benchmark server after measuring.
 ../nginx-h3/sbin/nginx -p "$(realpath ../nginx-h3)/" -c benchmark.conf -s quit
 ```
@@ -756,8 +767,9 @@ in `summary.json`. By default any reported request error stops the run.
 `--allow-wrk-timeouts` retains wrk runs with reported timeouts and records their
 counts in `wrk_timeouts`; connect/read/write errors and HTTP errors still stop
 the run. The script requires a new output directory to preserve previous
-measurements. The defaults are three 10-second runs per client and
-configuration; allow roughly ten minutes on an otherwise idle host.
+measurements. The second invocation runs only shb with `--busy-poll`.
+Compare the `median.shb` values for each matching case in the two
+`summary.json` files. Allow about 14 minutes for both suites on an idle host.
 
 ## How it works
 
