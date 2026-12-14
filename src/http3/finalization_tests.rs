@@ -111,6 +111,53 @@ fn completed_body_without_fin_remains_live_and_has_no_sample() {
 }
 
 #[test]
+fn paced_completions_discard_each_failed_stream_once() {
+    struct Discards(Vec<u64>);
+    impl Pacer for Discards {
+        const ENABLED: bool = true;
+
+        fn discard(&mut self, _: usize, stream: u64) {
+            self.0.push(stream);
+        }
+    }
+
+    let (mut conn, mut stats, mut started) = fixture();
+    let mut pace = Discards(Vec::new());
+    stream(&mut conn, 0, VALID, true);
+    for (id, error) in [
+        (4, proto::H3_REQUEST_CANCELLED),
+        (8, proto::H3_REQUEST_REJECTED),
+    ] {
+        conn.quic
+            .as_mut()
+            .unwrap()
+            .test_receive_frame(Frame::ResetStream {
+                id,
+                error,
+                final_size: 0,
+            });
+    }
+    // Stream 12 is retired by GOAWAY without a reset.
+    conn.goaway = Some(12);
+    assert!(!drive_paced(
+        &mut conn,
+        &mut stats,
+        b"request",
+        4,
+        &mut started,
+        Budget::Requests(4),
+        true,
+        &mut pace,
+        0,
+        false,
+    ));
+    pace.0.sort_unstable();
+    assert_eq!(pace.0, [4, 8, 12]);
+    assert_eq!((started, stats.completed, stats.errors), (4, 1, 3));
+    assert!(conn.streams.is_empty());
+}
+
+#[test]
 fn reset_and_goaway_precedence_preserve_refunds_and_exact_errors() {
     let (mut conn, mut stats, mut started) = fixture();
     stream(&mut conn, 0, VALID, true);

@@ -962,11 +962,12 @@ fn drive_paced<P: Pacer, B: RunBudget>(
                     eprintln!("[fail] stream {id} reset={reset:?} status={status}");
                 }
                 stats.errors += 1;
+                pace.discard(conn_idx, id);
             } else {
+                // record consumes the scheduled start and any active trace.
                 pace.record(stats, status, start, conn_idx, id);
                 conn.give_backs.completed += 1;
             }
-            pace.discard(conn_idx, id);
             quic.retire(id, proto::H3_REQUEST_CANCELLED);
         }
 
@@ -1001,7 +1002,6 @@ fn drive_paced<P: Pacer, B: RunBudget>(
                 } else {
                     conn.give_backs.give_back(parallel, stats, started);
                 }
-                pace.discard(conn_idx, id);
             }
             if conn.streams.is_empty() {
                 quic.close(proto::H3_NO_ERROR, b"");
