@@ -6,17 +6,20 @@
 An HTTP load generator for Linux built on `io_uring`, speaking HTTP/1.1, HTTP/2
 and HTTP/3, with unrestricted throughput and fixed arrival-rate modes.
 
-Against nginx on one 16-core machine, sixteen threads to every tool:
+Each client used 16 threads against nginx on the same 16-core machine.
+For each configuration, we tested shb with and without `--busy-poll`
+and used the higher median of three runs per mode.
 
-| Protocol | Config | shb | [wrk] | [h2load] |
-| --- | --- | ---: | ---: | ---: |
-| HTTP/1.1 | 1000 connections | **978,400** | 851,647 | 778,593 |
-| HTTP/2 (h2c) | 100 conns × 100 streams | **1,474,408** | — | 1,196,981 |
-| HTTP/3 | 32 conns × 32 streams | **2,547,542** | — | 1,302,750 |
+| Protocol | Config | shb | shb mode | [wrk] | [h2load] |
+| --- | --- | ---: | --- | ---: | ---: |
+| HTTP/1.1 | 1000 connections | **968,495** | `--busy-poll` | 825,529† | 750,827 |
+| HTTP/2 (h2c) | 100 conns × 100 streams | **1,398,416** | default | — | 1,136,973 |
+| HTTP/3 | 32 conns × 32 streams | **2,903,289** | `--busy-poll` | — | 1,274,394 |
 
 Requests per second, measured on loopback with client and server sharing the
 machine. See [Comparison](#comparison-with-wrk-and-h2load) for the full
-results, single-thread measurements and reproduction commands.
+results, wrk timeout counts (†), single-thread measurements and
+reproduction commands.
 
 The speed is in the shape of it. Protocol handling is Sans-I/O throughout, so
 the whole client is one completion-driven event loop per thread with no async
@@ -449,49 +452,45 @@ throughput and CPU tradeoff; results depend on the server and environment.
 
 ### Batching
 
-A worker waits for several completions at a time rather than one, so that one
-`io_uring_enter` covers them all. Two things decide what that costs:
-`--batch-size` is how many it holds out for, and `--batch-linger` is how long
-the kernel spends trying to gather that many before giving up and returning
-with whatever arrived.
+A worker can collect several completions in one `io_uring_enter` call.
+`--batch-size` sets the target number of completions. `--batch-linger` sets
+how long the kernel can wait in microseconds if fewer are ready. A longer
+wait can save wakeups, but it also adds to measured latency when the batch
+fills slowly.
 
-The wait is only ever felt when the batch cannot be filled at once. That is
-what makes it invisible in most runs and decisive in some: against a server
-that is itself the bottleneck, completions trickle in and the wait fits inside
-the server's own latency, saving the wakeups it batched away for nothing.
-Against a server faster than shb can ask, it is the whole limit - a run's
-throughput becomes what it has in flight divided by the wait, and the wait
-shows up in the reported latencies as though the server had spent it.
+For HTTP/2 (h2c) with `-t 16 -c 32 -p 32`, the automatic batch size is 16.
+The table shows medians from three 3-second runs per setting on the
+[comparison machine](#comparison-with-wrk-and-h2load). shb CPU per request
+includes user and system time for the client process divided by the number
+of successful requests.
 
-Measured at `-t 16 -c 32 -p 32` against a server costing 0.05us a request:
+| Server | `--batch-linger` (µs) | Requests/sec | p50 (µs) | shb CPU/request (µs) |
+| --- | ---: | ---: | ---: | ---: |
+| hfast | 500 (default) | 1,744,948 | 586 | 0.94 |
+| hfast | 50 | 6,808,786 | 147 | 1.06 |
+| hfast | 10 | 9,646,529 | 98 | 1.08 |
+| nginx | 500 (default) | 1,082,718 | 746 | 3.48 |
+| nginx | 50 | 997,007 | 735 | 7.26 |
+| nginx | 10 | 902,386 | 785 | 9.92 |
 
-| `--batch-linger` | requests/sec | p50 | shb CPU per request |
-| --- | ---: | ---: | ---: |
-| 500 (default) | 1,745,239 | 582us | 0.98us |
-| 50 | 6,950,725 | 141us | 1.01us |
-| 10 | 9,963,818 | 92us | 1.04us |
+With hfast, reducing the wait from 500 to 10 µs gave 1.31× the HTTP/2
+throughput at batch size 2, 5.53× at size 16 and 5.62× at size 32.
+With nginx at size 16, the same change reduced throughput by 17% and
+increased client CPU time per request by a factor of 2.85.
 
-Against nginx over that same range the throughput barely moves and shb's own
-CPU doubles, which is why the default is 500us. Lower it when the thing being
-measured is faster than the wait.
+For HTTP/3 against hfast with `-t 32 -c 32 -p 32`, each worker had one
+connection. The automatic batch size of 1 delivered 6,466,775 requests/sec.
+With `--batch-size 16`, throughput was 6,733,701 requests/sec at 10 µs
+and 1,743,716 at the default 500 µs. When raising the batch size, check
+how the wait affects both throughput and latency.
 
-How much it moves anything depends on the batch. At those settings, going from
-500us to 10us is worth 14% at a batch of 2, 5.8x at 16 and 2.4x at 32. Left to
-itself HTTP/1.1 and HTTP/3 never hold out for more than eight, and eight
-arrive together, so the wait does nothing for them at any value - which is
-what `--batch-size` is for. At 32 workers with one HTTP/3 connection each,
-holding out for 16 completions reaches 6.7M requests a second with a 10us
-wait, against 6.4M for the derived batch of 1.
-
-The same example is the warning. That batch of 16 with the **default** wait
-manages 1.7M: a batch raised without shortening the wait is the slowest thing
-either flag can do, because every pass now waits the full 500us for a batch
-nothing is going to fill. Raise them together or not at all.
+[hfast](https://github.com/hatoo/hfast/commit/7bbdd0314cc7794217fe94a5366061009e13f7c4)
+used 16 server threads. The [batching data](benchmarks/2026-12-14-batching.json)
+includes commands, CPU times and all 39 reports.
 
 ## Output
 
-These examples were captured from the dependency-updated build before the
-0.7.0 version bump; its JSON therefore records version 0.6.0.
+These examples use the 0.9.0 preparation build, which still reports version 0.8.0.
 
 ```console
 $ shb -z 3s -c 50 http://127.0.0.1:3010/
@@ -499,24 +498,24 @@ URL:          http://127.0.0.1:3010/
 Protocol:     HTTP/1.1
 Threads:      16
 Connections:  50
-Requests:     1217339 (1217339 ok, 0 errors, of which 0 connect) in 3.006s
-Requests/sec: 404967.5
-Budget used:  1217372 (33 unresolved at exit)
-Transfer:     recv 62.18 MB/s (195991579 bytes), sent 15.45 MB/s (48694440 bytes)
+Requests:     1176129 (1176129 ok, 0 errors, of which 0 connect) in 3.009s
+Requests/sec: 390850.4
+Budget used:  1176165 (36 unresolved at exit)
+Transfer:     recv 60.01 MB/s (189356769 bytes), sent 14.91 MB/s (47046320 bytes)
 Status codes:
-  [200] 1217339
+  [200] 1176129
 Latency (ms):
-  min 0.016  mean 0.123  max 5.599
+  min 0.016  mean 0.127  max 2.143
 Latency distribution:
-  10% in 0.067 ms
-  25% in 0.090 ms
-  50% in 0.115 ms
-  75% in 0.144 ms
-  90% in 0.182 ms
-  95% in 0.213 ms
-  99% in 0.313 ms
-  99.9% in 0.579 ms
-  99.99% in 1.423 ms
+  10% in 0.068 ms
+  25% in 0.092 ms
+  50% in 0.117 ms
+  75% in 0.149 ms
+  90% in 0.192 ms
+  95% in 0.228 ms
+  99% in 0.341 ms
+  99.9% in 0.629 ms
+  99.99% in 1.177 ms
 ```
 
 A request counts as an error when its stream is reset, its connection is
@@ -537,47 +536,47 @@ is from `shb -j --http2 -z 2s -t 8 -c 8 http://127.0.0.1:3010/`:
 
 ```json
 {
-  "version": "0.6.0",
-  "url": "http://127.0.0.1:3010/",
-  "protocol": "HTTP/2",
-  "threads": 8,
+  "bytesReceived": 11599248,
+  "bytesReceivedPerSec": 5794501.787898537,
+  "bytesSent": 4060388,
+  "bytesSentPerSec": 2028400.9381954558,
   "connections": 8,
-  "durationSeconds": 2.003167757,
+  "durationSeconds": 2.001767956,
+  "latencySamples": 144985,
+  "latencySeconds": {
+    "max": 0.000473227,
+    "mean": 0.00011005510480394523,
+    "min": 0.000030111,
+    "percentiles": {
+      "p10": 0.000092225,
+      "p25": 0.000096296,
+      "p50": 0.000108196,
+      "p75": 0.000118626,
+      "p90": 0.000126387,
+      "p95": 0.000136658,
+      "p99": 0.000180882,
+      "p99.9": 0.000314059,
+      "p99.99": 0.000403777
+    }
+  },
+  "protocol": "HTTP/2",
+  "requestBudget": {
+    "unresolved": 8,
+    "used": 144993
+  },
   "requests": {
     "connectErrors": 0,
     "errors": 0,
-    "ok": 139343,
-    "total": 139343
+    "ok": 144985,
+    "total": 144985
   },
-  "requestBudget": {
-    "unresolved": 8,
-    "used": 139351
-  },
-  "requestsPerSec": 69561.32331556892,
-  "bytesReceived": 11147888,
-  "bytesReceivedPerSec": 5565129.511017784,
-  "bytesSent": 3902412,
-  "bytesSentPerSec": 1948120.4139609162,
+  "requestsPerSec": 72428.47482168407,
   "statusCodes": {
-    "200": 139343
+    "200": 144985
   },
-  "latencySamples": 139343,
-  "latencySeconds": {
-    "max": 0.000460225,
-    "mean": 0.00011439249088221152,
-    "min": 3.0272e-05,
-    "percentiles": {
-      "p10": 9.3947e-05,
-      "p25": 0.000103098,
-      "p50": 0.000115948,
-      "p75": 0.000121438,
-      "p90": 0.00012886,
-      "p95": 0.000135559,
-      "p99": 0.000169394,
-      "p99.9": 0.000280831,
-      "p99.99": 0.000376359
-    }
-  }
+  "threads": 8,
+  "url": "http://127.0.0.1:3010/",
+  "version": "0.8.0"
 }
 ```
 
@@ -589,39 +588,39 @@ run; it does not expose individual samples or change timestamp collection.
 
 ## Comparison with wrk and h2load
 
-Measured on 2026-12-05 against nginx 1.31.8 returning a 13-byte body, with
-10 s per run, median of 3 runs, and 16 threads for every tool. Clients run
-sequentially, with their order rotated between rounds. Numbers are
-requests/sec; higher is better. Per-run rates and commands are recorded in
-[the measurement data](benchmarks/2026-12-05.json), with
-[raw stdout/stderr](benchmarks/2026-12-05-raw.json) for every run. These are
-unrestricted throughput runs: shb uses no `--rate`, no drain timeout and
-default completion batching. They do not compare fixed-rate latency.
-Each tool's reported rate is used: h2load divides successful responses by the
-requested duration; shb includes setup and final accounting in elapsed time.
+Each value is the median requests per second over three 10-second runs on
+2026-12-14 against nginx 1.31.8 serving a 13-byte body. Each client in
+the first table used 16 threads. We ran clients sequentially in rotating
+order for the [54 baseline runs](benchmarks/2026-12-14.json)
+([raw output](benchmarks/2026-12-14-raw.json)), then ran shb alone with
+[`--busy-poll` for 24 more runs](benchmarks/2026-12-14-busy-poll.json).
 
-All 54 runs from the final suite are included. shb and h2load reported no
-request errors; wrk's reported timeouts are noted below. Duration cutoffs
-leave outstanding work: shb's raw reports record 24–9,464 unresolved requests
-per run, excluded from completed-response rates and latency samples.
-Two earlier attempts stopped on wrk timeout reports (425 and 386); their
-partial results are excluded and their logs preserved in the raw data. The
-final suite used `--allow-wrk-timeouts` to record every run without filtering
-by its timeout count.
+**Bold** marks the higher shb median in each row, used for the summary
+above. The default mode batches completions. `--busy-poll` keeps workers
+active even when no completions are ready, so it can cost more CPU.
+Small differences can reflect run-to-run variation. Both modes ran
+without a rate limit or drain timeout.
 
-| Protocol | Config | shb | [wrk] | [h2load] |
-| --- | --- | ---: | ---: | ---: |
-| HTTP/1.1 | 1000 connections | **978,400** | 851,647 | 778,593 |
-| HTTP/2 (h2c) | 32 conns × 32 streams | **1,001,568** | — | 854,517 |
-| HTTP/2 (h2c) | 100 conns × 100 streams | **1,474,408** | — | 1,196,981 |
-| HTTP/3 | 32 conns × 32 streams | **2,547,542** | — | 1,302,750 |
-| HTTP/3 | 16 conns × 128 streams | **1,969,680** | — | 1,071,759 |
+Each tool reports its own rate. h2load divides successful responses by the
+requested duration. shb includes setup and final accounting in elapsed time.
+At cutoff, shb had 30–9,943 unresolved requests per run. These are excluded
+from throughput and latency samples. shb and h2load reported no request errors.
+All wrk runs are included, with timeout counts (†) below.
+
+| Protocol | Config | shb default | shb `--busy-poll` | [wrk] | [h2load] |
+| --- | --- | ---: | ---: | ---: | ---: |
+| HTTP/1.1 | 1000 connections | 947,128 | **968,495** | 825,529† | 750,827 |
+| HTTP/2 (h2c) | 32 conns × 32 streams | **1,003,164** | 795,379 | — | 855,763 |
+| HTTP/2 (h2c) | 100 conns × 100 streams | **1,398,416** | 970,958 | — | 1,136,973 |
+| HTTP/3 | 32 conns × 32 streams | 2,405,393 | **2,903,289** | — | 1,274,394 |
+| HTTP/3 | 16 conns × 128 streams | 1,757,669 | **2,253,630** | — | 1,054,229 |
 
 [wrk]: https://github.com/wg/wrk
 [h2load]: https://nghttp2.org/documentation/h2load-howto.html
 
 ```console
 $ shb    -z 10s -c 1000 -t 16 http://127.0.0.1:3010/
+$ shb    -z 10s -c 1000 -t 16 --busy-poll http://127.0.0.1:3010/
 $ wrk    -d 10s -c 1000 -t 16 http://127.0.0.1:3010/
 $ h2load --h1 -D 10 -c 1000 -t 16 http://127.0.0.1:3010/
 ```
@@ -636,24 +635,22 @@ client.
 
 ### Single-thread comparison
 
-With one worker thread per client, using the same server and three 10-second
-runs per tool:
+Each client used one worker thread against the same nginx server.
 
-| Protocol | Config | shb | [wrk] | [h2load] |
-| --- | --- | ---: | ---: | ---: |
-| HTTP/1.1 | 64 connections | **42,687** | 30,533† | 29,819 |
-| HTTP/2 (h2c) | 4 conns × 32 streams | **338,307** | — | 237,316 |
-| HTTP/3 | 4 conns × 32 streams | **579,980** | — | 220,777 |
+| Protocol | Config | shb default | shb `--busy-poll` | [wrk] | [h2load] |
+| --- | --- | ---: | ---: | ---: | ---: |
+| HTTP/1.1 | 64 connections | **41,364** | 39,859 | 29,183 | 27,888 |
+| HTTP/2 (h2c) | 4 conns × 32 streams | 327,473 | **332,574** | — | 224,430 |
+| HTTP/3 | 4 conns × 32 streams | 648,820 | **857,263** | — | 212,078 |
 
-† wrk reported 0, 0 and 24 timeouts in these three single-thread HTTP/1.1 runs;
-the sixteen-thread runs reported none. All rates are retained unchanged.
-In wrk 4.1.0, the [timeout counter is updated on response completion](https://github.com/wg/wrk/blob/4.1.0/src/wrk.c),
+† wrk reported 364 timeouts in the second 16-thread run and none in the
+other five runs. In wrk 4.1.0, the
+[timeout counter is updated on response completion](https://github.com/wg/wrk/blob/4.1.0/src/wrk.c),
 and those responses remain in its throughput total.
 
-The lower client thread count leaves more CPU available to nginx. This is a
-separate workload, with fewer connections, rather than a scaling ratio for
-the sixteen-thread table. No CPU affinity was set; consult the recorded
-per-run rates for the spread within each configuration.
+The single-thread runs also use fewer connections, so the tables measure
+different workloads. The OS scheduled both clients and server without CPU
+pinning. See the per-run rates for the spread within each configuration.
 
 <details>
 <summary>Environment and caveats</summary>
@@ -670,19 +667,17 @@ per-run rates for the spread within each configuration.
 
 **Tools**
 
-- shb at [`7ae8fc2`](https://github.com/hatoo/shb/commit/7ae8fc2a79f8205ea55f4ee8030aea296e8985bd)
-  (the dependency refresh for 0.7.0, still reporting 0.6.0), built with
+- shb based on [`9178aa7`](https://github.com/hatoo/shb/commit/9178aa74ed6b61ce1bfc4b1ca6b5a5251c033e7c)
+  with the dependency updates for 0.9.0 (reports 0.8.0), built with
   `cargo build --release --locked` (full LTO, one codegen unit). The `dist`
   profile additionally strips symbols. Released binaries add profile-guided
-  optimisation; these measurements do not use PGO.
+  optimisation (PGO). These measurements use the release profile without PGO.
 - wrk 4.1.0 (Ubuntu package).
 - h2load from nghttp2 1.71.0-DEV, built against ngtcp2 1.25.90,
   nghttp3 1.18.90 and BoringSSL — the distro build of h2load has no HTTP/3 support.
 
-The server and comparison-tool binaries are unchanged from the October
-measurement. shb, its dependencies, the Rust compiler and the WSL2 kernel
-have changed, so differences from that table cannot be attributed to shb
-code changes alone.
+The nginx, wrk and h2load binaries match the ones used in the
+[December 5 comparison](benchmarks/2026-12-05.json).
 
 **Server** — nginx 1.31.8 (mainline) built from source with
 `--with-http_v3_module` against BoringSSL, on the same host, serving HTTP/1.1
@@ -754,7 +749,9 @@ cp benchmarks/nginx.conf ../nginx-h3/benchmark.conf
 ../nginx-h3/sbin/nginx -p "$(realpath ../nginx-h3)/" -c benchmark.conf
 
 python3 scripts/benchmark.py --h2load /path/to/http3-enabled/h2load \
-  --allow-wrk-timeouts --output ../nginx-h3/results-2026-12-05
+  --allow-wrk-timeouts --output ../nginx-h3/results-2026-12-14
+
+python3 scripts/benchmark.py --busy-poll-only --output ../nginx-h3/results-2026-12-14-busy-poll
 
 # Stop only this benchmark server after measuring.
 ../nginx-h3/sbin/nginx -p "$(realpath ../nginx-h3)/" -c benchmark.conf -s quit
@@ -770,8 +767,9 @@ in `summary.json`. By default any reported request error stops the run.
 `--allow-wrk-timeouts` retains wrk runs with reported timeouts and records their
 counts in `wrk_timeouts`; connect/read/write errors and HTTP errors still stop
 the run. The script requires a new output directory to preserve previous
-measurements. The defaults are three 10-second runs per client and
-configuration; allow roughly ten minutes on an otherwise idle host.
+measurements. The second invocation runs only shb with `--busy-poll`.
+Compare the `median.shb` values for each matching case in the two
+`summary.json` files. Allow about 14 minutes for both suites on an idle host.
 
 ## How it works
 

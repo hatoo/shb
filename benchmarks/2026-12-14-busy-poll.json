@@ -1,0 +1,1343 @@
+{
+  "seconds": 10,
+  "repetitions": 3,
+  "allow_wrk_timeouts": false,
+  "library_path": "/home/hatoo/h3build/prefix/lib",
+  "cases": [
+    {
+      "protocol": "h1",
+      "threads": 16,
+      "connections": 1000,
+      "streams": 1,
+      "commands": {
+        "shb": [
+          "target/release/shb",
+          "-j",
+          "-z",
+          "10s",
+          "-c",
+          "1000",
+          "-t",
+          "16",
+          "--busy-poll",
+          "http://127.0.0.1:3010/"
+        ]
+      },
+      "runs": {
+        "shb": [
+          936737.4283559445,
+          987985.147524859,
+          968495.2718701711
+        ]
+      },
+      "median": {
+        "shb": 968495.2718701711
+      },
+      "reports": [
+        {
+          "bytesReceived": 1509021927,
+          "bytesReceivedPerSec": 150814725.96530706,
+          "bytesSent": 374928840,
+          "bytesSentPerSec": 37471152.174378216,
+          "connections": 1000,
+          "durationSeconds": 10.005799615,
+          "latencySamples": 9372807,
+          "latencySeconds": {
+            "max": 0.020725109,
+            "mean": 0.0010664368818319846,
+            "min": 1.935e-05,
+            "percentiles": {
+              "p10": 0.000327741,
+              "p25": 0.000438135,
+              "p50": 0.000673734,
+              "p75": 0.001200492,
+              "p90": 0.002172507,
+              "p95": 0.003491594,
+              "p99": 0.005957932,
+              "p99.9": 0.007915632,
+              "p99.99": 0.010009707
+            }
+          },
+          "protocol": "HTTP/1.1",
+          "requestBudget": {
+            "unresolved": 676,
+            "used": 9373483
+          },
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 9372807,
+            "total": 9372807
+          },
+          "requestsPerSec": 936737.4283559445,
+          "statusCodes": {
+            "200": 9372807
+          },
+          "threads": 16,
+          "url": "http://127.0.0.1:3010/",
+          "version": "0.8.0"
+        },
+        {
+          "bytesReceived": 1591535232,
+          "bytesReceivedPerSec": 159065608.7515023,
+          "bytesSent": 395427440,
+          "bytesSentPerSec": 39520901.07462236,
+          "connections": 1000,
+          "durationSeconds": 10.00552693,
+          "latencySamples": 9885312,
+          "latencySeconds": {
+            "max": 0.018194289,
+            "mean": 0.0010111941445237137,
+            "min": 2.02e-05,
+            "percentiles": {
+              "p10": 0.000326413,
+              "p25": 0.000435917,
+              "p50": 0.000663632,
+              "p75": 0.001141135,
+              "p90": 0.001940227,
+              "p95": 0.003152746,
+              "p99": 0.005736524,
+              "p99.9": 0.007570811,
+              "p99.99": 0.009405528
+            }
+          },
+          "protocol": "HTTP/1.1",
+          "requestBudget": {
+            "unresolved": 678,
+            "used": 9885990
+          },
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 9885312,
+            "total": 9885312
+          },
+          "requestsPerSec": 987985.147524859,
+          "statusCodes": {
+            "200": 9885312
+          },
+          "threads": 16,
+          "url": "http://127.0.0.1:3010/",
+          "version": "0.8.0"
+        },
+        {
+          "bytesReceived": 1560176296,
+          "bytesReceivedPerSec": 155927738.77109754,
+          "bytesSent": 387637680,
+          "bytesSentPerSec": 38741433.93912601,
+          "connections": 1000,
+          "durationSeconds": 10.005764903,
+          "latencySamples": 9690536,
+          "latencySeconds": {
+            "max": 0.018748736,
+            "mean": 0.0010315228312195528,
+            "min": 2.4891e-05,
+            "percentiles": {
+              "p10": 0.000330495,
+              "p25": 0.00044123,
+              "p50": 0.00066544,
+              "p75": 0.001157552,
+              "p90": 0.001995791,
+              "p95": 0.003275099,
+              "p99": 0.005899539,
+              "p99.9": 0.007663515,
+              "p99.99": 0.009368728
+            }
+          },
+          "protocol": "HTTP/1.1",
+          "requestBudget": {
+            "unresolved": 712,
+            "used": 9691248
+          },
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 9690536,
+            "total": 9690536
+          },
+          "requestsPerSec": 968495.2718701711,
+          "statusCodes": {
+            "200": 9690536
+          },
+          "threads": 16,
+          "url": "http://127.0.0.1:3010/",
+          "version": "0.8.0"
+        }
+      ],
+      "default_median": 947128.320174401,
+      "selected_mode": "--busy-poll"
+    },
+    {
+      "protocol": "h2",
+      "threads": 16,
+      "connections": 32,
+      "streams": 32,
+      "commands": {
+        "shb": [
+          "target/release/shb",
+          "-j",
+          "-z",
+          "10s",
+          "-c",
+          "32",
+          "-t",
+          "16",
+          "--http2",
+          "-p",
+          "32",
+          "--busy-poll",
+          "http://127.0.0.1:3010/"
+        ]
+      },
+      "runs": {
+        "shb": [
+          798137.3491174123,
+          795379.181226604,
+          774353.4618001404
+        ]
+      },
+      "median": {
+        "shb": 795379.181226604
+      },
+      "reports": [
+        {
+          "bytesReceived": 639166714,
+          "bytesReceivedPerSec": 63851219.09243346,
+          "bytesSent": 223738436,
+          "bytesSentPerSec": 22350932.21145806,
+          "connections": 32,
+          "durationSeconds": 10.010250753,
+          "latencySamples": 7989555,
+          "latencySeconds": {
+            "max": 0.019671243,
+            "mean": 0.0012813124167178273,
+            "min": 3.0241e-05,
+            "percentiles": {
+              "p10": 0.000559021,
+              "p25": 0.000638025,
+              "p50": 0.000747349,
+              "p75": 0.001431506,
+              "p90": 0.002577511,
+              "p95": 0.004125532,
+              "p99": 0.005546777,
+              "p99.9": 0.008235493,
+              "p99.99": 0.012192759
+            }
+          },
+          "protocol": "HTTP/2",
+          "requestBudget": {
+            "unresolved": 1020,
+            "used": 7990575
+          },
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 7989555,
+            "total": 7989555
+          },
+          "requestsPerSec": 798137.3491174123,
+          "statusCodes": {
+            "200": 7989555
+          },
+          "threads": 16,
+          "url": "http://127.0.0.1:3010/",
+          "version": "0.8.0"
+        },
+        {
+          "bytesReceived": 636788212,
+          "bytesReceivedPerSec": 63630571.518401,
+          "bytesSent": 222905912,
+          "bytesSentPerSec": 22273701.53546498,
+          "connections": 32,
+          "durationSeconds": 10.007582783,
+          "latencySamples": 7959823,
+          "latencySeconds": {
+            "max": 0.022605592,
+            "mean": 0.0012860628453607572,
+            "min": 2.5761e-05,
+            "percentiles": {
+              "p10": 0.000560853,
+              "p25": 0.000644437,
+              "p50": 0.000768842,
+              "p75": 0.001629049,
+              "p90": 0.002586395,
+              "p95": 0.003191005,
+              "p99": 0.005336555,
+              "p99.9": 0.007972379,
+              "p99.99": 0.010854062
+            }
+          },
+          "protocol": "HTTP/2",
+          "requestBudget": {
+            "unresolved": 1019,
+            "used": 7960842
+          },
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 7959823,
+            "total": 7959823
+          },
+          "requestsPerSec": 795379.181226604,
+          "statusCodes": {
+            "200": 7959823
+          },
+          "threads": 16,
+          "url": "http://127.0.0.1:3010/",
+          "version": "0.8.0"
+        },
+        {
+          "bytesReceived": 620009754,
+          "bytesReceivedPerSec": 61948508.148192994,
+          "bytesSent": 217033416,
+          "bytesSentPerSec": 21684975.522991788,
+          "connections": 32,
+          "durationSeconds": 10.008469494,
+          "latencySamples": 7750093,
+          "latencySeconds": {
+            "max": 0.025519284,
+            "mean": 0.0013208470844392449,
+            "min": 3.4132e-05,
+            "percentiles": {
+              "p10": 0.000563655,
+              "p25": 0.000651732,
+              "p50": 0.000832927,
+              "p75": 0.001702938,
+              "p90": 0.002447258,
+              "p95": 0.003131214,
+              "p99": 0.005737146,
+              "p99.9": 0.008459697,
+              "p99.99": 0.013065512
+            }
+          },
+          "protocol": "HTTP/2",
+          "requestBudget": {
+            "unresolved": 1017,
+            "used": 7751110
+          },
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 7750093,
+            "total": 7750093
+          },
+          "requestsPerSec": 774353.4618001404,
+          "statusCodes": {
+            "200": 7750093
+          },
+          "threads": 16,
+          "url": "http://127.0.0.1:3010/",
+          "version": "0.8.0"
+        }
+      ],
+      "default_median": 1003163.7647111542,
+      "selected_mode": "default"
+    },
+    {
+      "protocol": "h2",
+      "threads": 16,
+      "connections": 100,
+      "streams": 100,
+      "commands": {
+        "shb": [
+          "target/release/shb",
+          "-j",
+          "-z",
+          "10s",
+          "-c",
+          "100",
+          "-t",
+          "16",
+          "--http2",
+          "-p",
+          "100",
+          "--busy-poll",
+          "http://127.0.0.1:3010/"
+        ]
+      },
+      "runs": {
+        "shb": [
+          970958.4384554051,
+          975674.6657502546,
+          936179.3013002906
+        ]
+      },
+      "median": {
+        "shb": 970958.4384554051
+      },
+      "reports": [
+        {
+          "bytesReceived": 777609612,
+          "bytesReceivedPerSec": 77677315.58670884,
+          "bytesSent": 272442120,
+          "bytesSentPerSec": 27214906.05025083,
+          "connections": 100,
+          "durationSeconds": 10.010768345,
+          "latencySamples": 9720040,
+          "latencySeconds": {
+            "max": 0.057932719,
+            "mean": 0.010278911298749902,
+            "min": 5.9499e-05,
+            "percentiles": {
+              "p10": 0.002500077,
+              "p25": 0.005831296,
+              "p50": 0.008357546,
+              "p75": 0.01423268,
+              "p90": 0.018800015,
+              "p95": 0.023801649,
+              "p99": 0.032322022,
+              "p99.9": 0.0420051,
+              "p99.99": 0.048718888
+            }
+          },
+          "protocol": "HTTP/2",
+          "requestBudget": {
+            "unresolved": 9775,
+            "used": 9729815
+          },
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 9720040,
+            "total": 9720040
+          },
+          "requestsPerSec": 970958.4384554051,
+          "statusCodes": {
+            "200": 9720040
+          },
+          "threads": 16,
+          "url": "http://127.0.0.1:3010/",
+          "version": "0.8.0"
+        },
+        {
+          "bytesReceived": 781247540,
+          "bytesReceivedPerSec": 78054590.7049989,
+          "bytesSent": 273720180,
+          "bytesSentPerSec": 27347435.382130772,
+          "connections": 100,
+          "durationSeconds": 10.008989003,
+          "latencySamples": 9765517,
+          "latencySeconds": {
+            "max": 0.071888586,
+            "mean": 0.010233250271596168,
+            "min": 5.2583e-05,
+            "percentiles": {
+              "p10": 0.002177128,
+              "p25": 0.005746167,
+              "p50": 0.00826312,
+              "p75": 0.014529861,
+              "p90": 0.018771614,
+              "p95": 0.02352963,
+              "p99": 0.036144007,
+              "p99.9": 0.046805903,
+              "p99.99": 0.058133841
+            }
+          },
+          "protocol": "HTTP/2",
+          "requestBudget": {
+            "unresolved": 9943,
+            "used": 9775460
+          },
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 9765517,
+            "total": 9765517
+          },
+          "requestsPerSec": 975674.6657502546,
+          "statusCodes": {
+            "200": 9765517
+          },
+          "threads": 16,
+          "url": "http://127.0.0.1:3010/",
+          "version": "0.8.0"
+        },
+        {
+          "bytesReceived": 749781482,
+          "bytesReceivedPerSec": 74894955.62475207,
+          "bytesSent": 262704392,
+          "bytesSentPerSec": 26241290.63415236,
+          "connections": 100,
+          "durationSeconds": 10.011107901,
+          "latencySamples": 9372192,
+          "latencySeconds": {
+            "max": 0.070503565,
+            "mean": 0.010662567214025065,
+            "min": 5.5963e-05,
+            "percentiles": {
+              "p10": 0.002447034,
+              "p25": 0.006032002,
+              "p50": 0.008676798,
+              "p75": 0.014574153,
+              "p90": 0.020612415,
+              "p95": 0.024458785,
+              "p99": 0.032285368,
+              "p99.9": 0.04123786,
+              "p99.99": 0.053790843
+            }
+          },
+          "protocol": "HTTP/2",
+          "requestBudget": {
+            "unresolved": 9847,
+            "used": 9382039
+          },
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 9372192,
+            "total": 9372192
+          },
+          "requestsPerSec": 936179.3013002906,
+          "statusCodes": {
+            "200": 9372192
+          },
+          "threads": 16,
+          "url": "http://127.0.0.1:3010/",
+          "version": "0.8.0"
+        }
+      ],
+      "default_median": 1398416.0250096826,
+      "selected_mode": "default"
+    },
+    {
+      "protocol": "h3",
+      "threads": 16,
+      "connections": 32,
+      "streams": 32,
+      "commands": {
+        "shb": [
+          "target/release/shb",
+          "-j",
+          "-z",
+          "10s",
+          "-c",
+          "32",
+          "-t",
+          "16",
+          "--http3",
+          "-p",
+          "32",
+          "--busy-poll",
+          "https://127.0.0.1:3453/"
+        ]
+      },
+      "runs": {
+        "shb": [
+          2873398.6966710137,
+          2918477.738879285,
+          2903288.711227568
+        ]
+      },
+      "median": {
+        "shb": 2903288.711227568
+      },
+      "reports": [
+        {
+          "bytesReceived": 2707797127,
+          "bytesReceivedPerSec": 270564496.0947666,
+          "bytesSent": 952456922,
+          "bytesSentPerSec": 95169990.6109334,
+          "connections": 32,
+          "durationSeconds": 10.007954355,
+          "latencySamples": 28756843,
+          "latencySeconds": {
+            "max": 0.014288336,
+            "mean": 0.0003550849930112982,
+            "min": 5.1303e-05,
+            "percentiles": {
+              "p10": 0.000138558,
+              "p25": 0.00016546,
+              "p50": 0.000282878,
+              "p75": 0.000437208,
+              "p90": 0.000549715,
+              "p95": 0.000666563,
+              "p99": 0.001909342,
+              "p99.9": 0.005505966,
+              "p99.99": 0.008069953
+            }
+          },
+          "protocol": "HTTP/3",
+          "requestBudget": {
+            "unresolved": 811,
+            "used": 28757654
+          },
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 28756843,
+            "total": 28756843
+          },
+          "requestsPerSec": 2873398.6966710137,
+          "statusCodes": {
+            "200": 28756843
+          },
+          "threads": 16,
+          "url": "https://127.0.0.1:3453/",
+          "version": "0.8.0"
+        },
+        {
+          "bytesReceived": 2749546105,
+          "bytesReceivedPerSec": 274804146.326232,
+          "bytesSent": 964959778,
+          "bytesSentPerSec": 96443172.03855011,
+          "connections": 32,
+          "durationSeconds": 10.005475324,
+          "latencySamples": 29200757,
+          "latencySeconds": {
+            "max": 0.012431785,
+            "mean": 0.00034969742098004515,
+            "min": 5.3373e-05,
+            "percentiles": {
+              "p10": 0.000140669,
+              "p25": 0.000167561,
+              "p50": 0.000275699,
+              "p75": 0.000366515,
+              "p90": 0.000563229,
+              "p95": 0.00072866,
+              "p99": 0.002361925,
+              "p99.9": 0.005781605,
+              "p99.99": 0.008197744
+            }
+          },
+          "protocol": "HTTP/3",
+          "requestBudget": {
+            "unresolved": 1015,
+            "used": 29201772
+          },
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 29200757,
+            "total": 29200757
+          },
+          "requestsPerSec": 2918477.738879285,
+          "statusCodes": {
+            "200": 29200757
+          },
+          "threads": 16,
+          "url": "https://127.0.0.1:3453/",
+          "version": "0.8.0"
+        },
+        {
+          "bytesReceived": 2735753838,
+          "bytesReceivedPerSec": 273374221.02407295,
+          "bytesSent": 959849768,
+          "bytesSentPerSec": 95914398.06549479,
+          "connections": 32,
+          "durationSeconds": 10.007358513,
+          "latencySamples": 29054251,
+          "latencySeconds": {
+            "max": 0.017188495,
+            "mean": 0.0003514505189238229,
+            "min": 5.5002e-05,
+            "percentiles": {
+              "p10": 0.000137347,
+              "p25": 0.000161668,
+              "p50": 0.000244902,
+              "p75": 0.000367949,
+              "p90": 0.000621411,
+              "p95": 0.000879205,
+              "p99": 0.002208355,
+              "p99.9": 0.005682606,
+              "p99.99": 0.008219878
+            }
+          },
+          "protocol": "HTTP/3",
+          "requestBudget": {
+            "unresolved": 748,
+            "used": 29054999
+          },
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 29054251,
+            "total": 29054251
+          },
+          "requestsPerSec": 2903288.711227568,
+          "statusCodes": {
+            "200": 29054251
+          },
+          "threads": 16,
+          "url": "https://127.0.0.1:3453/",
+          "version": "0.8.0"
+        }
+      ],
+      "default_median": 2405393.2011803356,
+      "selected_mode": "--busy-poll"
+    },
+    {
+      "protocol": "h3",
+      "threads": 16,
+      "connections": 16,
+      "streams": 128,
+      "commands": {
+        "shb": [
+          "target/release/shb",
+          "-j",
+          "-z",
+          "10s",
+          "-c",
+          "16",
+          "-t",
+          "16",
+          "--http3",
+          "-p",
+          "128",
+          "--busy-poll",
+          "https://127.0.0.1:3453/"
+        ]
+      },
+      "runs": {
+        "shb": [
+          2253629.562628837,
+          2130374.932767641,
+          2307356.054355049
+        ]
+      },
+      "median": {
+        "shb": 2253629.562628837
+      },
+      "reports": [
+        {
+          "bytesReceived": 2152424764,
+          "bytesReceivedPerSec": 215146643.32945645,
+          "bytesSent": 818650261,
+          "bytesSentPerSec": 81828577.0823502,
+          "connections": 16,
+          "durationSeconds": 10.004454314,
+          "latencySamples": 22546334,
+          "latencySeconds": {
+            "max": 0.009465435,
+            "mean": 0.000466963267560571,
+            "min": 6.7724e-05,
+            "percentiles": {
+              "p10": 0.000254606,
+              "p25": 0.00031229,
+              "p50": 0.000399016,
+              "p75": 0.000560156,
+              "p90": 0.000772961,
+              "p95": 0.000894899,
+              "p99": 0.00122627,
+              "p99.9": 0.002332573,
+              "p99.99": 0.004868664
+            }
+          },
+          "protocol": "HTTP/3",
+          "requestBudget": {
+            "unresolved": 995,
+            "used": 22547329
+          },
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 22546334,
+            "total": 22546334
+          },
+          "requestsPerSec": 2253629.562628837,
+          "statusCodes": {
+            "200": 22546334
+          },
+          "threads": 16,
+          "url": "https://127.0.0.1:3453/",
+          "version": "0.8.0"
+        },
+        {
+          "bytesReceived": 2030262440,
+          "bytesReceivedPerSec": 202939151.06010327,
+          "bytesSent": 764581996,
+          "bytesSentPerSec": 76425401.035385,
+          "connections": 16,
+          "durationSeconds": 10.004291579,
+          "latencySamples": 21312892,
+          "latencySeconds": {
+            "max": 0.008008709,
+            "mean": 0.0004897284278386997,
+            "min": 6.4654e-05,
+            "percentiles": {
+              "p10": 0.000233065,
+              "p25": 0.000287659,
+              "p50": 0.000370054,
+              "p75": 0.000556547,
+              "p90": 0.000910091,
+              "p95": 0.001300997,
+              "p99": 0.001730107,
+              "p99.9": 0.002306774,
+              "p99.99": 0.003937055
+            }
+          },
+          "protocol": "HTTP/3",
+          "requestBudget": {
+            "unresolved": 995,
+            "used": 21313887
+          },
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 21312892,
+            "total": 21312892
+          },
+          "requestsPerSec": 2130374.932767641,
+          "statusCodes": {
+            "200": 21312892
+          },
+          "threads": 16,
+          "url": "https://127.0.0.1:3453/",
+          "version": "0.8.0"
+        },
+        {
+          "bytesReceived": 2200038575,
+          "bytesReceivedPerSec": 219910555.69667768,
+          "bytesSent": 829955544,
+          "bytesSentPerSec": 82960356.67673619,
+          "connections": 16,
+          "durationSeconds": 10.004242716,
+          "latencySamples": 23083350,
+          "latencySeconds": {
+            "max": 0.005216492,
+            "mean": 0.00045295029443490656,
+            "min": 7.0384e-05,
+            "percentiles": {
+              "p10": 0.000236375,
+              "p25": 0.000289809,
+              "p50": 0.000367994,
+              "p75": 0.000532644,
+              "p90": 0.000815633,
+              "p95": 0.000996945,
+              "p99": 0.001301875,
+              "p99.9": 0.001708372,
+              "p99.99": 0.002369735
+            }
+          },
+          "protocol": "HTTP/3",
+          "requestBudget": {
+            "unresolved": 943,
+            "used": 23084293
+          },
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 23083350,
+            "total": 23083350
+          },
+          "requestsPerSec": 2307356.054355049,
+          "statusCodes": {
+            "200": 23083350
+          },
+          "threads": 16,
+          "url": "https://127.0.0.1:3453/",
+          "version": "0.8.0"
+        }
+      ],
+      "default_median": 1757668.6845550905,
+      "selected_mode": "--busy-poll"
+    },
+    {
+      "protocol": "h1",
+      "threads": 1,
+      "connections": 64,
+      "streams": 1,
+      "commands": {
+        "shb": [
+          "target/release/shb",
+          "-j",
+          "-z",
+          "10s",
+          "-c",
+          "64",
+          "-t",
+          "1",
+          "--busy-poll",
+          "http://127.0.0.1:3010/"
+        ]
+      },
+      "runs": {
+        "shb": [
+          39859.09814703558,
+          39323.20469763388,
+          40376.810323958736
+        ]
+      },
+      "median": {
+        "shb": 39859.09814703558
+      },
+      "reports": [
+        {
+          "bytesReceived": 64189090,
+          "bytesReceivedPerSec": 6417314.801672727,
+          "bytesSent": 15948600,
+          "bytesSentPerSec": 1594463.9010454528,
+          "connections": 64,
+          "durationSeconds": 10.002484214,
+          "latencySamples": 398690,
+          "latencySeconds": {
+            "max": 0.003544718,
+            "mean": 0.001604690447648549,
+            "min": 0.00071408,
+            "percentiles": {
+              "p10": 0.000937955,
+              "p25": 0.001031762,
+              "p50": 0.001842379,
+              "p75": 0.002037692,
+              "p90": 0.0021494,
+              "p95": 0.002216995,
+              "p99": 0.002379747,
+              "p99.9": 0.002828308,
+              "p99.99": 0.003398888
+            }
+          },
+          "protocol": "HTTP/1.1",
+          "requestBudget": {
+            "unresolved": 52,
+            "used": 398742
+          },
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 398690,
+            "total": 398690
+          },
+          "requestsPerSec": 39859.09814703558,
+          "statusCodes": {
+            "200": 398690
+          },
+          "threads": 1,
+          "url": "http://127.0.0.1:3010/",
+          "version": "0.8.0"
+        },
+        {
+          "bytesReceived": 63325808,
+          "bytesReceivedPerSec": 6331035.9563190555,
+          "bytesSent": 15734120,
+          "bytesSentPerSec": 1573028.163510188,
+          "connections": 64,
+          "durationSeconds": 10.002440112,
+          "latencySamples": 393328,
+          "latencySeconds": {
+            "max": 0.003684327,
+            "mean": 0.0016265947916446325,
+            "min": 0.000768311,
+            "percentiles": {
+              "p10": 0.000954484,
+              "p25": 0.001037579,
+              "p50": 0.001885916,
+              "p75": 0.002047717,
+              "p90": 0.002171175,
+              "p95": 0.002252791,
+              "p99": 0.002411131,
+              "p99.9": 0.002638007,
+              "p99.99": 0.003020082
+            }
+          },
+          "protocol": "HTTP/1.1",
+          "requestBudget": {
+            "unresolved": 48,
+            "used": 393376
+          },
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 393328,
+            "total": 393328
+          },
+          "requestsPerSec": 39323.20469763388,
+          "statusCodes": {
+            "200": 393328
+          },
+          "threads": 1,
+          "url": "http://127.0.0.1:3010/",
+          "version": "0.8.0"
+        },
+        {
+          "bytesReceived": 65023392,
+          "bytesReceivedPerSec": 6500666.462157357,
+          "bytesSent": 16155880,
+          "bytesSentPerSec": 1615172.387233179,
+          "connections": 64,
+          "durationSeconds": 10.002573179,
+          "latencySamples": 403872,
+          "latencySeconds": {
+            "max": 0.003778458,
+            "mean": 0.001584167533723556,
+            "min": 0.000742608,
+            "percentiles": {
+              "p10": 0.000912679,
+              "p25": 0.001003865,
+              "p50": 0.001802638,
+              "p75": 0.001979359,
+              "p90": 0.00214389,
+              "p95": 0.002263798,
+              "p99": 0.002551997,
+              "p99.9": 0.003126375,
+              "p99.99": 0.00335156
+            }
+          },
+          "protocol": "HTTP/1.1",
+          "requestBudget": {
+            "unresolved": 30,
+            "used": 403902
+          },
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 403872,
+            "total": 403872
+          },
+          "requestsPerSec": 40376.810323958736,
+          "statusCodes": {
+            "200": 403872
+          },
+          "threads": 1,
+          "url": "http://127.0.0.1:3010/",
+          "version": "0.8.0"
+        }
+      ],
+      "default_median": 41364.40460548301,
+      "selected_mode": "default"
+    },
+    {
+      "protocol": "h2",
+      "threads": 1,
+      "connections": 4,
+      "streams": 32,
+      "commands": {
+        "shb": [
+          "target/release/shb",
+          "-j",
+          "-z",
+          "10s",
+          "-c",
+          "4",
+          "-t",
+          "1",
+          "--http2",
+          "-p",
+          "32",
+          "--busy-poll",
+          "http://127.0.0.1:3010/"
+        ]
+      },
+      "runs": {
+        "shb": [
+          332574.3139731393,
+          256356.6948274144,
+          334315.96193188825
+        ]
+      },
+      "median": {
+        "shb": 332574.3139731393
+      },
+      "reports": [
+        {
+          "bytesReceived": 266079482,
+          "bytesReceivedPerSec": 26605973.315758094,
+          "bytesSent": 93131428,
+          "bytesSentPerSec": 9312451.563726533,
+          "connections": 4,
+          "durationSeconds": 10.000742271,
+          "latencySamples": 3325990,
+          "latencySeconds": {
+            "max": 0.003362656,
+            "mean": 0.00038474847781171925,
+            "min": 5.2103e-05,
+            "percentiles": {
+              "p10": 0.000325181,
+              "p25": 0.000347873,
+              "p50": 0.000378595,
+              "p75": 0.000411837,
+              "p90": 0.00044856,
+              "p95": 0.000480382,
+              "p99": 0.00059785,
+              "p99.9": 0.000854897,
+              "p99.99": 0.001153367
+            }
+          },
+          "protocol": "HTTP/2",
+          "requestBudget": {
+            "unresolved": 122,
+            "used": 3326112
+          },
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 3325990,
+            "total": 3325990
+          },
+          "requestsPerSec": 332574.3139731393,
+          "statusCodes": {
+            "200": 3325990
+          },
+          "threads": 1,
+          "url": "http://127.0.0.1:3010/",
+          "version": "0.8.0"
+        },
+        {
+          "bytesReceived": 205099860,
+          "bytesReceivedPerSec": 20508569.58384512,
+          "bytesSent": 71788624,
+          "bytesSentPerSec": 7178366.628980116,
+          "connections": 4,
+          "durationSeconds": 10.000690646,
+          "latencySamples": 2563744,
+          "latencySeconds": {
+            "max": 0.002195577,
+            "mean": 0.0004991800633089731,
+            "min": 3.8502e-05,
+            "percentiles": {
+              "p10": 0.000335912,
+              "p25": 0.000353233,
+              "p50": 0.000380105,
+              "p75": 0.000682656,
+              "p90": 0.000824575,
+              "p95": 0.001075482,
+              "p99": 0.001177759,
+              "p99.9": 0.001422415,
+              "p99.99": 0.001827213
+            }
+          },
+          "protocol": "HTTP/2",
+          "requestBudget": {
+            "unresolved": 125,
+            "used": 2563869
+          },
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 2563744,
+            "total": 2563744
+          },
+          "requestsPerSec": 256356.6948274144,
+          "statusCodes": {
+            "200": 2563744
+          },
+          "threads": 1,
+          "url": "http://127.0.0.1:3010/",
+          "version": "0.8.0"
+        },
+        {
+          "bytesReceived": 267473344,
+          "bytesReceivedPerSec": 26745299.352846775,
+          "bytesSent": 93619048,
+          "bytesSentPerSec": 9361192.507798202,
+          "connections": 4,
+          "durationSeconds": 10.000760899,
+          "latencySamples": 3343414,
+          "latencySeconds": {
+            "max": 0.001456905,
+            "mean": 0.00038274110306800175,
+            "min": 4.6673e-05,
+            "percentiles": {
+              "p10": 0.000320821,
+              "p25": 0.000346152,
+              "p50": 0.000377024,
+              "p75": 0.000411146,
+              "p90": 0.000448089,
+              "p95": 0.000478271,
+              "p99": 0.000585688,
+              "p99.9": 0.000838894,
+              "p99.99": 0.001043348
+            }
+          },
+          "protocol": "HTTP/2",
+          "requestBudget": {
+            "unresolved": 113,
+            "used": 3343527
+          },
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 3343414,
+            "total": 3343414
+          },
+          "requestsPerSec": 334315.96193188825,
+          "statusCodes": {
+            "200": 3343414
+          },
+          "threads": 1,
+          "url": "http://127.0.0.1:3010/",
+          "version": "0.8.0"
+        }
+      ],
+      "default_median": 327472.68726589135,
+      "selected_mode": "--busy-poll"
+    },
+    {
+      "protocol": "h3",
+      "threads": 1,
+      "connections": 4,
+      "streams": 32,
+      "commands": {
+        "shb": [
+          "target/release/shb",
+          "-j",
+          "-z",
+          "10s",
+          "-c",
+          "4",
+          "-t",
+          "1",
+          "--http3",
+          "-p",
+          "32",
+          "--busy-poll",
+          "https://127.0.0.1:3453/"
+        ]
+      },
+      "runs": {
+        "shb": [
+          857262.6900120848,
+          835967.5656633328,
+          1055531.8181367847
+        ]
+      },
+      "median": {
+        "shb": 857262.6900120848
+      },
+      "reports": [
+        {
+          "bytesReceived": 807777239,
+          "bytesReceivedPerSec": 80743579.92695116,
+          "bytesSent": 275794400,
+          "bytesSentPerSec": 27567782.433896404,
+          "connections": 4,
+          "durationSeconds": 10.004228692,
+          "latencySamples": 8576252,
+          "latencySeconds": {
+            "max": 0.002913301,
+            "mean": 0.00014858203711411465,
+            "min": 3.4832e-05,
+            "percentiles": {
+              "p10": 7.7925e-05,
+              "p25": 8.6625e-05,
+              "p50": 0.000133238,
+              "p75": 0.000197762,
+              "p90": 0.000240635,
+              "p95": 0.000268127,
+              "p99": 0.000349202,
+              "p99.9": 0.000510953,
+              "p99.99": 0.000665253
+            }
+          },
+          "protocol": "HTTP/3",
+          "requestBudget": {
+            "unresolved": 43,
+            "used": 8576295
+          },
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 8576252,
+            "total": 8576252
+          },
+          "requestsPerSec": 857262.6900120848,
+          "statusCodes": {
+            "200": 8576252
+          },
+          "threads": 1,
+          "url": "https://127.0.0.1:3453/",
+          "version": "0.8.0"
+        },
+        {
+          "bytesReceived": 787643342,
+          "bytesReceivedPerSec": 78733006.06919284,
+          "bytesSent": 268367303,
+          "bytesSentPerSec": 26826056.121060837,
+          "connections": 4,
+          "durationSeconds": 10.003979034,
+          "latencySamples": 8363002,
+          "latencySeconds": {
+            "max": 0.001078641,
+            "mean": 0.00015237990588427456,
+            "min": 3.1912e-05,
+            "percentiles": {
+              "p10": 7.8135e-05,
+              "p25": 8.7475e-05,
+              "p50": 0.000141489,
+              "p75": 0.000202433,
+              "p90": 0.000244456,
+              "p95": 0.000272428,
+              "p99": 0.000348683,
+              "p99.9": 0.000495502,
+              "p99.99": 0.000627571
+            }
+          },
+          "protocol": "HTTP/3",
+          "requestBudget": {
+            "unresolved": 68,
+            "used": 8363070
+          },
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 8363002,
+            "total": 8363002
+          },
+          "requestsPerSec": 835967.5656633328,
+          "statusCodes": {
+            "200": 8363002
+          },
+          "threads": 1,
+          "url": "https://127.0.0.1:3453/",
+          "version": "0.8.0"
+        },
+        {
+          "bytesReceived": 995189227,
+          "bytesReceivedPerSec": 99483354.64502549,
+          "bytesSent": 352469256,
+          "bytesSentPerSec": 35234328.3516234,
+          "connections": 4,
+          "durationSeconds": 10.003575277,
+          "latencySamples": 10559092,
+          "latencySeconds": {
+            "max": 0.000892146,
+            "mean": 0.00012082792563536714,
+            "min": 2.8751e-05,
+            "percentiles": {
+              "p10": 7.7874e-05,
+              "p25": 8.0815e-05,
+              "p50": 9.0085e-05,
+              "p75": 0.00016387,
+              "p90": 0.000187031,
+              "p95": 0.000211173,
+              "p99": 0.000279347,
+              "p99.9": 0.000402455,
+              "p99.99": 0.000536614
+            }
+          },
+          "protocol": "HTTP/3",
+          "requestBudget": {
+            "unresolved": 114,
+            "used": 10559206
+          },
+          "requests": {
+            "connectErrors": 0,
+            "errors": 0,
+            "ok": 10559092,
+            "total": 10559092
+          },
+          "requestsPerSec": 1055531.8181367847,
+          "statusCodes": {
+            "200": 10559092
+          },
+          "threads": 1,
+          "url": "https://127.0.0.1:3453/",
+          "version": "0.8.0"
+        }
+      ],
+      "default_median": 648819.8132594974,
+      "selected_mode": "--busy-poll"
+    }
+  ],
+  "environment": {
+    "baseline": "2026-12-14.json",
+    "shb_sha256": "779e46b715ef07781c2e4b97d6cbabb7326a77028dc7212152cde5ef03925bd3",
+    "nginx_sha256": "cf8a29d26fea1080f2d11b4d895751f1821c29a59c3a0f89eb1e72772dfe461a",
+    "nginx_config_sha256": "afc5ed4614358b1851e2c889d4e20b15b3554a1b2b97dea34eb408adbaf15b1c",
+    "nginx_workers": 32,
+    "benchmark_script_sha256": "659fa4360da286b85a059a823e26b1e5f8401698718b9b754b1429922ebf4d6a",
+    "notes": "Additional shb-only suite on the same machine after the baseline, using --busy-poll. The README selects the higher median for each configuration."
+  },
+  "shb_unresolved_at_cutoff": {
+    "min": 30,
+    "max": 9943
+  }
+}

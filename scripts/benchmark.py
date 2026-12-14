@@ -30,6 +30,8 @@ def main():
     parser.add_argument("--seconds", type=int, default=10)
     parser.add_argument("--allow-wrk-timeouts", action="store_true",
                         help="retain wrk throughput runs with reported timeouts, recording every count")
+    parser.add_argument("--busy-poll-only", action="store_true",
+                        help="run only shb with --busy-poll for comparison with the default suite")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.runs < 1 or args.seconds < 1:
@@ -57,6 +59,8 @@ def main():
             commands["h2load"] += ["-m", str(streams)]
             if protocol == "h3":
                 commands["h2load"] += ["--h3"]
+        if args.busy_poll_only:
+            commands = {"shb": [*commands["shb"], "--busy-poll"]}
         for command in commands.values():
             command.append(url)
         case = dict(protocol=protocol, threads=threads, connections=connections,

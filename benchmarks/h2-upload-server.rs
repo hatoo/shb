@@ -43,7 +43,13 @@ impl Args {
         let certs = CertificateDer::pem_file_iter(self.cert.as_ref().unwrap())?
             .collect::<Result<Vec<_>, _>>()?;
         let key = PrivateKeyDer::from_pem_file(self.key.as_ref().unwrap())?;
-        let mut config = rustls::ServerConfig::builder_with_protocol_versions(&[version])
+        #[allow(
+            deprecated,
+            reason = "retain ring and the existing benchmark TLS algorithms"
+        )]
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let mut config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_protocol_versions(&[version])?
             .with_no_client_auth()
             .with_single_cert(certs, key)?;
         config.alpn_protocols = vec![b"h2".to_vec()];
