@@ -19,7 +19,8 @@ and used the higher median of three runs per mode.
 Requests per second, measured on loopback with client and server sharing the
 machine. See [Comparison](#comparison-with-wrk-and-h2load) for the full
 results, wrk timeout counts (†), single-thread measurements and
-reproduction commands.
+reproduction commands. See also the
+[best results by client thread count](#best-throughput-by-client-thread-count).
 
 The speed is in the shape of it. Protocol handling is Sans-I/O throughout, so
 the whole client is one completion-driven event loop per thread with no async
@@ -652,6 +653,45 @@ The single-thread runs also use fewer connections, so the tables measure
 different workloads. The OS scheduled both clients and server without CPU
 pinning. See the per-run rates for the spread within each configuration.
 
+### Best throughput by client thread count
+
+We varied the client thread count independently for each tool and shb mode
+on the same host with 32 nginx workers. Each cell shows the highest
+median requests/sec from the confirmation runs, with the client thread
+count in parentheses. Bold marks the fastest result in each row.
+
+| Protocol | Config | shb default | shb `--busy-poll` | [wrk] | [h2load] |
+| --- | --- | ---: | ---: | ---: | ---: |
+| HTTP/1.1 | 1000 connections | **1,201,033 (24)** | 1,193,095 (26) | 981,144 (28) | 939,960 (32) |
+| HTTP/2 (h2c) | 32 conns × 32 streams | 1,111,713 (6) | **1,125,484 (4)** | — | 1,035,275 (8) |
+| HTTP/2 (h2c) | 100 conns × 100 streams | 1,461,695 (4) | **1,470,883 (4)** | — | 1,262,109 (8) |
+| HTTP/3 | 32 conns × 32 streams | 2,908,477 (6) | **3,993,769 (8)** | — | 1,677,697 (32) |
+| HTTP/3 | 16 conns × 128 streams | 2,830,460 (4) | **2,968,250 (4)** | — | 1,120,765 (16) |
+
+This separate sweep used shb [v0.9.0](https://github.com/hatoo/shb/tree/v0.9.0)
+built with `cargo build --release --locked` on 2026-12-14. We tested
+18 thread counts from 4 to 64 for HTTP/1.1. For HTTP/2 and HTTP/3 we
+tested 10 to 25 counts per workload, from 1 up to the smaller of 64 and
+the connection count. We ran each candidate twice for 2 seconds,
+reversing the order on the second pass.
+For each workload and client mode we kept 16 threads as a baseline and
+selected the two other thread counts with the highest median rates.
+We then ran each of those three configurations three times for 10 seconds.
+Only 10-second runs count toward the table. The best thread count
+depends on the host and workload. Small differences can reflect run-to-run
+variation.
+
+With `-c 1000 -t 28`, wrk opened 980 connections and reported 277 timeouts
+across the three runs. We also tested 25 threads to get exactly 1,000
+connections. The median was 949,972 requests/sec with 269 timeouts in total.
+We kept all wrk runs, including those with timeouts.
+
+The [measurement data](benchmarks/2026-12-14-thread-sweep.csv) includes
+the tested thread counts, per-run rates, wrk timeouts and confirmation commands.
+To repeat a confirmation run, [start nginx](#reproducing-the-comparison)
+and run the command with the release build of shb and the comparison tools
+on your `PATH`.
+
 <details>
 <summary>Environment and caveats</summary>
 
@@ -667,7 +707,8 @@ pinning. See the per-run rates for the spread within each configuration.
 
 **Tools**
 
-- shb based on [`9178aa7`](https://github.com/hatoo/shb/commit/9178aa74ed6b61ce1bfc4b1ca6b5a5251c033e7c)
+- The fixed-thread tables use shb based on
+  [`9178aa7`](https://github.com/hatoo/shb/commit/9178aa74ed6b61ce1bfc4b1ca6b5a5251c033e7c)
   with the dependency updates for 0.9.0 (reports 0.8.0), built with
   `cargo build --release --locked` (full LTO, one codegen unit). The `dist`
   profile additionally strips symbols. Released binaries add profile-guided
@@ -761,7 +802,7 @@ The server binds loopback TCP port 3010 and UDP port 3453. Leave both ports
 free before starting it. If h2load uses shared ngtcp2/nghttp3 libraries outside
 the system library path, set `LD_LIBRARY_PATH` to their directory.
 
-The script runs all eight table configurations, rotates client order between
+The script runs all eight fixed-thread cases, rotates client order between
 rounds, and saves each command's stdout/stderr plus per-run rates and medians
 in `summary.json`. By default any reported request error stops the run.
 `--allow-wrk-timeouts` retains wrk runs with reported timeouts and records their
