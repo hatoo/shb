@@ -23,7 +23,7 @@ clap = { version = "4.6.10", features = ["derive"] }
 humantime = "2.4.0"
 io-uring = "0.7.17"
 libc = "0.2.191"
-memchr = "2.8.3"
+memchr = "2.8.4"
 minstant = "0.1.7"
 # Huge-page allocation/collapse can pause request workers while recording samples.
 # Keep mimalloc, but do not ask the kernel for transparent huge pages.
@@ -33,20 +33,20 @@ parquet = { version = "60.2.0", default-features = false, features = ["snap"] }
 # Already linked through rustls; used directly only for the fixed AES-GCM that
 # authenticates a Retry packet (RFC 9001 Section 5.8)
 ring = "0.17.14"
-rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
-serde_json = "1.0.154"
-socket2 = "0.6.5"
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+serde_json = "1.0.157"
+socket2 = "0.6.7"
 
 [dev-dependencies]
 axum = { version = "0.8.9", features = ["http2"] }
 bytes = "1.12.2"
 h2 = "0.4.21"
-h3 = "0.0.8"
-h3-quinn = "0.0.10"
+h3 = "0.0.9"
+h3-quinn = "0.0.12"
 http = "1.6.0"
 quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls", "ring"] }
-rcgen = "0.14.11"
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "net"] }
+rcgen = "0.14.12"
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "net"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
 
 # Optimize cross-crate calls in the default release binary.
