@@ -465,7 +465,13 @@ fn drain_final_completions<T: Transport>(
 struct Direct<'a> {
     stats: &'a mut Stats,
     events: &'a mut Vec<Event>,
-    end: Option<Instant>,
+    last: Option<Completion>,
+}
+
+struct Completion {
+    end: Instant,
+    start: Instant,
+    latency_ns: u64,
 }
 
 impl conn::EventSink for Direct<'_> {
@@ -475,17 +481,22 @@ impl conn::EventSink for Direct<'_> {
 
     #[inline(always)]
     fn end(&mut self, _: u32, status: u16, start: Instant) {
-        // Share the first success timestamp across all plaintext slices in
-        // this receive. The explicit match keeps the cached path inline.
-        let end = match self.end {
-            Some(end) => end,
-            None => {
-                let end = Instant::now();
-                self.end = Some(end);
-                end
+        // All plaintext slices in this receive share the first completion
+        // time. Streams opened together also share their start time.
+        let latency_ns = match &self.last {
+            Some(last) if last.start == start => last.latency_ns,
+            last => {
+                let end = last.as_ref().map_or_else(Instant::now, |last| last.end);
+                let latency_ns = Stats::latency_ns(start, end);
+                self.last = Some(Completion {
+                    end,
+                    start,
+                    latency_ns,
+                });
+                latency_ns
             }
         };
-        self.stats.record_success_at(status, start, end);
+        self.stats.record_success_ns(status, latency_ns);
     }
 }
 
@@ -1120,7 +1131,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
                                 &mut Direct {
                                     stats: &mut stats,
                                     events: &mut events,
-                                    end: None,
+                                    last: None,
                                 },
                             )
                         };
