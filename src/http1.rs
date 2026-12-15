@@ -26,9 +26,11 @@ use anyhow::{Context, Result, bail};
 use io_uring::{Submitter, cqueue, squeue, types};
 
 use self::parse::Parser;
-use crate::budget::{Budget, Counted, RunBudget, Timed};
+use crate::budget::{Budget, Counted, RunBudget, RunControl, Timed, Timeouts};
 use crate::buf_ring::BufRing;
-use crate::rate::{Pacer, Unlimited};
+use crate::rate::Pacer;
+#[cfg(test)]
+use crate::rate::Unlimited;
 use crate::ready::ReadySlots;
 use crate::stats::Stats;
 use crate::target::Target;
@@ -284,6 +286,7 @@ fn push_recv<T: Transport>(
 /// Owns a dedicated io_uring and set of connections; shares no state with
 /// other threads.
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 pub fn run_worker(
     target: &Target,
     tls_setup: Option<&TlsSetup>,
@@ -300,8 +303,11 @@ pub fn run_worker(
         connections,
         budget,
         batch_config,
-        connect_timeout,
-        timeout,
+        Timeouts {
+            connect: connect_timeout,
+            request: timeout,
+            drain: false,
+        },
         busy_poll,
         Unlimited,
     )
@@ -317,8 +323,7 @@ pub fn run_worker_paced<P: Pacer>(
     connections: usize,
     budget: Budget,
     batch_config: uring::BatchConfig,
-    connect_timeout: Duration,
-    timeout: Option<Duration>,
+    timeouts: Timeouts,
     busy_poll: bool,
     pace: P,
 ) -> Result<Stats> {
@@ -329,8 +334,7 @@ pub fn run_worker_paced<P: Pacer>(
             connections,
             budget,
             batch_config,
-            connect_timeout,
-            timeout,
+            timeouts,
             busy_poll,
             pace,
         )
@@ -341,8 +345,7 @@ pub fn run_worker_paced<P: Pacer>(
             connections,
             budget,
             batch_config,
-            connect_timeout,
-            timeout,
+            timeouts,
             busy_poll,
             pace,
         )
@@ -357,8 +360,7 @@ fn run_worker_with_transport<P: Pacer, T: Transport>(
     connections: usize,
     budget: Budget,
     batch_config: uring::BatchConfig,
-    connect_timeout: Duration,
-    timeout: Option<Duration>,
+    timeouts: Timeouts,
     busy_poll: bool,
     pace: P,
 ) -> Result<Stats> {
@@ -369,8 +371,7 @@ fn run_worker_with_transport<P: Pacer, T: Transport>(
             connections,
             Counted(n),
             batch_config,
-            connect_timeout,
-            timeout,
+            timeouts,
             busy_poll,
             pace,
         ),
@@ -380,8 +381,7 @@ fn run_worker_with_transport<P: Pacer, T: Transport>(
             connections,
             Timed(d),
             batch_config,
-            connect_timeout,
-            timeout,
+            timeouts,
             busy_poll,
             pace,
         ),
@@ -398,11 +398,15 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
     connections: usize,
     budget: B,
     batch_config: uring::BatchConfig,
-    connect_timeout: Duration,
-    timeout: Option<Duration>,
+    timeouts: Timeouts,
     busy_poll: bool,
     mut pace: P,
 ) -> Result<Stats> {
+    let Timeouts {
+        connect: connect_timeout,
+        request: timeout,
+        drain,
+    } = timeouts;
     if connections == 0 || budget.is_empty() {
         let mut stats = Stats::default();
         pace.finish(&mut stats);
@@ -465,6 +469,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
     let mut started: u64 = 0;
 
     // Keep the SQE's timespec alive across deferred submission.
+    let mut control = RunControl::new(budget, drain)?;
     let _deadline = if !P::ENABLED
         && let Some(after) = budget.deadline()
     {
@@ -475,7 +480,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
 
     // Kick off the initial requests (connection setup is async via io_uring too)
     for (i, conn) in conns.iter_mut().enumerate() {
-        if P::ENABLED || !budget.may_start(started) {
+        if P::ENABLED || !control.may_start(started) {
             break;
         }
         started += 1;
@@ -492,25 +497,22 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
         )?;
     }
 
-    let mut stop = false;
     // Transport-specific storage, reused across receives in this worker.
     let mut scratch = T::new_scratch();
 
     'outer: loop {
         pace.begin_turn();
-        if budget.is_met(stats.completed + stats.errors) && pace.arrivals_finished() {
+        control.stopped = control.issuing_ended() || (P::ENABLED && pace.expired());
+        if control.done(&pace, started, stats.completed + stats.errors) {
             break;
         }
         if crate::shutdown::requested() {
             break;
         }
         if P::ENABLED {
-            if pace.expired() {
-                break;
-            }
             let idle = idle.as_mut().unwrap();
             while let Some(conn_idx) = idle.next(0) {
-                if !budget.may_start(started) || !pace.ready() {
+                if !control.may_start(started) || !pace.ready() {
                     break;
                 }
                 idle.set(conn_idx, false);
@@ -563,10 +565,14 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
             uring::submit_nonblocking(&submitter, &mut sq)?;
         } else {
             sq.sync();
-            uring::submit_and_wait_timeout(&submitter, uring::WAIT_TIMEOUT, batch)?;
+            uring::submit_and_wait_timeout(&submitter, control.wait_timeout(), batch)?;
         }
 
         cq.sync();
+        control.stopped = control.issuing_ended() || (P::ENABLED && pace.expired());
+        if control.stopped && !control.drain {
+            break;
+        }
 
         // A response that never comes would otherwise hold the run open for
         // ever: a wedged server is a result to report, not a reason to wait
@@ -583,7 +589,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
                     if P::ENABLED {
                         idle.as_mut().unwrap().set(conn_idx, true);
                     }
-                    if P::ENABLED || stop || !budget.may_start(started) {
+                    if P::ENABLED || !control.may_start(started) {
                         continue;
                     }
                     started += 1;
@@ -613,7 +619,10 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
         for cqe in &mut cq {
             let (ud, res, flags) = (cqe.user_data(), cqe.result(), cqe.flags());
             if ud == TIMEOUT_USER_DATA {
-                stop = true;
+                control.stopped = true;
+                if !control.draining() {
+                    break 'outer;
+                }
                 continue;
             }
             if P::ENABLED && uring::wait::is_control(ud) {
@@ -803,7 +812,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
                 if P::ENABLED {
                     idle.as_mut().unwrap().set(conn_idx, true);
                 }
-                if !P::ENABLED && !stop && budget.may_start(started) {
+                if !P::ENABLED && control.may_start(started) {
                     started += 1;
                     pace.claim(conn_idx, 0);
                     conn.begin_request(timeout);
@@ -846,10 +855,6 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
                 }
             }
         }
-
-        if stop {
-            break;
-        }
     }
 
     if P::TRACE {
@@ -857,6 +862,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
             observe_trace(&mut pace, conn_idx, conn);
         }
     }
+
     stats.finish_requests(
         started,
         conns.iter().filter(|conn| conn.active).count() as u64,

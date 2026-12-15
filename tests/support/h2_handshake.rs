@@ -138,7 +138,7 @@ fn check(no_alpn: bool) {
         crate::http2::Timeouts {
             connect: Duration::from_secs(5),
             request: Some(Duration::from_secs(10)),
-            drain: None,
+            drain: false,
         },
         2,
     )

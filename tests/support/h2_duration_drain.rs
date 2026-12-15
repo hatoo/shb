@@ -110,7 +110,7 @@ fn exchange(peer: &mut (impl Read + Write), case: Case) -> u64 {
     }
     // This begins after all initial requests arrive, so the peer cannot
     // release before the worker's 350ms issuing deadline, even with a slow
-    // connect or TLS handshake. The remaining 2s drain is a separate bound.
+    // connect or TLS handshake.
     std::thread::sleep(HOLD);
     if case == Case::Disconnect {
         return requests as u64;
@@ -260,10 +260,12 @@ fn check_with_polling(case: Case, tls: bool, workers: usize, busy_poll: bool) {
         command.arg("--busy-poll");
     }
     if case != Case::Cutoff {
-        command.args(["--drain-timeout", "2s"]);
+        command.arg("--drain");
     }
     if case == Case::RequestTimeout {
         command.args(["--timeout", "600ms"]);
+    } else if case == Case::MissingTail {
+        command.args(["--timeout", "1500ms"]);
     }
     if case == Case::Upload {
         command.args(["-d", &"x".repeat(65536)]);
@@ -331,7 +333,7 @@ fn complete_bodies_and_control_frames_drain() {
     matrix(Case::Complete);
 }
 #[test]
-fn missing_final_byte_is_an_error_at_the_bound() {
+fn missing_final_byte_is_an_error_at_request_timeout() {
     matrix(Case::MissingTail);
 }
 #[test]
@@ -365,13 +367,12 @@ fn request_timeouts_still_apply_while_draining() {
 }
 
 #[test]
-fn drain_option_requires_http2_and_duration() {
+fn drain_requires_duration() {
     for args in [
-        vec!["--drain-timeout", "1s"],
-        vec!["--drain-timeout", "1s", "-z", "1s"],
-        vec!["--drain-timeout", "1s", "--http2"],
-        vec!["--drain-timeout", "1s", "--http3", "-z", "1s"],
-        vec!["--drain-timeout", "1s", "--http2", "-z", "1s", "-n", "10"],
+        vec!["--drain"],
+        vec!["--drain", "--http2", "-n", "10"],
+        vec!["--drain", "--http3"],
+        vec!["--drain", "--rate", "10", "-n", "1"],
     ] {
         let mut args = args;
         args.push("http://127.0.0.1:1/");
@@ -380,7 +381,7 @@ fn drain_option_requires_http2_and_duration() {
 }
 
 #[test]
-fn busy_poll_preserves_drain_completion_and_deadline() {
+fn busy_poll_preserves_drain_completion_and_timeout() {
     for tls in [false, true] {
         for case in [Case::Complete, Case::MissingTail] {
             check_with_polling(case, tls, 1, true);

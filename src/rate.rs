@@ -88,7 +88,6 @@ pub struct Config {
     pub worker: usize,
     pub workers: usize,
     pub budget: Budget,
-    pub drain: Duration,
     pub latency_from: crate::LatencyFrom,
 }
 
@@ -120,16 +119,16 @@ impl FixedRate {
         let (total, deadline) = match config.budget {
             Budget::Requests(total) => (total, None),
             Budget::Duration(duration) => {
-                let limit = duration.checked_add(config.drain).ok_or_else(|| {
-                    anyhow::anyhow!("rate duration plus drain timeout is too large")
-                })?;
                 // Bound the schedule before converting to the fast clock,
                 // including the epoch's age in the arithmetic.
                 anyhow::ensure!(
-                    limit.as_secs() <= 365 * 24 * 3600,
-                    "rate duration plus drain timeout must not exceed one year"
+                    duration.as_secs() <= 365 * 24 * 3600,
+                    "rate duration must not exceed one year"
                 );
-                (arrivals(duration, config.rate), Some(config.epoch + limit))
+                (
+                    arrivals(duration, config.rate),
+                    Some(config.epoch + duration),
+                )
             }
         };
         anyhow::ensure!(
@@ -209,13 +208,12 @@ impl Pacer for FixedRate {
         self.attempted_at = Instant::now();
     }
     fn deadline(&self) -> Option<Instant> {
-        let mut next = self.deadline;
-        if let Budget::Duration(duration) = self.config.budget {
-            let end = self.config.epoch + duration;
-            if end > self.attempted_at {
-                next = crate::uring::wait::earlier(next, Some(end));
-            }
+        // A worker draining its last requests only needs I/O, request
+        // timeouts or shutdown. Never rearm the elapsed admission timer.
+        if self.deadline.is_some_and(|end| self.attempted_at >= end) {
+            return None;
         }
+        let mut next = self.deadline;
         if self.next < self.total {
             let scheduled = self.config.epoch + self.offset(self.next);
             // Every connection got a chance to issue work due at the start of
@@ -314,7 +312,6 @@ mod tests {
             worker,
             workers,
             budget,
-            drain: Duration::from_secs(1),
             latency_from: crate::LatencyFrom::Scheduled,
         }
     }
@@ -424,7 +421,7 @@ mod tests {
             Some(pace.config.epoch + Duration::from_secs(1))
         );
         pace.attempted_at = pace.config.epoch + Duration::from_secs(1);
-        assert_eq!(pace.deadline(), pace.deadline);
+        assert!(pace.deadline().is_none());
     }
 
     #[test]

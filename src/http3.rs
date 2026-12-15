@@ -31,11 +31,13 @@ use std::time::Duration;
 
 use crate::clock::Instant;
 
-use crate::budget::{Budget, Counted, RunBudget, Timed};
+use crate::budget::{Budget, Counted, RunBudget, RunControl, Timed, Timeouts};
 use crate::buf_ring::BufRing;
 use crate::inflight::H3Ring;
 use crate::quic::conn::{Connection, Event as QuicEvent, LocalParamsInput};
-use crate::rate::{Pacer, Unlimited};
+use crate::rate::Pacer;
+#[cfg(test)]
+use crate::rate::Unlimited;
 use crate::ready::ReadySlots;
 use crate::stats::Stats;
 use crate::target::Target;
@@ -446,6 +448,14 @@ fn flush_unsent(
     *has_unsent = remaining;
 }
 
+fn stop_issuing<B: RunBudget>(control: &mut RunControl<B>, conns: &mut [Conn], stats: &mut Stats) {
+    if control.stop_issuing() {
+        for conn in conns {
+            stats.errors += std::mem::take(&mut conn.give_backs.unjudged);
+        }
+    }
+}
+
 /// Open new request streams until the parallelism target or budget is hit
 ///
 /// Each request is one QUIC bidirectional stream carrying a HEADERS frame
@@ -460,13 +470,14 @@ fn fill_streams(
     budget: Budget,
     stop: bool,
 ) -> Result<()> {
+    let mut control = RunControl::new(budget, false).unwrap();
+    control.stopped = stop;
     fill_streams_paced(
         conn,
         request,
         parallel,
         started,
-        budget,
-        stop,
+        &control,
         &mut Unlimited,
         0,
     )
@@ -478,18 +489,17 @@ fn fill_streams_paced<P: Pacer, B: RunBudget>(
     request: &[u8],
     parallel: usize,
     started: &mut u64,
-    budget: B,
-    stop: bool,
+    control: &RunControl<B>,
     pace: &mut P,
     conn_idx: usize,
 ) -> Result<()> {
-    if stop || conn.goaway.is_some() || !conn.h3_ready {
+    if conn.goaway.is_some() || !conn.h3_ready {
         return Ok(());
     }
     let Some(quic) = conn.quic.as_mut() else {
         return Ok(());
     };
-    while conn.streams.len() < parallel && budget.may_start(*started) && pace.ready() {
+    while conn.streams.len() < parallel && control.may_start(*started) && pace.ready() {
         // None = the server's MAX_STREAMS limit; retry after completions
         let Some((qsid, sent)) = quic.send_oneshot(request) else {
             break;
@@ -799,14 +809,15 @@ fn drive(
     stop: bool,
     narrate: bool,
 ) -> bool {
+    let mut control = RunControl::new(budget, false).unwrap();
+    control.stopped = stop;
     drive_paced(
         conn,
         stats,
         request,
         parallel,
         started,
-        budget,
-        stop,
+        &control,
         &mut Unlimited,
         0,
         narrate,
@@ -820,8 +831,7 @@ fn drive_paced<P: Pacer, B: RunBudget>(
     request: &[u8],
     parallel: usize,
     started: &mut u64,
-    budget: B,
-    stop: bool,
+    control: &RunControl<B>,
     pace: &mut P,
     conn_idx: usize,
     narrate: bool,
@@ -935,9 +945,8 @@ fn drive_paced<P: Pacer, B: RunBudget>(
                 // 4.1.1). It goes back to the budget and out on the next
                 // connection, timed from there: what is measured is a
                 // request the server answered, not one it turned away.
-                // Rate slots settle once; transport retransmission remains
-                // independent, but an HTTP rejection is a failed arrival.
-                if P::ENABLED {
+                // Rate slots and requests rejected during drain cannot retry.
+                if P::ENABLED || (control.drain && control.issuing_ended()) {
                     stats.errors += 1;
                 } else {
                     conn.give_backs.give_back(parallel, stats, started);
@@ -993,9 +1002,8 @@ fn drive_paced<P: Pacer, B: RunBudget>(
                 conn.streams.take(id);
                 pace.discard(conn_idx, id);
                 quic.retire(id, proto::H3_REQUEST_CANCELLED);
-                // Rate slots settle once; transport retransmission remains
-                // independent, but an HTTP rejection is a failed arrival.
-                if P::ENABLED {
+                // Rate slots and requests rejected during drain cannot retry.
+                if P::ENABLED || (control.drain && control.issuing_ended()) {
                     stats.errors += 1;
                 } else {
                     conn.give_backs.give_back(parallel, stats, started);
@@ -1006,8 +1014,13 @@ fn drive_paced<P: Pacer, B: RunBudget>(
                 alive = false;
             }
         }
-        conn.give_backs
-            .judge(conn.streams.is_empty(), parallel, stats, started);
+        if conn.give_backs.unjudged != 0 && control.drain && control.issuing_ended() {
+            // Processing this batch may have crossed the admission deadline.
+            stats.errors += std::mem::take(&mut conn.give_backs.unjudged);
+        } else {
+            conn.give_backs
+                .judge(conn.streams.is_empty(), parallel, stats, started);
+        }
 
         // MAX_STREAM_DATA updates need not produce an application event.
         // Retry after input, without reopening streams or starting requests
@@ -1021,9 +1034,7 @@ fn drive_paced<P: Pacer, B: RunBudget>(
         flush_unsent(quic, &mut conn.streams, &mut conn.has_unsent, request);
         // Back where the next pass will find it, with the capacity it grew.
         conn.completions = completions;
-        fill_streams_paced(
-            conn, request, parallel, started, budget, stop, pace, conn_idx,
-        )?;
+        fill_streams_paced(conn, request, parallel, started, control, pace, conn_idx)?;
         Ok(alive)
     })();
 
@@ -1040,6 +1051,7 @@ fn drive_paced<P: Pacer, B: RunBudget>(
 
 /// Benchmark loop of a single HTTP/3 worker thread
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 pub fn run_worker(
     target: &Target,
     connections: usize,
@@ -1057,8 +1069,11 @@ pub fn run_worker(
         budget,
         batch_config,
         busy_poll,
-        connect_timeout,
-        timeout,
+        Timeouts {
+            connect: connect_timeout,
+            request: timeout,
+            drain: false,
+        },
         parallel,
         Unlimited,
         narrate,
@@ -1075,8 +1090,7 @@ pub fn run_worker_paced<P: Pacer>(
     budget: Budget,
     batch_config: uring::BatchConfig,
     busy_poll: bool,
-    connect_timeout: Duration,
-    timeout: Option<Duration>,
+    timeouts: Timeouts,
     parallel: usize,
     pace: P,
     narrate: bool,
@@ -1088,8 +1102,7 @@ pub fn run_worker_paced<P: Pacer>(
             Counted(n),
             batch_config,
             busy_poll,
-            connect_timeout,
-            timeout,
+            timeouts,
             parallel,
             pace,
             narrate,
@@ -1100,8 +1113,7 @@ pub fn run_worker_paced<P: Pacer>(
             Timed(d),
             batch_config,
             busy_poll,
-            connect_timeout,
-            timeout,
+            timeouts,
             parallel,
             pace,
             narrate,
@@ -1119,12 +1131,16 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
     budget: B,
     batch_config: uring::BatchConfig,
     busy_poll: bool,
-    connect_timeout: Duration,
-    timeout: Option<Duration>,
+    timeouts: Timeouts,
     parallel: usize,
     mut pace: P,
     narrate: bool,
 ) -> Result<Stats> {
+    let Timeouts {
+        connect: connect_timeout,
+        request: timeout,
+        drain,
+    } = timeouts;
     if connections == 0 || budget.is_empty() {
         let mut stats = Stats::default();
         pace.finish(&mut stats);
@@ -1182,6 +1198,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
     let mut started: u64 = 0;
 
     // Keep the SQE's timespec alive across deferred submission.
+    let mut control = RunControl::new(budget, drain)?;
     let _deadline = if !P::ENABLED
         && let Some(after) = budget.deadline()
     {
@@ -1194,7 +1211,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
     let mut transmit_buf: Vec<u8> = Vec::with_capacity(2048);
     let now = Instant::now();
     for (i, conn) in conns.iter_mut().enumerate() {
-        if !budget.may_start(i as u64) {
+        if !control.may_start(i as u64) {
             break;
         }
         conn.fd = uring::make_udp_socket(&target.addr)?;
@@ -1222,7 +1239,6 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
         )?;
     }
 
-    let mut stop = false;
     // Limit diagnostic snapshots to one every two seconds when narrating.
     let mut last_dump = Instant::now();
     let mut pending = ReadySlots::new(connections);
@@ -1233,16 +1249,15 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
         schedule.update(index, conn);
     }
 
-    loop {
+    'outer: loop {
         pace.begin_turn();
-        if budget.is_met(stats.completed + stats.errors) && pace.arrivals_finished() {
+        if control.issuing_ended() || (P::ENABLED && pace.expired()) {
+            stop_issuing(&mut control, &mut conns, &mut stats);
+        }
+        if control.done(&pace, started, stats.completed + stats.errors) {
             break;
         }
         if crate::shutdown::requested() {
-            break;
-        }
-
-        if P::ENABLED && pace.expired() {
             break;
         }
 
@@ -1265,7 +1280,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
         }
         let mut cursor = 0;
         loop {
-            let admitted = if P::ENABLED && pace.ready() && budget.may_start(started) {
+            let admitted = if P::ENABLED && pace.ready() && control.may_start(started) {
                 schedule.ready.as_ref().unwrap().next(cursor)
             } else {
                 None
@@ -1291,7 +1306,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                         target,
                         &mut started,
                         budget,
-                        stop || (P::ENABLED && !pace.ready()),
+                        control.issuing_ended() || (P::ENABLED && !pace.ready()),
                         &mut transmit_buf,
                         gso,
                         &mut retired,
@@ -1302,7 +1317,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                 schedule.update(conn_idx, conn);
                 continue;
             }
-            if P::ENABLED && conn.fd < 0 && pace.ready() && budget.may_start(started) {
+            if P::ENABLED && conn.fd < 0 && pace.ready() && control.may_start(started) {
                 finish_close(
                     &submitter,
                     &mut sq,
@@ -1314,7 +1329,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                     target,
                     &mut started,
                     budget,
-                    stop,
+                    control.issuing_ended(),
                     &mut transmit_buf,
                     gso,
                     &mut retired,
@@ -1340,8 +1355,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                     request,
                     parallel,
                     &mut started,
-                    budget,
-                    stop,
+                    &control,
                     &mut pace,
                     conn_idx,
                     narrate,
@@ -1369,7 +1383,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                         target,
                         &mut started,
                         budget,
-                        stop || (P::ENABLED && !pace.ready()),
+                        control.issuing_ended() || (P::ENABLED && !pace.ready()),
                         &mut transmit_buf,
                         gso,
                         now,
@@ -1383,6 +1397,11 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
             // Both input and sending can move recovery deadlines. Closing may
             // replace the connection even if no later CQE wakes the worker.
             schedule.update(conn_idx, conn);
+        }
+
+        // A QUIC timer can fail the last stream without another I/O event.
+        if control.draining() && started == stats.completed + stats.errors {
+            break;
         }
 
         // Pacing has its own compile-time wait path. Unlimited retains the
@@ -1400,21 +1419,31 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
             uring::submit_nonblocking(&submitter, &mut sq)?;
         } else {
             sq.sync();
-            let wait = schedule.next().map_or(uring::WAIT_TIMEOUT, |deadline| {
+            let bound = control.wait_timeout();
+            let wait = schedule.next().map_or(bound, |deadline| {
                 deadline
                     .saturating_duration_since(Instant::now())
-                    .min(uring::WAIT_TIMEOUT)
+                    .min(bound)
             });
             uring::submit_and_wait_timeout(&submitter, wait, batch)?;
         }
 
         cq.sync();
+        if control.issuing_ended() || (P::ENABLED && pace.expired()) {
+            stop_issuing(&mut control, &mut conns, &mut stats);
+        }
+        if control.stopped && !control.drain {
+            break;
+        }
 
         let now = Instant::now();
         for cqe in &mut cq {
             let (ud, res, flags) = (cqe.user_data(), cqe.result(), cqe.flags());
             if ud == TIMEOUT_USER_DATA {
-                stop = true;
+                stop_issuing(&mut control, &mut conns, &mut stats);
+                if !control.draining() {
+                    break 'outer;
+                }
                 continue;
             }
             if P::ENABLED && uring::wait::is_control(ud) {
@@ -1499,7 +1528,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                     target,
                     &mut started,
                     budget,
-                    stop,
+                    control.issuing_ended(),
                     &mut transmit_buf,
                     gso,
                     now,
@@ -1529,8 +1558,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                 request,
                 parallel,
                 &mut started,
-                budget,
-                stop,
+                &control,
                 &mut pace,
                 conn_idx,
                 narrate,
@@ -1558,7 +1586,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                     target,
                     &mut started,
                     budget,
-                    stop,
+                    control.issuing_ended(),
                     &mut transmit_buf,
                     gso,
                     now,
@@ -1624,7 +1652,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                 target,
                 &mut started,
                 budget,
-                stop,
+                control.issuing_ended(),
                 &mut transmit_buf,
                 gso,
                 now,
@@ -1634,10 +1662,6 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                 narrate,
             )?;
             schedule.update(conn_idx, conn);
-        }
-
-        if stop {
-            break;
         }
     }
 
@@ -1762,7 +1786,10 @@ fn begin_close_paced<P: Pacer, B: RunBudget>(
         if conn.h3_ready {
             conn.fail_inflight(stats, narrate);
             pace.clear(conn_idx);
-        } else if budget.may_start(*started) && pace.ready() {
+        } else if (!stop || budget.deadline().is_none())
+            && budget.may_start(*started)
+            && pace.ready()
+        {
             pace.claim(conn_idx, u64::MAX);
             pace.discard(conn_idx, u64::MAX);
             // Never got as far as a working HTTP/3 connection: count it like

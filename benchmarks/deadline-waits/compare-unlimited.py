@@ -17,7 +17,7 @@ rows=[]
 def measure(binary,proto,mode,trial,seconds=5):
  label=f'separated-{proto}-{mode}-{binary}-{trial}'
  flags=[] if proto=='h1' else ['--http3' if proto=='h3' else '--http2','-p','32']
- if mode!='unlimited':flags+=['--rate','10000','--latency-from','send' if mode=='send' else 'scheduled','--drain-timeout','2s']
+ if mode!='unlimited':flags+=['--rate','10000','--latency-from','send' if mode=='send' else 'scheduled','--drain']
  if mode=='batch1':flags+=['--batch-size','1']
  url='https://127.0.0.1:3456/' if proto=='h3' else 'http://127.0.0.1:3013/'
  cmd=['taskset','-c','0',binaries[binary],'-j','-t','1','-c','4','-z',f'{seconds}s',*flags,url]

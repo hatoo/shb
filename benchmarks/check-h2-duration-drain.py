@@ -104,7 +104,7 @@ async def check(binary, workers):
     server = await asyncio.start_server(peer, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
     command = [
-        str(binary), "--http2", "-z", "200ms", "--drain-timeout", "2s",
+        str(binary), "--http2", "-z", "200ms", "--drain",
         "-c", "4", "-t", str(workers), "-p", "8", "--batch-linger", "1", "-j",
         f"http://127.0.0.1:{port}/",
     ]

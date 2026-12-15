@@ -17,10 +17,12 @@ use std::time::Duration;
 use crate::clock::Instant;
 
 use self::conn::{Connection, Event};
-use crate::budget::{Budget, Counted, RunBudget, Timed};
+use crate::budget::{Budget, Counted, RunBudget, RunControl, Timed};
 use crate::buf_ring::BufRing;
 
-use crate::rate::{Pacer, Unlimited};
+use crate::rate::Pacer;
+#[cfg(test)]
+use crate::rate::Unlimited;
 use crate::ready::ReadySlots;
 use crate::stats::Stats;
 use crate::target::Target;
@@ -31,103 +33,38 @@ use crate::uring::{
 use anyhow::{Context, Result, bail};
 use io_uring::{Submitter, cqueue, squeue, types};
 
-pub struct Timeouts {
-    pub connect: Duration,
-    pub request: Option<Duration>,
-    pub drain: Option<Duration>,
-}
-
-/// Drain mode tracks separate deadlines for stopping new requests and
-/// finishing outstanding ones. Other runs use the shared run budget.
-struct RunControl<B> {
-    budget: B,
-    stopped: bool,
-    drain: Option<(std::time::Instant, std::time::Instant)>,
-}
+pub use crate::budget::Timeouts;
 
 impl<B: RunBudget> RunControl<B> {
-    fn new(budget: B, drain: Option<Duration>) -> Result<Self> {
-        let drain = drain
-            .map(|limit| {
-                let duration = budget
-                    .deadline()
-                    .context("--drain-timeout requires --duration")?;
-                let issuing = std::time::Instant::now()
-                    .checked_add(duration)
-                    .context("duration is too large")?;
-                let finished = issuing
-                    .checked_add(limit)
-                    .context("drain timeout is too large")?;
-                Ok::<_, anyhow::Error>((issuing, finished))
-            })
-            .transpose()?;
-        Ok(Self {
-            budget,
-            stopped: false,
-            drain,
-        })
-    }
-
-    fn may_start(&self, started: u64) -> bool {
-        !self.stopped
-            && self.budget.may_start(started)
-            && self
-                .drain
-                .is_none_or(|(issuing, _)| std::time::Instant::now() < issuing)
-    }
-
     fn stop<T: Transport>(&mut self, conns: &mut [Conn<T>], stats: &mut Stats) {
-        if !self.stopped && self.drain.is_some() {
+        if self.stop_issuing() {
             // These attempts were waiting for an answer on their connection
             // before becoming retryable. Once issuing ends they cannot retry.
             for conn in conns {
                 stats.errors += std::mem::take(&mut conn.held);
             }
         }
-        self.stopped = true;
     }
 
     fn refresh<T: Transport>(&mut self, conns: &mut [Conn<T>], stats: &mut Stats) {
-        if !self.stopped
-            && self
-                .drain
-                .is_some_and(|(issuing, _)| std::time::Instant::now() >= issuing)
-        {
+        if !self.stopped && self.issuing_ended() {
             self.stop(conns, stats);
         }
     }
 
-    fn draining(&self) -> bool {
-        self.stopped && self.drain.is_some()
-    }
-
-    fn expired(&self) -> bool {
-        self.drain
-            .is_some_and(|(_, finished)| std::time::Instant::now() >= finished)
-    }
-
-    fn wait_timeout(&self) -> Duration {
-        self.drain
-            .map_or(uring::WAIT_TIMEOUT, |(issuing, finished)| {
-                let deadline = if self.stopped { finished } else { issuing };
-                deadline
-                    .saturating_duration_since(std::time::Instant::now())
-                    .min(uring::WAIT_TIMEOUT)
-            })
-    }
-
-    fn deadline(&self) -> Option<Instant> {
-        self.drain.and_then(|(issuing, finished)| {
-            let deadline = if self.stopped { finished } else { issuing };
-            Instant::now()
-                .checked_add(deadline.saturating_duration_since(std::time::Instant::now()))
-        })
-    }
-
-    fn fail_connect(&self, stats: &mut Stats, started: &mut u64) {
+    fn fail_connect(
+        &self,
+        stats: &mut Stats,
+        started: &mut u64,
+        pace: &mut impl Pacer,
+        conn_idx: usize,
+    ) {
         // No synthetic request is charged for an idle handshake after issuing
         // has stopped. Existing live streams are still failed separately.
-        if self.drain.is_none() || self.may_start(*started) {
+        if self.may_start(*started) && pace.ready() {
+            // Make one admission decision for both the trace and the ledger.
+            pace.claim(conn_idx, u64::MAX);
+            pace.discard(conn_idx, u64::MAX);
             fail_connect(stats, started, self.budget);
         }
     }
@@ -646,6 +583,7 @@ fn fail_connect<B: RunBudget>(stats: &mut Stats, started: &mut u64, budget: B) {
 /// protocol is negotiated via ALPN "h2". Up to `parallel` streams are kept in
 /// flight per connection.
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 pub fn run_worker(
     target: &Target,
     tls_setup: Option<&TlsSetup>,
@@ -831,7 +769,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
     } else {
         None
     };
-    let mut control = RunControl::new(budget, if P::ENABLED { None } else { timeouts.drain })?;
+    let mut control = RunControl::new(budget, timeouts.drain)?;
 
     // Kick off the initial connects (streams are opened on connect completion)
     for (i, conn) in conns.iter_mut().enumerate() {
@@ -859,26 +797,17 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
     let mut scratch = T::new_scratch();
     'outer: loop {
         pace.begin_turn();
+        if P::ENABLED && pace.expired() {
+            control.stop(&mut conns, &mut stats);
+        }
         control.refresh(&mut conns, &mut stats);
-        if budget.is_met(stats.completed + stats.errors) && pace.arrivals_finished() {
+        if control.done(&pace, started, stats.completed + stats.errors) {
             break;
         }
         if crate::shutdown::requested() {
             break;
         }
-        if control.expired()
-            || (control.stopped
-                && (control.drain.is_none()
-                    || conns
-                        .iter()
-                        .all(|conn| conn.live() == 0 && conn.held == 0 && !conn.sending)))
-        {
-            break;
-        }
         if P::ENABLED {
-            if pace.expired() {
-                break;
-            }
             let ready = ready.as_mut().unwrap();
             let mut cursor = 0;
             while let Some(conn_idx) = ready.next(cursor) {
@@ -919,7 +848,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
         // Pacing has its own compile-time wait path. Unlimited retains the
         // submission/wait or busy-poll behavior without timer management.
         if P::ENABLED {
-            let mut deadline = uring::wait::earlier(pace.deadline(), control.deadline());
+            let mut deadline = pace.deadline();
             if let Some(limit) = timeouts.request {
                 let request_deadline = conns
                     .iter()
@@ -956,6 +885,12 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
         }
 
         cq.sync();
+        if P::ENABLED && pace.expired() {
+            control.stop(&mut conns, &mut stats);
+            if !control.drain {
+                break;
+            }
+        }
         control.refresh(&mut conns, &mut stats);
 
         // A response that never comes would otherwise hold the run open for
@@ -979,16 +914,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
                 if conn.live() == 0 && conn.held == 0 {
                     // It carried nothing at all: a connect that did not work
                     // out, which is what it costs the budget
-                    if !P::ENABLED || (control.may_start(started) && pace.ready()) {
-                        if !P::TRACE
-                            || ((control.drain.is_none() || control.may_start(started))
-                                && control.budget.may_start(started))
-                        {
-                            pace.claim(conn_idx, u64::MAX);
-                            pace.discard(conn_idx, u64::MAX);
-                        }
-                        control.fail_connect(&mut stats, &mut started);
-                    }
+                    control.fail_connect(&mut stats, &mut started, &mut pace, conn_idx);
                 }
                 pace.trace_clear(conn_idx, crate::trace::Outcome::Timeout);
                 conn.fail_inflight(&mut stats);
@@ -1023,14 +949,11 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
         for cqe in &mut cq {
             let (ud, res, flags) = (cqe.user_data(), cqe.result(), cqe.flags());
             control.refresh(&mut conns, &mut stats);
-            if control.expired() {
-                if let Some(bid) = cqueue::buffer_select(flags) {
-                    buf_ring.recycle(bid);
-                }
-                break 'outer;
-            }
             if ud == TIMEOUT_USER_DATA {
                 control.stop(&mut conns, &mut stats);
+                if !control.draining() {
+                    break 'outer;
+                }
                 continue;
             }
             if P::ENABLED && uring::wait::is_control(ud) {
@@ -1056,16 +979,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
                 OP_CONNECT => {
                     if res < 0 {
                         // e.g. ECONNREFUSED, or ECANCELED when the LinkTimeout fired
-                        if !P::ENABLED || (control.may_start(started) && pace.ready()) {
-                            if !P::TRACE
-                                || ((control.drain.is_none() || control.may_start(started))
-                                    && control.budget.may_start(started))
-                            {
-                                pace.claim(conn_idx, u64::MAX);
-                                pace.discard(conn_idx, u64::MAX);
-                            }
-                            control.fail_connect(&mut stats, &mut started);
-                        }
+                        control.fail_connect(&mut stats, &mut started, &mut pace, conn_idx);
                         conn_broken = true;
                     } else {
                         let conn = &mut conns[conn_idx];
@@ -1178,16 +1092,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
                         };
                         if matches!(fed, Ok(FeedStatus::AlpnRejected)) {
                             warn_once(NO_H2);
-                            if !P::ENABLED || (control.may_start(started) && pace.ready()) {
-                                if !P::TRACE
-                                    || ((control.drain.is_none() || control.may_start(started))
-                                        && control.budget.may_start(started))
-                                {
-                                    pace.claim(conn_idx, u64::MAX);
-                                    pace.discard(conn_idx, u64::MAX);
-                                }
-                                control.fail_connect(&mut stats, &mut started);
-                            }
+                            control.fail_connect(&mut stats, &mut started, &mut pace, conn_idx);
                             conn_broken = true;
                         }
                         let fed = fed.map(|_| ());
@@ -1254,17 +1159,8 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
                 // connect that did not work out, and counts as one so a
                 // counted run against such a server ends rather than
                 // connecting again for ever
-                if conn.transport.is_handshaking()
-                    && (!P::ENABLED || (control.may_start(started) && pace.ready()))
-                {
-                    if !P::TRACE
-                        || ((control.drain.is_none() || control.may_start(started))
-                            && control.budget.may_start(started))
-                    {
-                        pace.claim(conn_idx, u64::MAX);
-                        pace.discard(conn_idx, u64::MAX);
-                    }
-                    control.fail_connect(&mut stats, &mut started);
+                if conn.transport.is_handshaking() {
+                    control.fail_connect(&mut stats, &mut started, &mut pace, conn_idx);
                 }
                 // Whatever was still in flight is lost with the connection.
                 // A connection that drained after a GOAWAY has nothing in
@@ -1302,27 +1198,6 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
         // from each completion instead put a request on the wire on its own,
         // and TCP_NODELAY made each one its own segment.
         flush_pending::<T>(&submitter, &mut sq, &mut conns, &mut pending_flush)?;
-
-        if control.stopped && control.drain.is_none() {
-            break;
-        }
-    }
-
-    if control.drain.is_some() {
-        // At the bound (or interruption), every still-owned request is an
-        // error, exactly once. Retirement below retains the kernel I/O barrier.
-        for (conn_idx, conn) in conns.iter_mut().enumerate() {
-            pace.trace_clear(
-                conn_idx,
-                if crate::shutdown::requested() {
-                    crate::trace::Outcome::Cancelled
-                } else {
-                    crate::trace::Outcome::Timeout
-                },
-            );
-            conn.fail_inflight(&mut stats);
-        }
-        debug_assert_eq!(started, stats.completed + stats.errors);
     }
 
     stats.finish_requests(

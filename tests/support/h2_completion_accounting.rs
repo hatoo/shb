@@ -196,7 +196,7 @@ fn check(tls: bool, case: Case, split: bool) {
             crate::http2::Timeouts {
                 connect: WAIT,
                 request: Some(WAIT),
-                drain: None,
+                drain: false,
             },
             case.requests() as usize,
         );

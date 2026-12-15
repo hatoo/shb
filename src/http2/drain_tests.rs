@@ -1,23 +1,17 @@
 use super::*;
 
 fn control() -> RunControl<Budget> {
-    RunControl::new(
-        Budget::Duration(Duration::from_secs(1)),
-        Some(Duration::from_secs(1)),
-    )
-    .unwrap()
+    RunControl::new(Budget::Duration(Duration::ZERO), true).unwrap()
 }
 
 #[test]
 fn deadline_stops_issuing_before_the_timer_cqe_is_seen() {
     let mut control = control();
-    let now = std::time::Instant::now();
-    control.drain = Some((now, now + Duration::from_secs(1)));
     assert!(!control.stopped);
     assert!(!control.may_start(0));
     let mut stats = Stats::default();
     let mut attempts = 0;
-    control.fail_connect(&mut stats, &mut attempts);
+    control.fail_connect(&mut stats, &mut attempts, &mut Unlimited, 0);
     assert_eq!((attempts, stats.connect_errors, stats.errors), (0, 0, 0));
     let mut conn = Conn::<Plaintext>::new();
     let mut h2 = Connection::new();
@@ -36,8 +30,7 @@ fn deadline_stops_issuing_before_the_timer_cqe_is_seen() {
     assert!(conn.live() == 0);
     control.refresh(std::slice::from_mut(&mut conn), &mut Stats::default());
     assert!(control.draining());
-    assert!(!control.expired());
-    assert!(control.deadline().is_some());
+    assert_eq!(control.wait_timeout(), uring::WAIT_TIMEOUT);
 }
 
 #[test]
@@ -76,7 +69,7 @@ fn refused_requests_and_held_retries_are_charged_once_when_issuing_ends() {
                 0,
             );
         }
-        control.fail_connect(&mut stats, &mut started);
+        control.fail_connect(&mut stats, &mut started, &mut Unlimited, 0);
         conn.fail_inflight(&mut stats);
         assert_eq!(
             (started, stats.completed, stats.errors, stats.connect_errors),
@@ -87,7 +80,7 @@ fn refused_requests_and_held_retries_are_charged_once_when_issuing_ends() {
 }
 
 #[test]
-fn drain_expiry_accounts_for_unsent_requests_without_success_samples() {
+fn connection_failure_accounts_for_unsent_requests_without_success_samples() {
     let mut conn = Conn::<Plaintext>::new();
     let start = Instant::now();
     for id in [1, 3, 5] {
@@ -109,22 +102,8 @@ fn drain_expiry_accounts_for_unsent_requests_without_success_samples() {
         (1024, 15),
         "accounting never mutates kernel-owned storage"
     );
-    let mut control = control();
-    let now = std::time::Instant::now();
-    control.drain = Some((now, now));
-    assert!(control.expired());
-    assert!(control.deadline().unwrap() <= Instant::now());
 }
-
 #[test]
-fn counted_runs_cannot_use_drain_and_overflow_is_rejected() {
-    assert!(RunControl::new(Budget::Requests(1), Some(Duration::from_secs(1))).is_err());
-    assert!(RunControl::new(Budget::Duration(Duration::MAX), Some(Duration::ZERO)).is_err());
-    assert!(
-        RunControl::new(
-            Budget::Duration(Duration::from_secs(1)),
-            Some(Duration::MAX)
-        )
-        .is_err()
-    );
+fn overflowing_duration_is_rejected() {
+    assert!(RunControl::new(Budget::Duration(Duration::MAX), true).is_err());
 }

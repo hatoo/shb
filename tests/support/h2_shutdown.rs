@@ -223,7 +223,7 @@ fn tls_reconnects_preserve_every_status_and_latency_sample() {
         crate::http2::Timeouts {
             connect: WAIT,
             request: Some(WAIT),
-            drain: None,
+            drain: false,
         },
         8,
     )
@@ -390,7 +390,7 @@ fn final_flight(mode: FinalFlight) {
         crate::http2::Timeouts {
             connect: WAIT,
             request: Some(WAIT),
-            drain: None,
+            drain: false,
         },
         1,
     )

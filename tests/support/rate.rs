@@ -18,6 +18,75 @@ fn run(proto: &[&str], url: &str, extra: &[&str]) -> serde_json::Value {
 }
 
 #[test]
+fn duration_cutoff_and_drain_apply_to_every_protocol() {
+    for (proto, url) in targets() {
+        for rate in [false, true] {
+            for drain in [false, true] {
+                let mut args = vec![
+                    "-z",
+                    "250ms",
+                    "-c",
+                    "1",
+                    "-t",
+                    "1",
+                    "-H",
+                    "x-rate-test-delay-ms: 400",
+                ];
+                if rate {
+                    args.extend(["-R", "20"]);
+                } else if drain {
+                    args.push("--busy-poll");
+                }
+                if drain {
+                    args.push("--drain");
+                }
+                let report = run(&proto, &url, &args);
+                assert_eq!(
+                    report["requestBudget"]["used"], 1,
+                    "{proto:?} {args:?} {report}"
+                );
+                assert_eq!(
+                    report["requestBudget"]["unresolved"],
+                    u64::from(!drain),
+                    "{report}"
+                );
+                assert_eq!(report["requests"]["ok"], u64::from(drain), "{report}");
+                assert_eq!(report["requests"]["errors"], 0, "{report}");
+                assert_eq!(report["latencySamples"], u64::from(drain), "{report}");
+                if rate {
+                    assert_eq!(report["rate"]["queuedAtExit"], 4, "{report}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn request_timeout_still_applies_during_drain_for_every_protocol() {
+    for (proto, url) in targets() {
+        let report = run(
+            &proto,
+            &url,
+            &[
+                "-z",
+                "250ms",
+                "--drain",
+                "--timeout",
+                "450ms",
+                "-c",
+                "1",
+                "-H",
+                "x-rate-test-delay-ms: 2000",
+            ],
+        );
+        assert_eq!(report["requests"]["errors"], 1, "{proto:?} {report}");
+        assert_eq!(report["requests"]["ok"], 0, "{report}");
+        assert_eq!(report["requestBudget"]["unresolved"], 0, "{report}");
+        assert_eq!(report["latencySamples"], 0, "{report}");
+    }
+}
+
+#[test]
 fn rate_counted_runs_preserve_uneven_worker_slots_for_every_protocol() {
     for (proto, url) in targets() {
         let report = run(
@@ -107,71 +176,6 @@ fn rate_queue_time_does_not_expire_the_response_timeout() {
         assert_all_ok(&report, 32, "200");
         assert!(
             report["rate"]["queueDelaySeconds"]["max"].as_f64().unwrap() > 1.0,
-            "{report}"
-        );
-    }
-}
-
-#[test]
-fn rate_duration_drains_queued_requests_after_arrivals_stop() {
-    for (proto, url) in targets() {
-        let report = run(
-            &proto,
-            &url,
-            &[
-                "-R",
-                "100",
-                "-z",
-                "50ms",
-                "--drain-timeout",
-                "2s",
-                "-c",
-                "1",
-                "-t",
-                "1",
-                "--latency-from",
-                "scheduled",
-                "-H",
-                "x-rate-test-delay-ms: 30",
-            ],
-        );
-        assert_all_ok(&report, 5, "200");
-        assert_eq!(report["rate"]["scheduled"], 5, "{report}");
-        assert!(
-            report["durationSeconds"].as_f64().unwrap() > 0.14,
-            "{report}"
-        );
-    }
-}
-
-#[test]
-fn rate_drain_bound_reports_unissued_and_unfinished_requests() {
-    for (proto, url) in targets() {
-        let report = run(
-            &proto,
-            &url,
-            &[
-                "-R",
-                "200",
-                "-z",
-                "50ms",
-                "--drain-timeout",
-                "100ms",
-                "-c",
-                "1",
-                "-t",
-                "1",
-                "-H",
-                "x-rate-test-delay-ms: 1000",
-            ],
-        );
-        assert_eq!(report["rate"]["scheduled"], 10, "{report}");
-        assert_eq!(report["rate"]["issued"], 1, "{report}");
-        assert_eq!(report["rate"]["queuedAtExit"], 9, "{report}");
-        assert_eq!(report["requestBudget"]["unresolved"], 1, "{report}");
-        assert_eq!(report["latencySamples"], 0, "{report}");
-        assert!(
-            report["durationSeconds"].as_f64().unwrap() < 0.8,
             "{report}"
         );
     }
@@ -470,8 +474,6 @@ fn rate_reuses_slots_across_bitmap_words() {
             "1",
             "--timeout",
             "5s",
-            "--drain-timeout",
-            "10s",
             "-H",
             "x-rate-test-delay-ms: 30",
         ];
@@ -505,8 +507,6 @@ fn rate_h1_reuses_slots_after_request_timeouts() {
             "1",
             "--timeout",
             "50ms",
-            "--drain-timeout",
-            "5s",
             "-H",
             "x-rate-test-delay-ms: 300",
         ],

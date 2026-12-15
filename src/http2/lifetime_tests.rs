@@ -504,7 +504,7 @@ fn retirement_cancels_a_blocked_send_before_reusing_its_storage() {
 }
 
 #[test]
-fn drain_expiry_cancels_a_blocked_send_without_losing_or_double_counting_requests() {
+fn interrupted_drain_cancels_a_blocked_send_without_losing_or_double_counting_requests() {
     blocked_send_retirement(true);
 }
 
@@ -559,11 +559,10 @@ fn blocked_send_retirement(draining: bool) {
     if draining {
         f.conn.mock_open(1, Instant::now());
         f.conn.held = 1;
-        let mut control =
-            RunControl::new(Budget::Duration(Duration::ZERO), Some(Duration::ZERO)).unwrap();
+        let mut control = RunControl::new(Budget::Duration(Duration::ZERO), true).unwrap();
         let pointer = f.conn.out.as_ptr();
         control.refresh(std::slice::from_mut(&mut f.conn), &mut stats);
-        assert!(control.expired());
+        assert!(control.draining());
         f.conn.fail_inflight(&mut stats);
         assert_eq!(stats.errors, 2);
         assert!(f.conn.sending);
@@ -689,7 +688,7 @@ fn goaway_worker(tls: bool) {
         Timeouts {
             connect: Duration::from_secs(1),
             request: Some(Duration::from_secs(2)),
-            drain: None,
+            drain: false,
         },
         1,
     )

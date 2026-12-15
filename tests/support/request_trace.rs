@@ -198,7 +198,7 @@ fn trace_timeouts_are_terminal_failures_with_start_times() {
 }
 
 #[test]
-fn trace_preserves_queued_and_unresolved_arrivals_at_the_drain_bound() {
+fn trace_preserves_queued_and_unresolved_arrivals_at_duration_cutoff() {
     for (proto, url) in targets() {
         let (report, rows) = run(
             &proto,
@@ -206,8 +206,6 @@ fn trace_preserves_queued_and_unresolved_arrivals_at_the_drain_bound() {
             &[
                 "-z",
                 "100ms",
-                "--drain-timeout",
-                "30ms",
                 "--rate",
                 "1000",
                 "-c",

@@ -122,13 +122,11 @@ pub struct Args {
     #[arg(short = 'z', long, value_parser = humantime::parse_duration)]
     pub duration: Option<Duration>,
 
-    /// Extra time after --duration: with --rate, drain queued and open requests
-    /// (default 5s); otherwise requires --http2 and drains open responses.
-    /// Rate mode reports unfinished work as unresolved; HTTP/2 without --rate
-    /// counts it as errors. Elapsed time includes the drain.
-    #[arg(long, value_name = "DURATION", value_parser = humantime::parse_duration,
-        requires = "duration")]
-    pub drain_timeout: Option<Duration>,
+    /// Stop issuing at --duration and wait for all started requests to finish.
+    /// By default unfinished requests are excluded from results. With --rate,
+    /// queued requests remain unissued. Use --timeout to bound stalled requests.
+    #[arg(long, requires = "duration", conflicts_with = "requests")]
+    pub drain: bool,
 
     /// Schedule this many requests per second across all workers
     #[arg(short = 'R', long, value_name = "REQ/S", value_parser = clap::value_parser!(u64).range(1..=1_000_000_000))]
@@ -286,10 +284,6 @@ fn main() -> Result<()> {
     if args.latency_from == LatencyFrom::Scheduled && args.rate.is_none() {
         bail!("--latency-from scheduled requires --rate");
     }
-    if args.drain_timeout.is_some() && !args.http2 && args.rate.is_none() {
-        bail!("--drain-timeout requires --http2 or --rate");
-    }
-
     // Shared TLS configuration for the TCP protocols (https URLs only); the
     // HTTP/3 worker builds its own QUIC TLS configuration
     let tls_setup = if target.tls && !args.http3 {
@@ -332,10 +326,13 @@ fn main() -> Result<()> {
                 let target = &target;
                 let connections = conns_per_thread[i];
                 let budget = budget_per_thread[i];
-                let connect_timeout = args.connect_timeout;
-                let timeout = args.timeout;
+                // FixedRate owns the schedule and uses the global benchmark epoch.
+                let timeouts = budget::Timeouts {
+                    connect: args.connect_timeout,
+                    request: args.timeout,
+                    drain: args.drain,
+                };
                 let busy_poll = args.busy_poll;
-                let drain_timeout = args.drain_timeout;
                 let http2 = args.http2;
                 let http3 = args.http3;
                 let parallel = args.parallel;
@@ -349,7 +346,6 @@ fn main() -> Result<()> {
                         Some(d) => Budget::Duration(d),
                         None => Budget::Requests(args.requests),
                     },
-                    drain: drain_timeout.unwrap_or(Duration::from_secs(5)),
                     latency_from: args.latency_from,
                 });
                 let trace_slot = trace.as_ref().map(|output| output.slots[i].clone());
@@ -364,8 +360,7 @@ fn main() -> Result<()> {
                                     budget,
                                     batch_config,
                                     busy_poll,
-                                    connect_timeout,
-                                    timeout,
+                                    timeouts,
                                     parallel,
                                     pace,
                                     narrate,
@@ -378,15 +373,7 @@ fn main() -> Result<()> {
                                     budget,
                                     batch_config,
                                     busy_poll,
-                                    http2::Timeouts {
-                                        connect: connect_timeout,
-                                        request: timeout,
-                                        drain: if rate_config.is_some() {
-                                            None
-                                        } else {
-                                            drain_timeout
-                                        },
-                                    },
+                                    timeouts,
                                     parallel,
                                     pace,
                                 );
@@ -397,8 +384,7 @@ fn main() -> Result<()> {
                                     connections,
                                     budget,
                                     batch_config,
-                                    connect_timeout,
-                                    timeout,
+                                    timeouts,
                                     busy_poll,
                                     pace,
                                 );
@@ -420,45 +406,7 @@ fn main() -> Result<()> {
                             connections
                         ));
                     }
-                    if http3 {
-                        http3::run_worker(
-                            target,
-                            connections,
-                            budget,
-                            batch_config,
-                            busy_poll,
-                            connect_timeout,
-                            timeout,
-                            parallel,
-                            narrate,
-                        )
-                    } else if http2 {
-                        http2::run_worker(
-                            target,
-                            tls,
-                            connections,
-                            budget,
-                            batch_config,
-                            busy_poll,
-                            http2::Timeouts {
-                                connect: connect_timeout,
-                                request: timeout,
-                                drain: drain_timeout,
-                            },
-                            parallel,
-                        )
-                    } else {
-                        http1::run_worker(
-                            target,
-                            tls,
-                            connections,
-                            budget,
-                            batch_config,
-                            connect_timeout,
-                            timeout,
-                            busy_poll,
-                        )
-                    }
+                    run_paced!(rate::Unlimited);
                 })
             })
             .collect();
