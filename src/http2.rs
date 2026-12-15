@@ -290,17 +290,19 @@ fn fill_streams_paced<P: Pacer, B: RunBudget, T: Transport>(
     // starts after each admission for rate scheduling and request traces.
     let mut batch_start = None;
     while h2.open.len() < parallel && control.may_start(*started) && pace.ready() {
-        let Some(stream_id) = h2.start_stream(header_block, body) else {
+        let opened = h2.start_stream_with(header_block, body, |stream_id| {
+            pace.claim(conn_idx, stream_id as u64);
+            let request_start = if P::ENABLED || P::TRACE {
+                Instant::now()
+            } else {
+                *batch_start.get_or_insert_with(Instant::now)
+            };
+            pace.trace_start(conn_idx, stream_id as u64, request_start, conn.generation);
+            request_start
+        });
+        if opened.is_none() {
             break;
-        };
-        pace.claim(conn_idx, stream_id as u64);
-        let request_start = if P::ENABLED || P::TRACE {
-            Instant::now()
-        } else {
-            *batch_start.get_or_insert_with(Instant::now)
-        };
-        pace.trace_start(conn_idx, stream_id as u64, request_start, conn.generation);
-        h2.mark_start(request_start);
+        }
         *started += 1;
     }
     // Out of stream ids: this connection can carry no more requests, which is

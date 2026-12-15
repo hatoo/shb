@@ -127,10 +127,12 @@ fn run_schedule_with_ids(frames: &[Frame], cuts: &[usize], ids: &[u32]) {
         .unwrap();
     let mut starts = BTreeMap::new();
     for &id in ids {
-        assert_eq!(protocol.start_stream(&[0x82], b""), Some(id));
         let start = Instant::now();
+        assert_eq!(
+            protocol.start_stream_with(&[0x82], b"", |_| start),
+            Some(id)
+        );
         starts.insert(id, start);
-        protocol.mark_start(start);
     }
     protocol.take_output();
     conn.h2 = Some(protocol);
@@ -426,8 +428,7 @@ fn direct_completions_share_a_timestamp_and_survive_a_later_parse_error() {
         .unwrap();
     let start = Instant::now();
     for id in [1, 3, 5] {
-        assert_eq!(h2.start_stream(&[0x82], b""), Some(id));
-        h2.mark_start(start);
+        assert_eq!(h2.start_stream_with(&[0x82], b"", |_| start), Some(id));
     }
     let mut stats = Stats::default();
     let mut direct = Direct {
