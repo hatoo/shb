@@ -199,6 +199,10 @@ pub struct Args {
     #[arg(long)]
     pub http2: bool,
 
+    /// Allow a 4096-byte HPACK dynamic table for HTTP/2 responses
+    #[arg(long, requires = "http2")]
+    pub h2_dynamic_table: bool,
+
     /// Use HTTP/3 over QUIC (https:// URLs only)
     #[arg(long)]
     pub http3: bool,
@@ -334,6 +338,7 @@ fn main() -> Result<()> {
                 };
                 let busy_poll = args.busy_poll;
                 let http2 = args.http2;
+                let h2_dynamic_table = args.h2_dynamic_table;
                 let http3 = args.http3;
                 let parallel = args.parallel;
                 let tls = tls_setup.as_ref();
@@ -375,6 +380,7 @@ fn main() -> Result<()> {
                                     busy_poll,
                                     timeouts,
                                     parallel,
+                                    h2_dynamic_table,
                                     pace,
                                 );
                             } else {
