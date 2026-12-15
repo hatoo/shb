@@ -215,14 +215,6 @@ impl Connection {
         );
     }
 
-    /// Called once immediately after the worker claims the newly opened stream.
-    pub(super) fn mark_start(&mut self, start: Instant) {
-        self.open
-            .slot_mut(self.open.slot_count() - 1)
-            .unwrap()
-            .start = start;
-    }
-
     pub fn new() -> Self {
         Connection {
             out: Vec::with_capacity(4096),
@@ -304,11 +296,20 @@ impl Connection {
         self.next_id > MAX_STREAM_ID
     }
 
-    /// Open a stream carrying `block` (and `body`), returning its id
-    ///
-    /// `block` is the header block built once by [`super::hpack::encode_request`].
-    #[inline(always)]
+    #[cfg(test)]
     pub fn start_stream(&mut self, block: &[u8], body: &[u8]) -> Option<u32> {
+        self.start_stream_with(block, body, |_| Instant::ZERO)
+    }
+
+    /// Claim the stream only once we know it can open, and store the
+    /// returned timestamp as part of the initial stream state.
+    #[inline(always)]
+    pub(super) fn start_stream_with(
+        &mut self,
+        block: &[u8],
+        body: &[u8],
+        claim: impl FnOnce(u32) -> Instant,
+    ) -> Option<u32> {
         if !self.can_open() {
             return None;
         }
@@ -344,7 +345,7 @@ impl Connection {
         self.open.push(
             id as u64,
             OpenStream {
-                start: Instant::ZERO,
+                start: claim(id),
                 id,
                 sent: 0,
                 window: self.peer_initial_window as i64,
@@ -590,18 +591,17 @@ impl Connection {
                 bail!("frame interleaved with a header block");
             }
 
+            if kind == HEADERS
+                && flags == FLAG_END_HEADERS
+                && stream != 0
+                && let Some(n) = self.paired_response(stream, payload, remaining, events)?
+            {
+                remaining = &remaining[n..];
+                continue;
+            }
             match kind {
                 DATA => self.on_data(stream, flags, payload, events)?,
-                HEADERS => {
-                    if flags == FLAG_END_HEADERS
-                        && stream != 0
-                        && let Some(n) = self.paired_response(stream, payload, remaining, events)?
-                    {
-                        remaining = &remaining[n..];
-                    } else {
-                        self.on_headers(stream, flags, payload, events)?;
-                    }
-                }
+                HEADERS => self.on_headers(stream, flags, payload, events)?,
                 CONTINUATION => self.on_continuation(stream, flags, payload, events)?,
                 SETTINGS => self.on_settings(flags, payload)?,
                 WINDOW_UPDATE => self.on_window_update(stream, payload)?,
@@ -1670,7 +1670,8 @@ mod tests {
         assert!(c.stream_ids_exhausted());
         assert!(!c.can_open());
         assert!(
-            c.start_stream(&[0x82], b"").is_none(),
+            c.start_stream_with(&[0x82], b"", |_| panic!("claimed a refused stream"))
+                .is_none(),
             "and there is no next"
         );
     }
