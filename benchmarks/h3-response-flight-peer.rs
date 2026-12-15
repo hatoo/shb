@@ -230,9 +230,16 @@ fn endpoint(port: u16) -> Result<quinn::Endpoint> {
     transport.max_concurrent_bidi_streams(1024u32.into());
     transport.max_idle_timeout(Some(Duration::from_secs(60).try_into()?));
     config.transport_config(Arc::new(transport));
-    Ok(quinn::Endpoint::server(
-        config,
-        ([127, 0, 0, 1], port).into(),
+    // Both connections can deliver a burst of ACKs while this peer is
+    // sending large responses. Losing the final ACK at the socket leaves
+    // no time for recovery before the client closes the connection.
+    let socket = std::net::UdpSocket::bind((std::net::Ipv4Addr::LOCALHOST, port))?;
+    socket2::SockRef::from(&socket).set_recv_buffer_size(4 * 1024 * 1024)?;
+    Ok(quinn::Endpoint::new(
+        quinn::EndpointConfig::default(),
+        Some(config),
+        socket,
+        Arc::new(quinn::TokioRuntime),
     )?)
 }
 
