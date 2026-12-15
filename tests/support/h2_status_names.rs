@@ -188,7 +188,7 @@ fn check(tls: bool, invalid: bool) {
         crate::http2::Timeouts {
             connect: WAIT,
             request: Some(WAIT),
-            drain: None,
+            drain: false,
         },
         1,
     );

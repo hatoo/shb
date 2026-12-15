@@ -137,7 +137,7 @@ can therefore count as successful. Resets and truncated frames remain errors.
 | `-c, --connections` | `50` | Concurrent connections |
 | `-n, --requests` | `200` | Total requests to send |
 | `-z, --duration` | — | Run for a duration instead (`10s`, `1m30s`) |
-| `--drain-timeout` | off; `5s` with `--rate` | Extra time after `-z` to finish work; see the rate and HTTP/2 drain descriptions below |
+| `--drain` | off | Wait for started requests to finish after `-z` on any protocol |
 | `-R, --rate` | off | Schedule this many requests/sec across all workers and connections |
 | `--latency-from` | `send` | `send` preserves the existing latency origin; `scheduled` includes queueing and requires `--rate` |
 | `-p, --parallel` | `1` | Concurrent streams per connection (HTTP/2 and HTTP/3) |
@@ -159,7 +159,9 @@ can therefore count as successful. Resets and truncated frames remain errors.
 On `http://` URLs `--http2` uses prior knowledge (no `Upgrade` dance); on
 `https://` the protocol is negotiated with ALPN.
 
-Without `--rate`, `-z` stops at its deadline and reports responses completed so far.
+By default, `-z` stops at its deadline on HTTP/1.1, HTTP/2 and HTTP/3,
+including runs with `--rate`. Unfinished requests contribute no successes,
+errors or latency samples.
 The report also shows the net request budget used and how much remains
 unresolved at exit. JSON adds `requestBudget: {"used": ..., "unresolved": ...}`;
 the existing `requests` fields keep their meanings. `used` always equals
@@ -171,19 +173,18 @@ It contributes no success, error or latency sample until resolved. H1 reserves
 its first request before connecting; H2/H3 reserve streams once ready, charging
 failed connection attempts separately. Cutoff counts reflect that distinction.
 
-For an HTTP/2 run without `--rate` that accounts for all outstanding requests, use
-`--http2 -z 10s --drain-timeout 2s`. Each worker stops opening streams and
-reconnecting at its issuing deadline, then finishes existing uploads and
-responses for at most two additional seconds. Requests still unfinished at
-the bound count as errors; refusals during the drain also count as errors,
-since they cannot be retried. `--timeout` still applies, and Ctrl-C ends the
-drain early, charging outstanding requests as errors. A zero drain timeout
-charges outstanding requests immediately.
+Use `-z 10s --drain` to stop starting requests after ten seconds and wait
+for existing uploads and responses to finish. Workers keep processing
+protocol events but open no new streams or replacement connections.
+Requests rejected during the drain count as errors because they cannot
+be retried. With `--rate`, queued arrivals stay unissued.
 
-Successful requests keep their original start timestamps and every latency
-sample. Elapsed time and requests/sec include the drain. Use identical drain
-settings when comparing binaries. This option requires both `--http2` and
-`--duration`; counted runs already wait for their request budget to finish.
+There is no separate drain deadline. Use `--timeout` to bound the wait
+for a stalled response. Ctrl-C interrupts the drain and leaves unfinished
+requests unresolved. Successful requests retain their original start
+timestamps. Elapsed time and requests/sec include the drain, so use the
+same setting when comparing runs. `--drain` requires `-z` and conflicts
+with `-n`.
 
 <details>
 <summary><code>shb -h</code></summary>
@@ -212,8 +213,8 @@ Options:
   -z, --duration <DURATION>
           Run for this long instead of a fixed request count (e.g. 10s, 1m30s)
 
-      --drain-timeout <DURATION>
-          Extra time after --duration: with --rate, drain queued and open requests (default 5s); otherwise requires --http2 and drains open responses. Rate mode reports unfinished work as unresolved; HTTP/2 without --rate counts it as errors. Elapsed time includes the drain
+      --drain
+          Stop issuing at --duration and wait for all started requests to finish. By default unfinished requests are excluded from results. With --rate, queued requests remain unissued. Use --timeout to bound stalled requests
 
   -R, --rate <REQ/S>
           Schedule this many requests per second across all workers
@@ -336,11 +337,9 @@ from other workers. OS wakeup delays and completion batching can also make
 arrivals late; this is not a real-time sender.
 
 With `-n`, exactly that many arrivals are planned. With `-z`, arrivals are
-planned strictly before the duration deadline. The worker continues issuing
-that queued work and receiving responses for up to `--drain-timeout` (default
-5 seconds with `--rate`), finishing early if all work settles. At the bound or
-on Ctrl-C, unissued arrivals remain queued and open requests remain unresolved.
-They are reported separately from completed latencies. Rate mode treats a
+planned strictly before the duration deadline. At the deadline, queued
+arrivals remain queued. By default open requests remain unresolved.
+`--drain` waits for the issued requests only. Rate mode treats a
 refused/GOAWAY-excluded request as an error rather than silently scheduling a
 replacement arrival. Transport retransmissions and continued body uploads do
 not consume new arrival slots. Failed connections can consume an available
@@ -599,7 +598,7 @@ order for the [54 baseline runs](benchmarks/2026-12-14.json)
 above. The default mode batches completions. `--busy-poll` keeps workers
 active even when no completions are ready, so it can cost more CPU.
 Small differences can reflect run-to-run variation. Both modes ran
-without a rate limit or drain timeout.
+without `--rate` or `--drain`.
 
 Each tool reports its own rate. h2load divides successful responses by the
 requested duration. shb includes setup and final accounting in elapsed time.
@@ -873,11 +872,11 @@ cheap:
 - **HTTP/3 sends with UDP GSO**, batching up to 64 QUIC packets into one
   `sendmsg` when the kernel supports it.
 - **Rate-limited workers use io_uring deadline events** for rate schedules,
-  request/drain timeouts and QUIC timers. They wait for I/O or a deadline,
+  request timeouts and QUIC timers. They wait for I/O or a deadline,
   without a fixed polling interval. Overdue arrivals blocked by connection
   or stream capacity wait for I/O rather than spinning. Without `--rate`,
   workers retain their original wait path and its 100 ms upper bound;
-  QUIC and drain deadlines can shorten that bound. The pacing timer and
+  QUIC timers and the issuing deadline can shorten that bound. The pacing timer and
   notification handling are compiled out of the unlimited worker.
 
 Ctrl-C sets an atomic flag. Rate-limited workers also watch a shared eventfd

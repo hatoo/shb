@@ -93,14 +93,14 @@ jobs:
             "-c 16 -p 32 --http2 http://127.0.0.1/" \
             "-c 16 -p 32 --http2 https://127.0.0.1/" \
             "-c 16 -p 32 --http3 https://127.0.0.1/" \
-            "--rate 10000 --latency-from send --drain-timeout 2s -c 64 http://127.0.0.1/" \
-            "--rate 10000 --latency-from send --drain-timeout 2s -c 16 -p 32 --http2 http://127.0.0.1/" \
-            "--rate 10000 --latency-from send --drain-timeout 2s -c 16 -p 32 --http2 https://127.0.0.1/" \
-            "--rate 10000 --latency-from send --drain-timeout 2s -c 16 -p 32 --http3 https://127.0.0.1/" \
-            "--rate 10000 --latency-from scheduled --drain-timeout 2s -c 64 http://127.0.0.1/" \
-            "--rate 10000 --latency-from scheduled --drain-timeout 2s -c 16 -p 32 --http2 http://127.0.0.1/" \
-            "--rate 10000 --latency-from scheduled --drain-timeout 2s -c 16 -p 32 --http2 https://127.0.0.1/" \
-            "--rate 10000 --latency-from scheduled --drain-timeout 2s -c 16 -p 32 --http3 https://127.0.0.1/"
+            "--rate 10000 --latency-from send --drain -c 64 http://127.0.0.1/" \
+            "--rate 10000 --latency-from send --drain -c 16 -p 32 --http2 http://127.0.0.1/" \
+            "--rate 10000 --latency-from send --drain -c 16 -p 32 --http2 https://127.0.0.1/" \
+            "--rate 10000 --latency-from send --drain -c 16 -p 32 --http3 https://127.0.0.1/" \
+            "--rate 10000 --latency-from scheduled --drain -c 64 http://127.0.0.1/" \
+            "--rate 10000 --latency-from scheduled --drain -c 16 -p 32 --http2 http://127.0.0.1/" \
+            "--rate 10000 --latency-from scheduled --drain -c 16 -p 32 --http2 https://127.0.0.1/" \
+            "--rate 10000 --latency-from scheduled --drain -c 16 -p 32 --http3 https://127.0.0.1/"
           do
             out=$(target/${{ matrix.target }}/dist/shb -t 4 -z 5s $args)
             echo "$out"

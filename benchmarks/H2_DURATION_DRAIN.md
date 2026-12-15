@@ -1,4 +1,8 @@
-# Bounded HTTP/2 duration drain
+# Historical validation of bounded HTTP/2 duration drain
+
+The current CLI uses `--drain` for all protocols. The bounded option below
+describes the original implementation. The independent checker now uses
+the current flag.
 
 Validated 2026-11-25 against baseline `d29fae1`. This is a correctness and
 benchmark-accounting feature, with no throughput improvement claim.

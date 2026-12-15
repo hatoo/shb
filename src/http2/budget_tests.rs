@@ -10,7 +10,7 @@ fn open(conn: &mut Conn, started: &mut u64, budget: Budget) {
         &[],
         3,
         started,
-        &RunControl::new(budget, None).unwrap(),
+        &RunControl::new(budget, false).unwrap(),
     );
 }
 

@@ -9,6 +9,8 @@
 //! question. Workers dispatch once to `Counted` or `Timed` after pacing has
 //! converted any rate schedule to a request count; hot loops never carry this enum.
 
+use crate::uring;
+use anyhow::{Context, Result};
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,6 +145,84 @@ impl RunBudget for Budget {
             Budget::Duration(d) => Some(d),
             Budget::Requests(_) => None,
         }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Timeouts {
+    pub connect: Duration,
+    pub request: Option<Duration>,
+    pub drain: bool,
+}
+
+/// Duration runs stop admitting work at the deadline. With --drain the
+/// worker keeps driving existing requests until the ledger balances.
+pub struct RunControl<B> {
+    pub budget: B,
+    pub stopped: bool,
+    pub drain: bool,
+    // Unpaced drains check admission even before the timer CQE arrives.
+    // FixedRate supplies its own deadline relative to the shared epoch.
+    issue_until: Option<std::time::Instant>,
+}
+
+impl<B: RunBudget> RunControl<B> {
+    pub fn new(budget: B, drain: bool) -> Result<Self> {
+        let issue_until = if drain && let Some(duration) = budget.deadline() {
+            Some(
+                std::time::Instant::now()
+                    .checked_add(duration)
+                    .context("duration is too large")?,
+            )
+        } else {
+            None
+        };
+        Ok(Self {
+            budget,
+            stopped: false,
+            drain,
+            issue_until,
+        })
+    }
+
+    pub fn may_start(&self, started: u64) -> bool {
+        self.budget.may_start(started) && !self.issuing_ended()
+    }
+
+    pub fn issuing_ended(&self) -> bool {
+        self.stopped
+            || self
+                .issue_until
+                .is_some_and(|end| std::time::Instant::now() >= end)
+    }
+
+    /// True only on entry to drain mode. This is when multiplexed workers
+    /// settle any rejections still awaiting a retry decision.
+    pub fn stop_issuing(&mut self) -> bool {
+        let entering = !self.stopped && self.drain;
+        self.stopped = true;
+        entering
+    }
+
+    pub fn draining(&self) -> bool {
+        self.stopped && self.drain
+    }
+
+    // Avoid scanning every connection while waiting for the last response.
+    pub fn done(&self, pace: &impl crate::rate::Pacer, started: u64, finished: u64) -> bool {
+        (self.budget.is_met(finished) && pace.arrivals_finished())
+            || (self.stopped && (!self.drain || started == finished))
+    }
+
+    pub fn wait_timeout(&self) -> Duration {
+        if !self.stopped
+            && let Some(end) = self.issue_until
+        {
+            return end
+                .saturating_duration_since(std::time::Instant::now())
+                .min(uring::WAIT_TIMEOUT);
+        }
+        uring::WAIT_TIMEOUT
     }
 }
 

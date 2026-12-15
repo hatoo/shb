@@ -274,7 +274,7 @@ fn a_returned_request_can_be_charged_by_a_pending_handshake_failure() {
 }
 
 #[test]
-fn duration_stop_keeps_pending_handshake_errors_without_reconnecting() {
+fn duration_stop_skips_unassigned_handshake_errors_without_reconnecting() {
     let mut fixture = Fixture::new();
     let mut stats = Stats::default();
     let mut started = 7;
@@ -284,7 +284,7 @@ fn duration_stop_keeps_pending_handshake_errors_without_reconnecting() {
     fixture.close(&mut stats, &mut started, budget, true);
     fixture.complete_send();
     fixture.close(&mut stats, &mut started, budget, true);
-    assert_eq!((started, stats.errors, stats.connect_errors), (8, 1, 1));
+    assert_eq!((started, stats.errors, stats.connect_errors), (7, 0, 0));
     assert_eq!(fixture.conn.fd, -1);
     assert_samples(&stats, 0);
 }

@@ -169,7 +169,7 @@ fn check(tls: bool, ping: bool) {
         crate::http2::Timeouts {
             connect: WAIT,
             request: Some(WAIT),
-            drain: None,
+            drain: false,
         },
         1,
     );
