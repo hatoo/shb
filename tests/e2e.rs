@@ -722,11 +722,31 @@ fn h2_get() {
 }
 
 #[test]
+fn h2_dynamic_table_requires_http2() {
+    let stderr = shb_fail(&["--h2-dynamic-table", "http://127.0.0.1:9/"]);
+    assert!(stderr.contains("--http2"), "{stderr}");
+}
+
+#[test]
 fn h2_method_is_sent_to_the_server() {
     let (v4, _) = server_addrs();
     let url = format!("http://{v4}/");
     let report = shb_json(&[
         "--http2", "-m", "POST", "-n", "30", "-c", "2", "-t", "1", &url,
+    ]);
+    assert_all_ok(&report, 30, "201");
+    let report = shb_json(&[
+        "--http2",
+        "--h2-dynamic-table",
+        "-m",
+        "POST",
+        "-n",
+        "30",
+        "-c",
+        "2",
+        "-t",
+        "1",
+        &url,
     ]);
     assert_all_ok(&report, 30, "201");
 }

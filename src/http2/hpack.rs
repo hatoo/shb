@@ -8,10 +8,9 @@
 //! size it expects the encoder to say it has shrunk to fit, and
 //! [`size_update_bytes`] is that one statement.
 //!
-//! Responses go the other way: the client advertises
-//! `SETTINGS_HEADER_TABLE_SIZE = 0`, which forbids the peer's encoder from
-//! indexing, so decoding needs no dynamic table either. [`decode_response`]
-//! reads the first `:status` and skips the remainder of the block.
+//! By default, read only the first response status. With dynamic indexing
+//! enabled, track only the position and status of dynamic entries.
+//! Every incremental literal advances the table, even after the first status.
 
 use anyhow::{Result, bail};
 
@@ -272,67 +271,189 @@ pub struct ResponseHeaders {
     pub malformed: bool,
 }
 
-/// A leading indexed :status is the entire result of decode_response.
+const TABLE_SIZE: u32 = 4096;
+const FIRST_DYNAMIC: u32 = 62;
+// RFC 7541 §4.1 charges at least 32 bytes per entry. Eviction only
+// removes the oldest entries, leaving all surviving relative indices intact.
+const SLOTS: usize = TABLE_SIZE as usize / 32;
+const OTHER: u16 = u16::MAX;
+const BAD_STATUS: u16 = u16::MAX - 1;
+
+struct DynamicTable {
+    entries: [u16; SLOTS],
+    head: usize,
+    len: usize,
+    limit: usize,
+}
+
+impl DynamicTable {
+    pub fn new() -> Self {
+        Self {
+            entries: [OTHER; SLOTS],
+            head: 0,
+            len: 0,
+            limit: SLOTS,
+        }
+    }
+
+    fn lookup(table: Option<&Self>, index: u32) -> Result<u16> {
+        match index {
+            0 => bail!("invalid HPACK index"),
+            STATUS_INDEX_LO..=STATUS_INDEX_HI => {
+                Ok(STATUS_BY_INDEX[(index - STATUS_INDEX_LO) as usize])
+            }
+            1..=61 => Ok(OTHER),
+            _ => {
+                let offset = (index - FIRST_DYNAMIC) as usize;
+                let Some(table) = table else {
+                    bail!("HPACK dynamic table disabled");
+                };
+                if offset >= table.len {
+                    bail!("unknown HPACK dynamic index");
+                }
+                Ok(table.entries[(table.head + offset) % SLOTS])
+            }
+        }
+    }
+}
+
+pub(super) struct ResponseDecoder {
+    dynamic: Option<Box<DynamicTable>>,
+    // Only blocks independent of the dynamic table may bypass parsing.
+    cached: Option<(Vec<u8>, ResponseHeaders)>,
+}
+
+impl ResponseDecoder {
+    pub fn new(dynamic: bool) -> Self {
+        Self {
+            dynamic: dynamic.then(|| Box::new(DynamicTable::new())),
+            cached: None,
+        }
+    }
+
+    pub fn table_size(&self) -> u32 {
+        if self.dynamic.is_some() {
+            TABLE_SIZE
+        } else {
+            0
+        }
+    }
+
+    #[inline]
+    pub fn leading_status(&self, block: &[u8]) -> Option<u16> {
+        if self.dynamic.is_some() {
+            return None;
+        }
+        leading_status(block)
+    }
+
+    #[inline]
+    pub fn decode(&mut self, block: &[u8]) -> Result<ResponseHeaders> {
+        if let Some(status) = self.leading_status(block) {
+            return Ok(ResponseHeaders {
+                status: Some(status),
+                malformed: false,
+            });
+        }
+        self.decode_cached(block)
+    }
+
+    pub fn decode_cached(&mut self, block: &[u8]) -> Result<ResponseHeaders> {
+        if let Some((bytes, headers)) = &self.cached
+            && bytes == block
+        {
+            return Ok(*headers);
+        }
+        self.scan(block)
+    }
+
+    fn scan(&mut self, block: &[u8]) -> Result<ResponseHeaders> {
+        const CACHE_LIMIT: usize = 128;
+        let mut cacheable = block.len() <= CACHE_LIMIT;
+        let mut table = self.dynamic.as_deref_mut();
+        let mut pos = 0;
+        let mut first_status = OTHER;
+        while pos < block.len() {
+            let first = block[pos];
+            let field = if first & 0x80 != 0 {
+                let index = decode_int(block, &mut pos, 7)?;
+                cacheable &= index < FIRST_DYNAMIC;
+                DynamicTable::lookup(table.as_deref(), index)?
+            } else if first & 0xe0 == 0x20 {
+                let size = decode_int(block, &mut pos, 5)?;
+                let Some(table) = table.as_deref_mut() else {
+                    continue;
+                };
+                if size > TABLE_SIZE {
+                    bail!("HPACK table size exceeds advertised limit");
+                }
+                table.limit = size as usize / 32;
+                table.len = table.len.min(table.limit);
+                cacheable = false;
+                continue;
+            } else {
+                let insert = first & 0x40 != 0;
+                let index = decode_int(block, &mut pos, if insert { 6 } else { 4 })?;
+                cacheable &= !insert && index < FIRST_DYNAMIC;
+                let named_status = if index == 0 {
+                    let (name, huffman) = read_str(block, &mut pos)?;
+                    if huffman {
+                        name == b"\xb8\x84\x8d\x36\xa3"
+                    } else {
+                        name == b":status"
+                    }
+                } else {
+                    DynamicTable::lookup(table.as_deref(), index)? != OTHER
+                };
+                let (value, huffman) = read_str(block, &mut pos)?;
+                let field = if named_status {
+                    crate::status::status_value(value, huffman).unwrap_or(BAD_STATUS)
+                } else {
+                    OTHER
+                };
+                if insert && let Some(table) = table.as_deref_mut() {
+                    // Track an upper bound on live entries. A conforming peer
+                    // never references entries evicted by their byte size.
+                    table.head = (table.head + SLOTS - 1) % SLOTS;
+                    table.entries[table.head] = field;
+                    table.len = (table.len + 1).min(table.limit);
+                }
+                field
+            };
+            if first_status == OTHER {
+                first_status = field;
+                if field != OTHER && table.is_none() {
+                    break;
+                }
+            }
+        }
+        let headers = ResponseHeaders {
+            status: (first_status < BAD_STATUS).then_some(first_status),
+            malformed: first_status == BAD_STATUS,
+        };
+        if cacheable && !headers.malformed {
+            let (bytes, cached) = self
+                .cached
+                .get_or_insert_with(|| (Vec::with_capacity(CACHE_LIMIT), headers));
+            bytes.clear();
+            bytes.extend_from_slice(block);
+            *cached = headers;
+        }
+        Ok(headers)
+    }
+}
+
+/// A leading indexed :status is sufficient when dynamic indexing is disabled.
 /// Only a single-byte indexed field can refer to these static entries.
 #[inline]
-pub(super) fn leading_status(block: &[u8]) -> Option<u16> {
+fn leading_status(block: &[u8]) -> Option<u16> {
     let slot = block.first()?.wrapping_sub(0x80 | STATUS_INDEX_LO as u8);
     STATUS_BY_INDEX.get(slot as usize).copied()
 }
 
-/// Read the first status and ignore the rest of the complete field block.
-/// The peer is told to use a zero-sized dynamic table.
+#[cfg(test)]
 pub fn decode_response(block: &[u8]) -> Result<ResponseHeaders> {
-    let mut pos = 0;
-    while pos < block.len() {
-        let first = block[pos];
-        if first & 0x80 != 0 {
-            let index = decode_int(block, &mut pos, 7)?;
-            if (STATUS_INDEX_LO..=STATUS_INDEX_HI).contains(&index) {
-                return Ok(ResponseHeaders {
-                    status: Some(STATUS_BY_INDEX[(index - STATUS_INDEX_LO) as usize]),
-                    malformed: false,
-                });
-            }
-            if index == 0 || index > 61 {
-                bail!("unsupported HPACK index");
-            }
-            continue;
-        }
-        let name_index = if first & 0x40 != 0 {
-            decode_int(block, &mut pos, 6)?
-        } else if first & 0x20 != 0 {
-            decode_int(block, &mut pos, 5)?;
-            continue;
-        } else {
-            decode_int(block, &mut pos, 4)?
-        };
-        let named_status = if name_index == 0 {
-            let (name, huffman) = read_str(block, &mut pos)?;
-            if huffman {
-                name == b"\xb8\x84\x8d\x36\xa3"
-            } else {
-                name == b":status"
-            }
-        } else {
-            if name_index > 61 {
-                bail!("HPACK dynamic table reference");
-            }
-            (STATUS_INDEX_LO..=STATUS_INDEX_HI).contains(&name_index)
-        };
-        let (value, huffman) = read_str(block, &mut pos)?;
-        if named_status {
-            let status = crate::status::status_value(value, huffman).ok();
-            return Ok(ResponseHeaders {
-                status,
-                malformed: status.is_none(),
-            });
-        }
-    }
-    Ok(ResponseHeaders {
-        status: None,
-        malformed: false,
-    })
+    ResponseDecoder::new(false).decode(block)
 }
 
 #[cfg(test)]
@@ -510,7 +631,7 @@ mod tests {
     }
 
     #[test]
-    fn compression_errors_after_status_are_skipped() {
+    fn only_dynamic_mode_requires_a_decodable_tail() {
         for prefix in [b"\x88".as_slice(), b"\x88\x0f\x0d\x01x"] {
             for tail in [
                 b"\xff".as_slice(),
@@ -521,9 +642,9 @@ mod tests {
             ] {
                 let mut block = prefix.to_vec();
                 block.extend_from_slice(tail);
-                assert_eq!(
-                    decode_response(&block).unwrap().status,
-                    Some(200),
+                assert_eq!(decode_response(&block).unwrap().status, Some(200));
+                assert!(
+                    ResponseDecoder::new(true).decode(&block).is_err(),
                     "{block:?}"
                 );
             }
@@ -835,8 +956,58 @@ mod tests {
     }
 
     #[test]
-    fn dynamic_table_reference_is_rejected() {
-        // Index 62 is the first dynamic entry, which the peer must not use
+    fn dynamic_status_follows_insertions_and_indexed_names() {
+        let mut decoder = ResponseDecoder::new(true);
+        let mut status = |block: &[u8]| decoder.decode(block).unwrap().status;
+        assert_eq!(status(b"\x48\x03201"), Some(201));
+        assert_eq!(status(b"\xbe"), Some(201));
+        // Identical blocks insert two fields even after a leading 200.
+        for _ in 0..2 {
+            assert_eq!(status(b"\x88\x40\x01x\x01y"), Some(200));
+        }
+        assert_eq!(status(b"\xbe"), None);
+        assert_eq!(status(b"\xc0"), Some(201));
+        // Literal with incremental indexing and name index 64.
+        assert_eq!(status(b"\x7f\x01\x03302"), Some(302));
+        assert_eq!(status(b"\xbe"), Some(302));
+        assert_eq!(status(b"\x0f\x2f\x82\x64\x01"), Some(301));
+        assert_eq!(status(b"\xbf"), None);
+    }
+
+    #[test]
+    fn dynamic_status_wraps_and_resets_on_zero_size() {
+        let mut decoder = ResponseDecoder::new(true);
+        for i in 0..3 * SLOTS {
+            let code = 200 + (i % 100) as u16;
+            let block = format!("H\x03{code}");
+            assert_eq!(decoder.decode(block.as_bytes()).unwrap().status, Some(code));
+            assert_eq!(decoder.decode(&[0xbe]).unwrap().status, Some(code));
+            if i >= 65 {
+                // 127 = first dynamic index + 65, encoded as an extended integer.
+                assert_eq!(
+                    decoder.decode(&[0xff, 0]).unwrap().status,
+                    Some(200 + ((i - 65) % 100) as u16)
+                );
+            }
+        }
+        decoder.decode(&[0x20, 0x3f, 0xe1, 0x1f, 0x88]).unwrap();
+        assert!(decoder.decode(&[0xbe]).is_err());
+        assert!(decoder.decode(&[0x3f, 0xe2, 0x1f]).is_err());
+        assert!(decoder.decode(&[0xff, 0xff, 0x7f]).is_err());
+    }
+
+    #[test]
+    fn malformed_indexed_status_preserves_the_name() {
+        let mut decoder = ResponseDecoder::new(true);
+        assert!(decoder.decode(b"\x48\x03bad").unwrap().malformed);
+        assert!(decoder.decode(&[0xbe]).unwrap().malformed);
+        assert_eq!(decoder.decode(b"\x7e\x03503").unwrap().status, Some(503));
+        assert_eq!(decoder.decode(&[0xbe]).unwrap().status, Some(503));
+    }
+
+    #[test]
+    fn empty_dynamic_table_reference_is_rejected() {
+        // Index 62 is unavailable until the first insertion.
         assert!(find_status(&[0xbe]).is_err());
     }
 

@@ -152,12 +152,17 @@ can therefore count as successful. Resets and truncated frames remain errors.
 | `--timeout` | off | Give up on a response after this long; the request counts as an error and its connection is replaced. On HTTP/2 the same goes for a connection that has carried nothing for this long while requests are still owed |
 | `--disable-keepalive` | off | Reconnect for every request (HTTP/1.1 only) |
 | `--http2` | off | Use HTTP/2 |
+| `--h2-dynamic-table` | off | Allow a 4096-byte HPACK dynamic table for HTTP/2 responses (requires `--http2`) |
 | `--http3` | off | Use HTTP/3 (requires an `https://` URL) |
 | `-j, --json` | off | Print the report as JSON |
 | `-V, --version` | | Print the crate version and exit (no URL required) |
 
 On `http://` URLs `--http2` uses prior knowledge (no `Upgrade` dance); on
 `https://` the protocol is negotiated with ALPN.
+
+Use `shb --http2 --h2-dynamic-table https://example.com/` to let the server
+compress repeated response headers across streams. This can reduce traffic
+at the cost of extra decoding work on the client.
 
 By default, `-z` stops at its deadline on HTTP/1.1, HTTP/2 and HTTP/3,
 including runs with `--rate`. Unfinished requests contribute no successes,
@@ -274,6 +279,9 @@ Options:
 
       --http2
           Use HTTP/2 (prior knowledge on http://, ALPN "h2" on https://)
+
+      --h2-dynamic-table
+          Allow a 4096-byte HPACK dynamic table for HTTP/2 responses
 
       --http3
           Use HTTP/3 over QUIC (https:// URLs only)
@@ -845,10 +853,12 @@ cheap:
 - **HTTP/2 requests are one pre-encoded HPACK block**, built once at start-up
   out of static-table indices and literals *without* indexing, so it never
   touches a dynamic table and the same bytes are memcpy'd for every stream on
-  every connection. The client also advertises `SETTINGS_HEADER_TABLE_SIZE: 0`,
-  which stops the peer indexing too — response decoding then needs no dynamic
-  table, and only `:status` is decoded while every other field is measured and
-  stepped over.
+  every connection. By default, shb advertises `SETTINGS_HEADER_TABLE_SIZE: 0`
+  and can stop decoding a response as soon as it finds `:status`.
+  With `--h2-dynamic-table`, shb advertises 4096 bytes and scans the full
+  block for insertions. A 128-slot ring tracks status codes and the positions
+  of other fields. This assumes the server never references entries evicted
+  by the HPACK byte limit.
 - **HTTP/2 streams keep individual start times.** When one socket read
   completes several responses, shb reads the clock at the first successful
   completion and uses that end time for all successes in the receive. This

@@ -661,6 +661,7 @@ pub fn run_worker(
         busy_poll,
         timeouts,
         parallel,
+        false,
         Unlimited,
     )
 }
@@ -678,6 +679,7 @@ pub fn run_worker_paced<P: Pacer>(
     busy_poll: bool,
     timeouts: Timeouts,
     parallel: usize,
+    dynamic_table: bool,
     pace: P,
 ) -> Result<Stats> {
     if let Some(setup) = tls_setup {
@@ -690,6 +692,7 @@ pub fn run_worker_paced<P: Pacer>(
             busy_poll,
             timeouts,
             parallel,
+            dynamic_table,
             pace,
         )
     } else {
@@ -702,6 +705,7 @@ pub fn run_worker_paced<P: Pacer>(
             busy_poll,
             timeouts,
             parallel,
+            dynamic_table,
             pace,
         )
     }
@@ -718,6 +722,7 @@ fn run_worker_with_transport<P: Pacer, T: Transport>(
     busy_poll: bool,
     timeouts: Timeouts,
     parallel: usize,
+    dynamic_table: bool,
     pace: P,
 ) -> Result<Stats> {
     match pace.budget(budget) {
@@ -730,6 +735,7 @@ fn run_worker_with_transport<P: Pacer, T: Transport>(
             busy_poll,
             timeouts,
             parallel,
+            dynamic_table,
             pace,
         ),
         Budget::Duration(d) => run_worker_with_budget::<P, _, T>(
@@ -741,6 +747,7 @@ fn run_worker_with_transport<P: Pacer, T: Transport>(
             busy_poll,
             timeouts,
             parallel,
+            dynamic_table,
             pace,
         ),
     }
@@ -759,6 +766,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
     busy_poll: bool,
     timeouts: Timeouts,
     parallel: usize,
+    dynamic_table: bool,
     mut pace: P,
 ) -> Result<Stats> {
     if connections == 0 || budget.is_empty() {
@@ -1050,7 +1058,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
                         // neither goes until the handshake is done and the
                         // server has agreed to h2; this flush carries the
                         // ClientHello.
-                        let mut h2 = Connection::new();
+                        let mut h2 = Connection::with_dynamic_table(dynamic_table);
                         h2.set_status_events(P::TRACE);
                         if target.method == "HEAD" {
                             h2.set_head_request();

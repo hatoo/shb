@@ -147,9 +147,7 @@ pub struct Connection {
     pending: Vec<u8>,
     /// Header block fragments of a HEADERS still awaiting END_HEADERS
     header_block: Vec<u8>,
-    /// Last small, successfully decoded response block. Our HPACK decoder
-    /// has no dynamic table, so identical bytes produce the same metadata.
-    decoded_headers: Option<(Vec<u8>, hpack::ResponseHeaders)>,
+    decoder: hpack::ResponseDecoder,
     /// Stream awaiting CONTINUATION, or zero when no field block is pending.
     /// The first fragment may be empty, so the buffer length is not its state.
     header_stream: u32,
@@ -215,13 +213,18 @@ impl Connection {
         );
     }
 
+    #[cfg(test)]
     pub fn new() -> Self {
+        Self::with_dynamic_table(false)
+    }
+
+    pub(super) fn with_dynamic_table(enabled: bool) -> Self {
         Connection {
             out: Vec::with_capacity(4096),
             spare: Vec::new(),
             pending: Vec::new(),
             header_block: Vec::new(),
-            decoded_headers: None,
+            decoder: hpack::ResponseDecoder::new(enabled),
             header_stream: 0,
             header_end_stream: false,
             next_id: 1,
@@ -265,10 +268,8 @@ impl Connection {
     pub fn initiate(&mut self) {
         let peer_drew = std::mem::take(&mut self.out);
         self.out.extend_from_slice(PREFACE);
-        // HEADER_TABLE_SIZE 0 forbids the peer's encoder from indexing, which
-        // is what lets the response decoder stay stateless
         let settings: [(u16, u32); 3] = [
-            (SETTINGS_HEADER_TABLE_SIZE, 0),
+            (SETTINGS_HEADER_TABLE_SIZE, self.decoder.table_size()),
             (SETTINGS_ENABLE_PUSH, 0),
             (SETTINGS_INITIAL_WINDOW_SIZE, MAX_WINDOW),
         ];
@@ -646,15 +647,19 @@ impl Connection {
             return Ok(None);
         }
         // All seven indexed HPACK statuses are valid final responses.
-        let status = if let Some(status) = hpack::leading_status(block) {
+        let status = if let Some(status) = self.decoder.leading_status(block) {
             status
         } else {
+            let headers = self.decoder.decode_cached(block)?;
             let hpack::ResponseHeaders {
                 status: Some(status @ 200..=599),
                 malformed: false,
-            } = self.decode_cached_headers(block)?
+            } = headers
             else {
-                return Ok(None);
+                // HPACK inserts must be applied exactly once. Consume HEADERS
+                // here and let the main loop process DATA on its own.
+                self.apply_headers(stream, false, headers, events);
+                return Ok(Some(0));
             };
             status
         };
@@ -781,9 +786,20 @@ impl Connection {
         if block.len() > MAX_HEADER_BLOCK {
             bail!("oversized HTTP/2 field block");
         }
-        let headers = self.decode_headers(block)?;
+        let headers = self.decoder.decode(block)?;
+        self.apply_headers(stream, end_stream, headers, events);
+        Ok(())
+    }
+
+    fn apply_headers(
+        &mut self,
+        stream: u32,
+        end_stream: bool,
+        headers: hpack::ResponseHeaders,
+        events: &mut impl EventSink,
+    ) {
         let Some(s) = self.open.get_mut(stream as u64) else {
-            return Ok(());
+            return;
         };
         let valid = !headers.malformed
             && match (s.status, headers.status) {
@@ -808,40 +824,6 @@ impl Connection {
         } else if end_stream {
             self.complete_response(stream, 0, events);
         }
-        Ok(())
-    }
-
-    #[inline]
-    fn decode_headers(&mut self, block: &[u8]) -> Result<hpack::ResponseHeaders> {
-        if let Some(status) = hpack::leading_status(block) {
-            return Ok(hpack::ResponseHeaders {
-                status: Some(status),
-                malformed: false,
-            });
-        }
-        self.decode_cached_headers(block)
-    }
-
-    fn decode_cached_headers(&mut self, block: &[u8]) -> Result<hpack::ResponseHeaders> {
-        const CACHE_LIMIT: usize = 128;
-        if block.len() > CACHE_LIMIT {
-            return hpack::decode_response(block);
-        }
-        if let Some((bytes, headers)) = &self.decoded_headers
-            && bytes == block
-        {
-            return Ok(*headers);
-        }
-        let headers = hpack::decode_response(block)?;
-        if !headers.malformed {
-            let (bytes, cached) = self
-                .decoded_headers
-                .get_or_insert_with(|| (Vec::with_capacity(CACHE_LIMIT), headers));
-            bytes.clear();
-            bytes.extend_from_slice(block);
-            *cached = headers;
-        }
-        Ok(headers)
     }
 
     fn carry_headers(&mut self, fragment: &[u8]) -> Result<()> {
@@ -1184,7 +1166,7 @@ mod tests {
         c.initiate();
         let out = c.take_output().unwrap();
         assert!(out.starts_with(PREFACE));
-        // SETTINGS frame follows, and it turns the peer's dynamic table off
+        // The default mode disables the peer’s dynamic table.
         let settings = &out[PREFACE.len()..];
         assert_eq!(settings[3], SETTINGS);
         assert_eq!(&settings[9..15], &[0, 1, 0, 0, 0, 0]);
@@ -1358,6 +1340,62 @@ mod tests {
             _ => panic!("expected a status"),
         }
         assert!(matches!(events[1], Event::End { stream_id, .. } if stream_id == id));
+    }
+
+    #[test]
+    fn dynamic_status_survives_continuations_and_paired_data_fallback() {
+        let mut wire = frame(HEADERS, FLAG_END_STREAM, 1, b"\x48\x03");
+        wire.extend(frame(CONTINUATION, FLAG_END_HEADERS, 1, b"201"));
+        // A non-final status followed by DATA fails this stream. Its
+        // insertion shifts the earlier 201 by exactly one position.
+        wire.extend(frame(HEADERS, FLAG_END_HEADERS, 3, b"\x48\x03103"));
+        wire.extend(frame(DATA, FLAG_END_STREAM, 3, b""));
+        wire.extend(frame(HEADERS, FLAG_END_HEADERS, 5, b"\xbf"));
+        wire.extend(frame(DATA, FLAG_END_STREAM, 5, b"ok"));
+        for cut in 0..=wire.len() {
+            let mut c = Connection::with_dynamic_table(true);
+            c.initiate();
+            let preface = c.take_output().unwrap();
+            assert_eq!(
+                &preface[PREFACE.len() + 9..PREFACE.len() + 15],
+                &[0, 1, 0, 0, 16, 0]
+            );
+            c.feed(&frame(SETTINGS, 0, 0, &[]), &mut Vec::new())
+                .unwrap();
+            for id in [1, 3, 5] {
+                assert_eq!(c.start_stream(&[0x82], b""), Some(id));
+            }
+            let mut events = Vec::new();
+            c.feed(&wire[..cut], &mut events).unwrap();
+            c.feed(&wire[cut..], &mut events).unwrap();
+            assert!(
+                matches!(
+                    events.as_slice(),
+                    [
+                        Event::Status {
+                            stream_id: 1,
+                            status: 201
+                        },
+                        Event::End {
+                            stream_id: 1,
+                            status: 201,
+                            ..
+                        },
+                        Event::Reset { stream_id: 3 },
+                        Event::Status {
+                            stream_id: 5,
+                            status: 201
+                        },
+                        Event::End {
+                            stream_id: 5,
+                            status: 201,
+                            ..
+                        },
+                    ]
+                ),
+                "cut {cut}: {events:?}"
+            );
+        }
     }
 
     #[test]
