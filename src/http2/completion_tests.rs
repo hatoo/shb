@@ -260,31 +260,6 @@ fn paced_completions_discard_only_failed_streams() {
 }
 
 #[test]
-fn unlimited_completions_in_one_receive_share_an_end_time() {
-    let mut conn = Conn::<Plaintext>::new();
-    let mut stats = Stats::default();
-    let mut started = 2;
-    let start = Instant::now();
-    let events = [1, 3].map(|stream_id| Event::End {
-        stream_id,
-        status: 200,
-        start,
-    });
-    process_events_paced(
-        &mut conn,
-        &events,
-        &mut stats,
-        &mut started,
-        true,
-        &mut Unlimited,
-        0,
-    );
-    let samples: Vec<_> = stats.latencies_ns.iter().collect();
-    assert_eq!(samples.len(), 2);
-    assert_eq!(samples[0], samples[1]);
-}
-
-#[test]
 fn completion_schedules_preserve_notices_accounting_and_samples_at_every_cut() {
     use Notice::*;
     let ok = || frame(1, 5, 1, &[0x88], &[Status(1, 200), End(1)]);
@@ -439,4 +414,50 @@ fn frame_completion_preserves_parallel_streams_refunds_and_latency_at_every_cut(
         }
         run_schedule(frames, &(0..=len).collect::<Vec<_>>());
     }
+}
+
+#[test]
+fn direct_completions_share_a_timestamp_and_survive_a_later_parse_error() {
+    let mut h2 = Connection::new();
+    h2.initiate();
+    h2.set_status_events(false);
+    let mut events = Vec::new();
+    h2.feed(&frame(4, 0, 0, &[], &[]).bytes, &mut events)
+        .unwrap();
+    let start = Instant::now();
+    for id in [1, 3, 5] {
+        assert_eq!(h2.start_stream(&[0x82], b""), Some(id));
+        h2.mark_start(start);
+    }
+    let mut stats = Stats::default();
+    let mut direct = Direct {
+        stats: &mut stats,
+        events: &mut events,
+        end: None,
+    };
+    // A paired response, a refused stream, then headers with END_STREAM.
+    let wire = [
+        frame(1, 4, 1, &[0x88], &[]).bytes,
+        frame(0, 1, 1, b"body", &[]).bytes,
+        frame(3, 0, 3, &7u32.to_be_bytes(), &[]).bytes,
+    ]
+    .concat();
+    h2.feed(&wire, &mut direct).unwrap();
+    let first = direct.end.unwrap();
+    let tail = [
+        frame(1, 5, 5, &[0x8d], &[]).bytes,
+        frame(6, 0, 0, &[], &[]).bytes,
+    ]
+    .concat();
+    // TLS can deliver several plaintext slices from a single receive.
+    assert!(h2.feed(&tail, &mut direct).is_err());
+    assert!(direct.end == Some(first));
+    assert_eq!(events, [Event::Unprocessed { stream_id: 3 }]);
+    assert_eq!(stats.completed, 2);
+    assert_eq!((stats.status_counts[200], stats.status_counts[404]), (1, 1));
+    let elapsed = first.duration_since(start).as_nanos() as u64;
+    assert_eq!(
+        stats.latencies_ns.iter().copied().collect::<Vec<_>>(),
+        [elapsed; 2]
+    );
 }

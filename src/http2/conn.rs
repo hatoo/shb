@@ -96,6 +96,27 @@ pub enum Event {
     Goaway,
 }
 
+/// Report successful responses separately so workers that only need
+/// aggregate statistics can skip constructing and queuing Event::End.
+pub trait EventSink {
+    fn push(&mut self, event: Event);
+    fn end(&mut self, stream_id: u32, status: u16, start: Instant);
+}
+
+impl EventSink for Vec<Event> {
+    fn push(&mut self, event: Event) {
+        Vec::push(self, event);
+    }
+
+    fn end(&mut self, stream_id: u32, status: u16, start: Instant) {
+        self.push(Event::End {
+            stream_id,
+            status,
+            start,
+        });
+    }
+}
+
 /// A stream we have opened and not yet finished
 pub(super) struct OpenStream {
     pub(super) start: Instant,
@@ -481,8 +502,8 @@ impl Connection {
         self.out.extend_from_slice(&increment.to_be_bytes());
     }
 
-    /// Consume received bytes, appending what happened to `events`
-    pub fn feed(&mut self, mut data: &[u8], events: &mut Vec<Event>) -> Result<()> {
+    /// Parse received bytes and report each event to the sink.
+    pub fn feed(&mut self, mut data: &[u8], events: &mut impl EventSink) -> Result<()> {
         if !self.pending.is_empty() {
             let mut buf = std::mem::take(&mut self.pending);
             let n = FRAME_HEADER_LEN.saturating_sub(buf.len()).min(data.len());
@@ -513,7 +534,7 @@ impl Connection {
 
     /// Read as many whole frames from `buf` as possible, returning how many
     /// bytes were consumed
-    fn run(&mut self, buf: &[u8], events: &mut Vec<Event>) -> Result<usize> {
+    fn run(&mut self, buf: &[u8], events: &mut impl EventSink) -> Result<usize> {
         // What a server that does not speak HTTP/2 sends back to the preface
         // is an HTTP/1.1 status line, and read as a frame that is 4.7 MB of
         // type 0x54 that never finishes arriving: python -m http.server
@@ -610,7 +631,7 @@ impl Connection {
         stream: u32,
         block: &[u8],
         next: &[u8],
-        events: &mut Vec<Event>,
+        events: &mut impl EventSink,
     ) -> Result<Option<usize>> {
         let Some(h) = next.first_chunk::<FRAME_HEADER_LEN>() else {
             return Ok(None);
@@ -657,11 +678,7 @@ impl Connection {
             if len != 0 && (no_body || matches!(status, 204 | 304)) {
                 self.response_error(stream, events);
             } else {
-                events.push(Event::End {
-                    stream_id: stream,
-                    status,
-                    start,
-                });
+                events.end(stream, status, start);
             }
         } else {
             self.consume_data(len);
@@ -674,7 +691,7 @@ impl Connection {
         stream: u32,
         flags: u8,
         payload: &[u8],
-        events: &mut Vec<Event>,
+        events: &mut impl EventSink,
     ) -> Result<()> {
         if stream == 0 {
             bail!("DATA on stream zero");
@@ -704,7 +721,7 @@ impl Connection {
         stream: u32,
         flags: u8,
         payload: &[u8],
-        events: &mut Vec<Event>,
+        events: &mut impl EventSink,
     ) -> Result<()> {
         // Zero is reserved for connection controls (RFC 9113 Section 6.2),
         // and represents no pending field block in header_stream.
@@ -736,7 +753,7 @@ impl Connection {
         stream: u32,
         flags: u8,
         payload: &[u8],
-        events: &mut Vec<Event>,
+        events: &mut impl EventSink,
     ) -> Result<()> {
         if self.header_stream == 0 || stream != self.header_stream {
             bail!("unexpected CONTINUATION");
@@ -759,7 +776,7 @@ impl Connection {
         stream: u32,
         end_stream: bool,
         block: &[u8],
-        events: &mut Vec<Event>,
+        events: &mut impl EventSink,
     ) -> Result<()> {
         if block.len() > MAX_HEADER_BLOCK {
             bail!("oversized HTTP/2 field block");
@@ -835,13 +852,13 @@ impl Connection {
         Ok(())
     }
 
-    fn reject_response(&mut self, stream: u32, events: &mut Vec<Event>) {
+    fn reject_response(&mut self, stream: u32, events: &mut impl EventSink) {
         if self.finish_stream(stream) {
             self.response_error(stream, events);
         }
     }
 
-    fn response_error(&mut self, stream: u32, events: &mut Vec<Event>) {
+    fn response_error(&mut self, stream: u32, events: &mut impl EventSink) {
         // RFC 9113 Section 8.1.1: malformed messages are stream errors, so
         // valid parallel responses can still finish on this connection.
         self.frame_header(4, RST_STREAM, 0, stream);
@@ -850,18 +867,14 @@ impl Connection {
     }
 
     // Validate the final DATA while retiring the slot. HEADERS carry no body bytes.
-    fn complete_response(&mut self, stream: u32, last: usize, events: &mut Vec<Event>) {
+    fn complete_response(&mut self, stream: u32, last: usize, events: &mut impl EventSink) {
         let Some((status, start)) = self.open.remove_response(stream, |s| {
             (if s.accepts_data(last) { s.status } else { 0 }, s.start)
         }) else {
             return;
         };
         if status != 0 {
-            events.push(Event::End {
-                stream_id: stream,
-                status,
-                start,
-            });
+            events.end(stream, status, start);
         } else {
             self.response_error(stream, events);
         }
@@ -970,7 +983,7 @@ impl Connection {
         &mut self,
         stream: u32,
         payload: &[u8],
-        events: &mut Vec<Event>,
+        events: &mut impl EventSink,
     ) -> Result<()> {
         if payload.len() != 4 {
             bail!("malformed RST_STREAM");
@@ -993,7 +1006,7 @@ impl Connection {
     /// here as unprocessed rather than left to be failed when the peer
     /// closes; the ones at or below the line are answered in the ordinary
     /// way, and the connection is replaced once they have been.
-    fn on_goaway(&mut self, payload: &[u8], events: &mut Vec<Event>) -> Result<()> {
+    fn on_goaway(&mut self, payload: &[u8], events: &mut impl EventSink) -> Result<()> {
         if payload.len() < 8 {
             bail!("malformed GOAWAY");
         }

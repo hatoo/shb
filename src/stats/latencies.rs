@@ -28,6 +28,7 @@ impl LatencySamples {
         self.current.reserve_exact(samples.min(CHUNK_SAMPLES));
     }
 
+    #[inline(always)]
     pub fn push(&mut self, sample: u64) {
         if self.current.len() == self.current.capacity() {
             self.next_chunk();
