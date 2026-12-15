@@ -14,7 +14,7 @@ pub(super) trait Transport: Default {
         h2: &mut Connection,
         bytes: &[u8],
         scratch: &mut Self::Scratch,
-        events: &mut Vec<Event>,
+        events: &mut impl conn::EventSink,
     ) -> Result<FeedStatus>;
     // Called only after the previous Send has released out.
     fn prepare_output(&mut self, h2: &mut Connection, out: &mut Vec<u8>) -> Result<bool>;
@@ -47,7 +47,7 @@ impl Transport for Plaintext {
         h2: &mut Connection,
         bytes: &[u8],
         _: &mut Self::Scratch,
-        events: &mut Vec<Event>,
+        events: &mut impl conn::EventSink,
     ) -> Result<FeedStatus> {
         h2.feed(bytes, events)?;
         Ok(FeedStatus::Continue)
@@ -97,7 +97,7 @@ impl Transport for Tls {
         h2: &mut Connection,
         bytes: &[u8],
         scratch: &mut Self::Scratch,
-        events: &mut Vec<Event>,
+        events: &mut impl conn::EventSink,
     ) -> Result<FeedStatus> {
         let tls = self.session.as_mut().expect("connected TLS session");
         let was_handshaking = tls.is_handshaking();

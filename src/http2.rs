@@ -453,6 +453,35 @@ fn drain_final_completions<T: Transport>(
     }
 }
 
+/// Unpaced, untraced receives need the status and latency of each success.
+/// Keep control events for the worker so it can settle retries after parsing.
+struct Direct<'a> {
+    stats: &'a mut Stats,
+    events: &'a mut Vec<Event>,
+    end: Option<Instant>,
+}
+
+impl conn::EventSink for Direct<'_> {
+    fn push(&mut self, event: Event) {
+        self.events.push(event);
+    }
+
+    #[inline(always)]
+    fn end(&mut self, _: u32, status: u16, start: Instant) {
+        // Share the first success timestamp across all plaintext slices in
+        // this receive. The explicit match keeps the cached path inline.
+        let end = match self.end {
+            Some(end) => end,
+            None => {
+                let end = Instant::now();
+                self.end = Some(end);
+                end
+            }
+        };
+        self.stats.record_success_at(status, start, end);
+    }
+}
+
 /// Adapt synthetic events to the worker path used after parsing a response.
 #[cfg(test)]
 fn process_events<T: Transport>(
@@ -511,12 +540,6 @@ fn process_events_paced<P: Pacer, T: Transport>(
     pace: &mut P,
     conn_idx: usize,
 ) {
-    if events.is_empty() {
-        return;
-    }
-    // Parsing is complete. Timestamp the batch before any event bookkeeping.
-    // Tracing and pacing still record each completion separately.
-    let batch_end = (!P::TRACE && !P::ENABLED).then(Instant::now);
     for event in events {
         match *event {
             Event::Status { stream_id, status } => {
@@ -529,12 +552,8 @@ fn process_events_paced<P: Pacer, T: Transport>(
                 status,
                 start,
             } => {
-                if let Some(end) = batch_end {
-                    stats.record_success_at(status, start, end);
-                } else {
-                    // record consumes the scheduled start and any active trace.
-                    pace.record(stats, status, start, conn_idx, stream_id as u64);
-                }
+                // Only pacing and tracing need the stream ID for successful responses.
+                pace.record(stats, status, start, conn_idx, stream_id as u64);
                 conn.answered += 1;
                 // The connection does answer, so what it gave back
                 // before this can go and be sent again.
@@ -1081,13 +1100,21 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
                         // In TLS mode decrypt into scratch and feed the
                         // plaintext; otherwise feed the socket bytes directly
                         events.clear();
-                        let fed = {
-                            let h2 = conn.h2.as_mut().context("recv without h2 connection")?;
+                        let before = stats.completed;
+                        let h2 = conn.h2.as_mut().context("recv without h2 connection")?;
+                        let bytes = buf_ring.data(bid, res as usize);
+                        let fed = if P::TRACE || P::ENABLED {
+                            conn.transport.feed(h2, bytes, &mut scratch, &mut events)
+                        } else {
                             conn.transport.feed(
                                 h2,
-                                buf_ring.data(bid, res as usize),
+                                bytes,
                                 &mut scratch,
-                                &mut events,
+                                &mut Direct {
+                                    stats: &mut stats,
+                                    events: &mut events,
+                                    end: None,
+                                },
                             )
                         };
                         if matches!(fed, Ok(FeedStatus::AlpnRejected)) {
@@ -1102,15 +1129,24 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
                         // events can refund attempts that can no longer run.
                         control.refresh(&mut conns, &mut stats);
                         let conn = &mut conns[conn_idx];
-                        process_events_paced(
-                            conn,
-                            &events,
-                            &mut stats,
-                            &mut started,
-                            !control.draining(),
-                            &mut pace,
-                            conn_idx,
-                        );
+                        // Even a failed feed may have completed earlier responses.
+                        // A single success releases all held retries, including
+                        // rejections from this batch, unless draining has begun.
+                        if !P::TRACE && !P::ENABLED && stats.completed != before {
+                            conn.answered += stats.completed - before;
+                            started -= std::mem::take(&mut conn.held);
+                        }
+                        if !events.is_empty() {
+                            process_events_paced(
+                                conn,
+                                &events,
+                                &mut stats,
+                                &mut started,
+                                !control.draining(),
+                                &mut pace,
+                                conn_idx,
+                            );
+                        }
                         match fed {
                             Err(e) => {
                                 let e = format!("{e:#}");

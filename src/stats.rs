@@ -103,6 +103,7 @@ impl Stats {
     }
 
     /// Record a completion timestamp supplied by tracing or the receive loop.
+    #[inline(always)]
     pub fn record_success_at(&mut self, status_code: u16, request_start: Instant, end: Instant) {
         self.completed += 1;
         self.status_counts[usize::from(status_code)] += 1;

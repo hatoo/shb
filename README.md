@@ -850,8 +850,9 @@ cheap:
   table, and only `:status` is decoded while every other field is measured and
   stepped over.
 - **HTTP/2 streams keep individual start times.** When one socket read
-  completes several responses, shb timestamps them together after parsing.
-  This keeps the time spent recording earlier samples out of later samples.
+  completes several responses, shb reads the clock at the first successful
+  completion and uses that end time for all successes in the receive. This
+  keeps the cost of recording earlier samples out of later samples.
   With `--rate` or `--request-trace`, shb timestamps each completion separately.
 - **HTTP/3 does the same for QPACK**: the request field section is encoded
   once from static-table references, and `QPACK_MAX_TABLE_CAPACITY: 0` stops
