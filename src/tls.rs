@@ -106,11 +106,11 @@ pub fn setup(host: &str, alpn: &[u8]) -> Result<TlsSetup> {
     })
 }
 
-/// Per-connection TLS session (Sans I/O)
+/// Per-connection TLS state. The worker owns the socket.
 ///
-/// Sits between the socket bytes (ciphertext) and the HTTP layer (plaintext):
-/// - socket recv -> [`feed`] -> [`read_plaintext`] -> HTTP decoder
-/// - HTTP bytes -> [`write_plaintext`] -> [`take_ciphertext`] -> socket send
+/// [`TlsSession::feed_into`] delivers decrypted bytes to the HTTP decoder.
+/// [`TlsSession::write_plaintext_and_take_ciphertext`] encrypts HTTP data.
+/// [`TlsSession::take_ciphertext_into`] also drains pending handshake output.
 pub struct TlsSession {
     conn: ClientConnection,
     /// Plaintext rustls would not take yet, offered again on every flush
@@ -132,17 +132,10 @@ impl TlsSession {
         })
     }
 
-    /// Feed ciphertext received from the socket and process it
+    /// Process received ciphertext and pass plaintext to `sink` via `scratch`.
     ///
-    /// Returns the number of decrypted plaintext bytes now available via
-    /// [`read_plaintext`](Self::read_plaintext).
-    /// Feed received ciphertext, handing the plaintext to `sink` as it appears
-    ///
-    /// rustls refuses more ciphertext once 16 KiB of decrypted plaintext is
-    /// waiting - one maximum-sized TLS record - and that limit is not
-    /// configurable. A server sending full-sized records therefore fills it
-    /// part-way through a single receive, so the plaintext has to be taken out
-    /// between reads rather than after the whole receive.
+    /// A receive can span several TLS records. Drain plaintext between reads
+    /// so rustls has room to process the next record.
     pub fn feed_into(
         &mut self,
         mut data: &[u8],

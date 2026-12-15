@@ -1,4 +1,4 @@
-//! A worker's nearest deadline. Keep an existing earlier timer: an occasional
+//! A paced worker's nearest deadline. Keep an existing earlier timer: an occasional
 //! early wakeup costs less than updating a kernel timer on every I/O batch.
 use super::*;
 use crate::clock::Instant;

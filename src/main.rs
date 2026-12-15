@@ -107,8 +107,7 @@ pub enum LatencyFrom {
 )]
 #[command(group = clap::ArgGroup::new("proto").args(["http2", "http3"]).multiple(false))]
 pub struct Args {
-    /// Target URL, e.g. http://127.0.0.1:8080/ or https://example.com/
-    /// (TLS trusts every certificate: this is a benchmarker)
+    /// HTTP or HTTPS target URL. TLS certificate verification is disabled.
     pub url: String,
 
     /// Number of concurrent connections
@@ -156,38 +155,25 @@ pub struct Args {
     #[arg(long, default_value = "5s", value_parser = humantime::parse_duration)]
     pub connect_timeout: Duration,
 
-    /// How long to wait for a response before giving up on it (e.g. 30s).
-    /// The request is counted as an error and its connection is replaced.
-    /// Off by default, so a run against a server that stops answering waits
-    /// rather than reporting
+    /// Response timeout (e.g. 30s), disabled by default. A timeout closes
+    /// the connection and counts outstanding requests on it as errors.
+    /// Without a timeout, a counted run can hang if the peer stops responding.
     #[arg(long, value_name = "DURATION", value_parser = humantime::parse_duration)]
     pub timeout: Option<Duration>,
 
-    /// How many completions a worker holds out for, or 0 to work it out
+    /// Target completions per wait, or 0 for automatic sizing
     ///
-    /// The other half of --batch-linger: the wait is when the kernel gives up
-    /// filling this, so a batch that fills at once never reaches it. Worked out
-    /// from the run otherwise - half of -p for HTTP/2, capped at 32, and a
-    /// quarter of the connections a worker has for HTTP/1.1 and HTTP/3, capped
-    /// at 8. Raising it is how HTTP/3 reaches --batch-linger at all, and is
-    /// also how to make it much slower: at one connection a worker, holding out
-    /// for 16 instead of 1 cost three quarters of the throughput.
+    /// HTTP/2 uses half of -p (1 to 32). HTTP/1.1 and HTTP/3 use a quarter
+    /// of the connections per worker (1 to 8). Kernels without min_wait_usec
+    /// support always wait for one completion.
     #[arg(long, value_name = "COMPLETIONS", default_value_t = 0, value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(0..=4096))]
     pub batch_size: usize,
 
-    /// How long a worker may wait collecting completions, in microseconds
+    /// Time to collect a partial batch, in microseconds
     ///
-    /// A floor on one pass of the event loop, so a run's throughput is at most
-    /// what it has in flight divided by this. The default suits a server that
-    /// is itself the bottleneck, where the wait fits inside the server's own
-    /// latency and costs nothing. Lower it when the server answers faster than
-    /// shb can ask - it buys throughput and truer latencies for a few percent
-    /// more CPU per request.
-    ///
-    /// Only bites where a worker holds out for more completions than arrive at
-    /// once, which is --batch-size: left to itself that is HTTP/2 at more than
-    /// a few streams, and nothing else. Setting the two together is what
-    /// reaches the rest.
+    /// A full batch can return immediately. After this interval, one completion
+    /// is enough to wake the worker. With none ready, the worker can keep waiting.
+    /// This setting has no effect when the batch size is one.
     #[arg(long, value_name = "MICROSECONDS", default_value_t = uring::DEFAULT_BATCH_LINGER, value_parser = clap::builder::RangedU64ValueParser::<u32>::new().range(1..=1_000_000))]
     pub batch_linger: u32,
 

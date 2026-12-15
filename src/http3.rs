@@ -6,9 +6,9 @@
 //! datagrams are moved with the same io_uring machinery as the TCP workers - a
 //! connected UDP socket and a multishot recvmsg. UDP GRO can carry several
 //! datagrams in one completion; ancillary metadata restores their boundaries
-//! before QUIC sees them. Where the kernel has UDP GSO, one `SendMsg` carries
-//! up to 64 packets of equal size and the kernel cuts them apart, and only
-//! without it does each datagram get its own `Send`.
+//! before QUIC sees them. With UDP GSO, `SendMsg` can carry up to 64
+//! datagrams within the payload limit. Only the last segment may be
+//! shorter. Single datagrams use `Send`.
 
 pub mod proto;
 pub mod qpack;
@@ -55,15 +55,15 @@ const UDP_SEGMENT: libc::c_int = 103;
 /// lengths take a variable few bytes off the top.
 const NEARLY_FULL: usize = crate::quic::conn::MAX_DATAGRAM - 64;
 
-/// Max segments per UDP GSO send (kernel limit is 64)
+/// Segment cap per UDP GSO send, also subject to `GSO_MAX_PAYLOAD`.
 const GSO_SEGMENTS: usize = 64;
 
 /// UDP_SEGMENT still limits the whole sendmsg to one maximum-size IP packet.
 /// Use the IPv4 payload ceiling (65535 minus IP/UDP headers) for both families.
 const GSO_MAX_PAYLOAD: usize = 65_507;
 
-/// One outgoing UDP send: either a single datagram (segment_size == 0) or a
-/// GSO batch of equally sized segments with a shorter tail
+/// Storage for a single datagram or a GSO batch with an optional shorter
+/// tail. An oversized final datagram needs a separate send from this buffer.
 #[derive(Default)]
 struct Datagram {
     buf: Vec<u8>,
@@ -291,15 +291,13 @@ struct Conn {
     /// Datagrams have been handed to the endpoint since the state machine was
     /// last driven
     pending: bool,
-    /// GOAWAY received, with the first stream id the server did not
-    /// process: no new streams on this connection, and requests on that
-    /// stream and above are sent again on the next one
+    /// GOAWAY stops new streams. The peer rejected streams at or above this
+    /// ID. The worker accounts for them according to the run's retry policy.
     goaway: Option<u64>,
     /// Outgoing datagrams; the front one is in flight while `sending`
     out_queue: VecDeque<Datagram>,
-    /// Buffers that have been sent and can be filled again. A datagram batch
-    /// is up to 64 segments, so building one from an empty Vec means growing
-    /// it back to seventy kilobytes every time.
+    /// Reuse completed send buffers across batches to avoid growing a fresh
+    /// vector for each GSO payload.
     spare: Vec<Vec<u8>>,
     /// Stream IDs and optional reset codes, in receive order. Delay accounting
     /// until all readable events, including GOAWAY, have been parsed.
@@ -309,8 +307,8 @@ struct Conn {
     sending: bool,
     /// Whether a multishot recv is active (cleared by a CQE without the MORE flag)
     recv_armed: bool,
-    /// Reconnect generation. Incremented on every close; CQEs from an old
-    /// generation are identified via user_data and ignored
+    /// Distinguishes late CQEs from work on the current socket. Retired sends
+    /// still need completion accounting and receives can own selected buffers.
     generation: u64,
     /// In-flight requests, up to the configured parallelism
     streams: H3Ring<InFlight>,
@@ -397,7 +395,7 @@ impl Conn {
         self.has_unsent = false;
         self.give_backs = GiveBacks::default();
         self.closing = None;
-        // Bump the generation so CQEs of operations on the old socket are ignored
+        // Keep late CQEs from changing the new socket's state.
         self.generation = (self.generation + 1) & uring::GENERATION_MASK;
     }
 
@@ -1225,8 +1223,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
     }
 
     let mut stop = false;
-    // stays: it is what found a probe being sent on every pass rather than
-    // once per timeout
+    // Limit diagnostic snapshots to one every two seconds when narrating.
     let mut last_dump = Instant::now();
     let mut pending = ReadySlots::new(connections);
     let mut changed = ReadySlots::new(connections);

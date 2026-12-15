@@ -1,10 +1,8 @@
 //! HTTP/3 framing over QUIC streams
 //!
-//! Enough of RFC 9114 to drive a benchmark: open the control and QPACK
-//! streams, put a request on a bidirectional stream, and read the response's
-//! `:status` back. Everything the client is allowed to ignore — push, extra
-//! settings, unknown frames, unknown unidirectional stream types — is skipped
-//! by length rather than modelled.
+//! Open control and QPACK streams and send each request on a bidirectional
+//! stream. Read GOAWAY on the peer's control stream and
+//! extract `:status` from response headers. Skip unknown frames by length.
 
 use anyhow::{Result, bail};
 

@@ -4,14 +4,15 @@ use std::sync::atomic::{AtomicU16, Ordering};
 use anyhow::{Context, Result, bail};
 use io_uring::types;
 
-/// Size of a single buffer in the provided buffer ring
+/// Default TCP receive buffer size. HTTP/3 sizes its buffers for UDP GRO.
 pub const RECV_BUF_SIZE: usize = 16 * 1024;
 
-/// Provided buffer ring for multishot recv
+/// Provided buffer ring for one-shot and multishot receives.
 ///
-/// On every receive the kernel takes a buffer from this ring, writes into it,
-/// and reports the buffer ID in the CQE flags. Return processed buffers with
-/// `recycle`. The kernel keeps referencing the ring area and the data buffers
+/// If the CQE flags identify a selected buffer, return it exactly once with
+/// `recycle`, even for a retired connection.
+///
+/// The kernel keeps referencing the ring area and the data buffers
 /// until the buffer group is unregistered (= the io_uring is dropped), so this
 /// struct must be declared before the ring so that reverse drop order destroys
 /// it after the ring.

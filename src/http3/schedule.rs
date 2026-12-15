@@ -1,5 +1,5 @@
-//! Worker-local deadlines with one live entry per connection. Updating or
-//! replacing a connection never leaves stale heap entries behind.
+//! Worker-local scheduling. Transport timers and optional request timeouts
+//! use separate heaps, each with at most one entry per connection.
 use super::{Conn, Connection, Duration, Instant, ReadySlots};
 
 const ABSENT: usize = usize::MAX;

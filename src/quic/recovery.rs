@@ -1,10 +1,4 @@
 //! Loss detection and congestion control (RFC 9002)
-//!
-//! A benchmark client is not a general transport. It runs against a server
-//! that is usually one hop away, it wants to keep the pipe full, and every
-//! connection is short. So the RTT estimator and the loss rules here follow
-//! the specification, while congestion control is deliberately plain: enough
-//! to be well behaved, not enough to be worth tuning.
 
 use std::time::Duration;
 
@@ -12,8 +6,9 @@ use crate::clock::Instant;
 
 use super::packet::Space;
 
-/// RFC 9002 Section 6.1.1: a packet is lost once a later one has been
-/// acknowledged and it is more than this many packets behind
+/// Packet threshold for loss detection (RFC 9002 Section 6.1.1). An
+/// unacknowledged packet qualifies when its number is at least this far
+/// below the largest acknowledged packet number in the same space.
 const REORDER_THRESHOLD: u64 = 3;
 /// RFC 9002 Section 6.1.2, as a fraction: 9/8 of the greater of RTT and
 /// smoothed RTT
