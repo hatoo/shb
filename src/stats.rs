@@ -105,12 +105,18 @@ impl Stats {
     /// Record a completion timestamp supplied by tracing or the receive loop.
     #[inline(always)]
     pub fn record_success_at(&mut self, status_code: u16, request_start: Instant, end: Instant) {
-        self.completed += 1;
-        self.status_counts[usize::from(status_code)] += 1;
-        self.latencies_ns.push(
-            end.checked_duration_since(request_start)
-                .map_or(0, |elapsed| elapsed.as_nanos() as u64),
-        );
+        self.record_successes_at(status_code, request_start, end, 1);
+    }
+
+    /// Record consecutive responses with identical status and timing.
+    #[inline]
+    pub fn record_successes_at(&mut self, status: u16, start: Instant, end: Instant, count: usize) {
+        self.completed += count as u64;
+        self.status_counts[usize::from(status)] += count as u64;
+        let ns = end
+            .checked_duration_since(start)
+            .map_or(0, |elapsed| elapsed.as_nanos() as u64);
+        self.latencies_ns.push_repeated(ns, count);
     }
 
     pub fn merge(&mut self, other: Stats) {

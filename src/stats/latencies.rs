@@ -36,6 +36,23 @@ impl LatencySamples {
         self.current.push(sample);
     }
 
+    #[inline]
+    pub(super) fn push_repeated(&mut self, sample: u64, mut count: usize) {
+        if count == 1 {
+            return self.push(sample);
+        }
+        while count != 0 {
+            let len = self.current.len();
+            if len == self.current.capacity() {
+                self.next_chunk();
+                continue;
+            }
+            let n = count.min(self.current.capacity() - len);
+            self.current.resize(len + n, sample);
+            count -= n;
+        }
+    }
+
     #[cold]
     #[inline(never)]
     fn next_chunk(&mut self) {
@@ -120,6 +137,22 @@ impl<const N: usize> PartialEq<[u64; N]> for LatencySamples {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_samples_span_partial_and_full_chunks() {
+        let mut samples = LatencySamples::default();
+        samples.reserve_first_chunk(3);
+        samples.push(1);
+        samples.push_repeated(2, 2 * CHUNK_SAMPLES + 3);
+        samples.push_repeated(3, 1);
+        samples.push_repeated(4, 0);
+        assert!(
+            samples.iter().copied().eq(std::iter::once(1)
+                .chain(std::iter::repeat_n(2, 2 * CHUNK_SAMPLES + 3))
+                .chain([3]))
+        );
+        assert!(samples.sealed.iter().all(|c| c.len() <= CHUNK_SAMPLES));
+    }
 
     #[test]
     fn rollover_preserves_buffers_and_every_sample() {
