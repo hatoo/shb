@@ -41,6 +41,18 @@ fn assert_samples(stats: &Stats, completed: u64) {
 }
 
 #[test]
+fn streams_opened_in_one_fill_share_a_start_time() {
+    let mut conn = Conn::<Plaintext>::new();
+    let mut started = 0;
+    open(&mut conn, &mut started, Budget::Requests(3));
+    let streams = &conn.h2.as_ref().unwrap().open;
+    assert_eq!(streams.len(), 3);
+    let start = streams.slot(0).unwrap().start;
+    assert!(start != Instant::ZERO);
+    assert!(streams.iter().all(|stream| stream.start == start));
+}
+
+#[test]
 fn late_connect_failures_preserve_live_requests_and_their_timestamps() {
     let mut conn = Conn::<Plaintext>::new();
     let mut stats = Stats::default();

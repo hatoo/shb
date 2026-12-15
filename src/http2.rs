@@ -286,12 +286,19 @@ fn fill_streams_paced<P: Pacer, B: RunBudget, T: Transport>(
     if conn.goaway {
         return;
     }
+    // Streams opened together are flushed together. Keep individual
+    // starts after each admission for rate scheduling and request traces.
+    let mut batch_start = None;
     while h2.open.len() < parallel && control.may_start(*started) && pace.ready() {
         let Some(stream_id) = h2.start_stream(header_block, body) else {
             break;
         };
         pace.claim(conn_idx, stream_id as u64);
-        let request_start = Instant::now();
+        let request_start = if P::ENABLED || P::TRACE {
+            Instant::now()
+        } else {
+            *batch_start.get_or_insert_with(Instant::now)
+        };
         pace.trace_start(conn_idx, stream_id as u64, request_start, conn.generation);
         h2.mark_start(request_start);
         *started += 1;
