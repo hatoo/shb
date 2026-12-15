@@ -465,13 +465,14 @@ fn drain_final_completions<T: Transport>(
 struct Direct<'a> {
     stats: &'a mut Stats,
     events: &'a mut Vec<Event>,
-    last: Option<Completion>,
+    pending: Option<Responses>,
 }
 
-struct Completion {
+struct Responses {
     end: Instant,
     start: Instant,
-    latency_ns: u64,
+    status: u16,
+    count: usize,
 }
 
 impl conn::EventSink for Direct<'_> {
@@ -481,22 +482,40 @@ impl conn::EventSink for Direct<'_> {
 
     #[inline(always)]
     fn end(&mut self, _: u32, status: u16, start: Instant) {
-        // All plaintext slices in this receive share the first completion
-        // time. Streams opened together also share their start time.
-        let latency_ns = match &self.last {
-            Some(last) if last.start == start => last.latency_ns,
-            last => {
-                let end = last.as_ref().map_or_else(Instant::now, |last| last.end);
-                let latency_ns = Stats::latency_ns(start, end);
-                self.last = Some(Completion {
-                    end,
-                    start,
-                    latency_ns,
-                });
-                latency_ns
+        // TLS can deliver several plaintext slices in one receive. All
+        // responses share its first completion time, even across groups.
+        let end = match &mut self.pending {
+            Some(group) if group.start == start && group.status == status => {
+                group.count += 1;
+                return;
             }
+            Some(group) => {
+                group.record(self.stats);
+                group.end
+            }
+            None => Instant::now(),
         };
-        self.stats.record_success_ns(status, latency_ns);
+        self.pending = Some(Responses {
+            start,
+            end,
+            status,
+            count: 1,
+        });
+    }
+}
+
+impl Responses {
+    fn record(&self, stats: &mut Stats) {
+        stats.record_successes_at(self.status, self.start, self.end, self.count);
+    }
+}
+
+impl Drop for Direct<'_> {
+    fn drop(&mut self) {
+        // Keep completed responses even if parsing a later frame failed.
+        if let Some(group) = &self.pending {
+            group.record(self.stats);
+        }
     }
 }
 
@@ -1131,7 +1150,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
                                 &mut Direct {
                                     stats: &mut stats,
                                     events: &mut events,
-                                    last: None,
+                                    pending: None,
                                 },
                             )
                         };
