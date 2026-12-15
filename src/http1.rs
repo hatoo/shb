@@ -54,8 +54,7 @@ struct Conn<T: Transport = Plaintext> {
     /// location that returns a fixed status - and the request after it must
     /// still follow the end of this one on the wire
     queued: bool,
-    /// Close-after-one requests use terminal receives, rearmed only
-    /// while a response is incomplete. Fixed for this worker's lifetime.
+    /// Use one-shot receives for both plain HTTP and TLS when keep-alive is disabled.
     recv_single: bool,
     /// A receive is queued or active (cleared by a CQE without the MORE flag)
     recv_armed: bool,
@@ -63,25 +62,20 @@ struct Conn<T: Transport = Plaintext> {
     /// generation (e.g. a cancelled multishot recv) are identified via
     /// user_data and ignored
     generation: u64,
-    /// When the request in flight left for the socket, which is where its
-    /// latency counts from. Meaningless while `unsent` is set.
+    /// Send-based latency starts just before queuing the request for plain
+    /// HTTP or the first send after the TLS handshake. Valid once `unsent`
+    /// is cleared.
     request_start: Instant,
-    /// Whether the request in flight has yet to reach the socket. The clock
-    /// starts when it does: a latency is how long the server took to answer
-    /// the request, not how long the connection took to be ready for it, so
-    /// the TCP connect and the TLS handshake ahead of a first request are
-    /// not counted - which is also where wrk starts its timer. Leaving them
-    /// in put a handshake on every fiftieth sample of a `-c 50 -n 200` run
-    /// over TLS, and p90 at ten times p50.
+    /// Stays set through TCP connect and the TLS handshake. Partial writes
+    /// continue the same request without restarting its clock.
     unsent: bool,
     /// A request is still owed. Unlike `deadline`, this also tracks requests
     /// when --timeout is disabled. An idle socket's late EOF/send error must
     /// not be charged against another connection's remaining request budget.
     active: bool,
-    /// When the request in flight stops being worth waiting for, if --timeout
-    /// was given. None means nothing is outstanding. Unlike the latency it
-    /// counts from when the request was decided on, so a connect that never
-    /// answers is given up on too.
+    /// Optional request timeout, rearmed on successful connect. A replacement
+    /// after a timeout relies on the linked connect timeout until then.
+    /// Use `active` to check for an outstanding request even without a deadline.
     deadline: Option<Instant>,
 }
 
@@ -105,10 +99,8 @@ impl<T: Transport> Conn<T> {
         }
     }
 
-    /// The bytes this connection is sending, wherever they live: ciphertext
-    /// it built for itself, or the request, which every connection on the run
-    /// shares and none of them writes to. `out_off` is how far into it the
-    /// socket has got, and is the only part of that which is per-connection.
+    /// Plain HTTP shares the request bytes across connections. TLS sends
+    /// per-connection ciphertext. `out_off` tracks progress through either slice.
     fn outbound<'a>(&'a self, request: &'a [u8]) -> &'a [u8] {
         self.transport.outbound(request)
     }
@@ -157,7 +149,7 @@ impl<T: Transport> Conn<T> {
         }
     }
 
-    /// The request's bytes are going to the socket: start its clock
+    /// Start the send-based latency clock once per request.
     fn mark_sent(&mut self) {
         if self.unsent {
             self.unsent = false;

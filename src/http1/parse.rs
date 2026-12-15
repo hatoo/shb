@@ -1,15 +1,9 @@
-//! Minimal HTTP/1.1 response scanner
+//! HTTP/1.1 response scanner
 //!
-//! A load generator only needs to know where one response ends and the next
-//! begins, plus the status code to tally. This scanner therefore reads the
-//! status line, `Content-Length` and `Transfer-Encoding`, and skips every
-//! other header without looking at it — no field-name validation, no UTF-8
-//! checks, no allocation per header line.
-//!
-//! It does read `Connection` and the HTTP version, because getting connection
-//! reuse wrong is not a matter of speed: against an HTTP/1.0 server that closes
-//! after every response, assuming keep-alive makes every second request fail.
-//! That check costs one extra name comparison on lines starting with `c`.
+//! Read the status line and use `Content-Length` and `Transfer-Encoding`
+//! to determine response framing. The HTTP version and `Connection` header
+//! determine whether the socket can be reused. Skip unrelated headers
+//! without validating field names or decoding UTF-8.
 
 use anyhow::{Context, Result, bail};
 use memchr::memchr;
@@ -123,7 +117,7 @@ impl Parser {
     pub fn feed(&mut self, data: &[u8]) -> Result<usize> {
         if self.pending.is_empty() {
             // Fast path: parse in place out of the caller's buffer and copy
-            // only a trailing partial message, if there is one
+            // only a trailing partial line, if there is one
             let (used, done) = self.run(data)?;
             if used < data.len() {
                 self.pending.extend_from_slice(&data[used..]);

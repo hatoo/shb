@@ -37,8 +37,8 @@ pub struct Timeouts {
     pub drain: Option<Duration>,
 }
 
-/// Separate issuing and draining deadlines. Only the opt-in drain mode reads
-/// the monotonic clock here; ordinary counted/cutoff runs retain their timer.
+/// Drain mode tracks separate deadlines for stopping new requests and
+/// finishing outstanding ones. Other runs use the shared run budget.
 struct RunControl<B> {
     budget: B,
     stopped: bool,
@@ -190,9 +190,8 @@ struct Conn<T: Transport = Plaintext> {
     generation: u64,
     /// Responses received on this connection since it was opened
     answered: u64,
-    /// Requests the peer gave back before it had answered anything on this
-    /// connection. They are kept out of the budget until it answers
-    /// something, and charged as errors if it never does.
+    /// Unprocessed requests still counted in `started` until this connection
+    /// completes its first response. If it never does, count them as errors.
     held: u64,
     /// When this connection was last seen with a request in flight, or was
     /// last started. What --timeout measures on a connection that has
@@ -269,7 +268,7 @@ impl<T: Transport> Conn<T> {
     fn timed_out(&mut self, now: Instant, limit: Duration, may_start: bool) -> bool {
         if let Some(oldest) = self.oldest() {
             self.idle_since = now;
-            // fill_streams timestamps requests once, in increasing stream-id
+            // fill_streams_paced timestamps requests once, in increasing stream-id
             // order. Ring keeps the oldest live request at slot zero, even
             // after out-of-order completions and compaction. If it has not
             // expired, no younger request can have expired either.
@@ -517,26 +516,7 @@ fn drain_final_completions<T: Transport>(
     }
 }
 
-/// Turn the connection's events into statistics
-///
-/// A request is found by its stream number, which is where its slot is.
-///
-/// A request the peer never acted on goes back to the budget rather than to
-/// either count, and the next fill sends it again as a new request - timed
-/// from then, since what the first attempt measured was a server declining
-/// to look at it. That has to stop somewhere, or a server that acts on
-/// nothing keeps a run going for ever, and the line is the connection: one
-/// that has answered a request is declining requests, however many, and one
-/// that never answers anything is declining the connection, and what it gave
-/// back is failed with it. The give-backs of a connection that has not
-/// answered yet wait for its first answer rather than being judged on the
-/// spot, since they routinely arrive ahead of it - nginx queues its GOAWAY in
-/// front of the responses to the streams below its line, and nghttp2 sends
-/// its RST_STREAMs before the DATA that ends the responses it did take.
-///
-/// Counting retries per run instead let a server that answers ten streams a
-/// connection run out of retries partway through a long run: nginx with
-/// keepalive_requests 10 failed 761 of 1000 requests at 100 streams.
+/// Adapt synthetic events to the worker path used after parsing a response.
 #[cfg(test)]
 fn process_events<T: Transport>(
     conn: &mut Conn<T>,
@@ -577,6 +557,13 @@ fn process_events<T: Transport>(
     process_events_paced(conn, &events, stats, started, retry, &mut Unlimited, 0);
 }
 
+/// Account for completed, reset and unprocessed streams.
+///
+/// Paced runs count each attempt. When retries are enabled on an unpaced
+/// run, refund unprocessed streams once the connection has answered at
+/// least one request. GOAWAY can precede those responses, so hold early
+/// rejections until then. This also bounds retries on a counted run when
+/// the peer rejects every stream on every connection.
 #[allow(clippy::too_many_arguments)]
 fn process_events_paced<P: Pacer, T: Transport>(
     conn: &mut Conn<T>,
@@ -1348,15 +1335,9 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
 
     pace.finish(&mut stats);
 
-    // Best-effort GOAWAY before closing so servers do not log our teardown as
-    // a connection error. The frame is tiny, so a non-blocking send on the raw
-    // fd is enough; if the socket buffer is full we just close as before.
-    //
-    // It has to follow what the ring is sending rather than land in the
-    // middle of it. The sends the last flush pushed were never submitted, and
-    // a TCP send completes at submission unless the socket buffer is full, so
-    // one submit that does not wait finishes nearly all of them; a connection
-    // whose send is still not done gets no GOAWAY and is closed as before.
+    // Submit pending work and drain available completions once. Skip the
+    // best-effort GOAWAY on sockets still sending so a direct write cannot
+    // interleave with an outstanding send.
     sq.sync();
     let _ = uring::submit_and_wait_timeout(&submitter, Duration::ZERO, crate::uring::Batch::SINGLE);
     drain_final_completions(&mut cq, &mut conns, &mut buf_ring, &mut stats);

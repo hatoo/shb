@@ -23,7 +23,7 @@ mod receive_limit_tests;
 /// connection's lifetime.
 const POOLED_CAPACITY: usize = 4096;
 
-/// Which side opened a stream, and whether it carries data both ways
+/// Whether a stream carries data in one or both directions
 /// (RFC 9000 Section 2.1)
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Dir {

@@ -1,11 +1,10 @@
-//! HTTP/2 client connection, sized for a load generator
+//! HTTP/2 client connection for a load generator
 //!
-//! Only the parts a benchmark client exercises are implemented: open a stream
-//! with a pre-encoded header block, read the response's `:status`, check the
-//! body, and keep the flow-control windows out of the way. Priority and push
-//! are declined at the SETTINGS level rather than implemented, and the dynamic
-//! HPACK table is never written to - though the peer has to be told so when
-//! it shrinks its side of it.
+//! Open streams with pre-encoded headers, track response status and
+//! END_STREAM, and update flow-control windows as DATA arrives.
+//! The client disables server push in SETTINGS and ignores priorities.
+//! The request encoder avoids dynamic indexing but still signals table
+//! size reductions requested by the peer.
 
 use crate::clock::Instant;
 use crate::inflight::H2Ring;
@@ -101,7 +100,7 @@ pub enum Event {
 pub(super) struct OpenStream {
     pub(super) start: Instant,
     id: u32,
-    /// How much of the request body has gone out
+    /// Request body bytes queued in DATA frames
     sent: usize,
     /// What this stream's flow-control window still allows
     window: i64,

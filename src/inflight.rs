@@ -16,8 +16,8 @@ pub struct Ring<T, const SHIFT: u32, const OFFSET: u64> {
     /// ring buffer cost more than everything else the lookup does: a plain
     /// vector with a moving front indexes by adding.
     slots: Vec<Option<T>>,
-    /// Where the oldest request still in flight sits in `slots`. Everything
-    /// below it has finished, and `slots[head]` is never a hole.
+    /// While requests are in flight, `slots[head]` holds the oldest one.
+    /// All slots before it have retired.
     head: usize,
     /// Stream number of `slots[head]`
     base: u64,
@@ -28,8 +28,7 @@ pub struct Ring<T, const SHIFT: u32, const OFFSET: u64> {
     compact_at: usize,
 }
 
-/// Never move fewer than this many slots at a time, so a connection carrying
-/// one request at a time does not memmove on every one of them.
+/// Minimum retired prefix length before moving the remaining slots.
 const COMPACT_FLOOR: usize = 64;
 
 /// HTTP/2 client streams are 1, 3, 5 (RFC 9113 Section 5.1.1)
@@ -225,8 +224,7 @@ impl<T, const SHIFT: u32, const OFFSET: u64> Ring<T, SHIFT, OFFSET> {
         }
     }
 
-    /// Step the front over the holes left by requests that finished early, and
-    /// then decide what to do with the retired prefix.
+    /// Advance past completed requests and clear or compact the slots if needed.
     #[cold]
     fn settle(&mut self) {
         while matches!(self.slots.get(self.head), Some(None)) {
@@ -242,13 +240,9 @@ impl<T, const SHIFT: u32, const OFFSET: u64> Ring<T, SHIFT, OFFSET> {
         }
     }
 
-    /// Move what is still in flight down over the slots that have finished, so
-    /// the vector does not grow for the life of the run. Waiting until as much
-    /// has retired as is in flight keeps this to one slot moved per request;
-    /// waiting four times as long moves a quarter as much and was slower,
-    /// because what it saved in copying it spent on pages. A request that never
-    /// ends pins the front and nothing here can move it; the run's timeout is
-    /// what bounds that.
+    /// Discard the retired prefix. The next compaction waits until at least
+    /// as many slots have retired as remain here, subject to `COMPACT_FLOOR`.
+    /// An unfinished request at the front prevents the prefix from advancing.
     #[cold]
     fn compact(&mut self) {
         self.slots.drain(..self.head);

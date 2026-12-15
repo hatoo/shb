@@ -13,8 +13,9 @@ use crate::buf_ring::BufRing;
 pub const BUF_GROUP: u16 = 0;
 pub const TIMEOUT_USER_DATA: u64 = u64::MAX;
 
-// user_data layout: low 2 bits are the operation kind, the next CONN_IDX_BITS
-// bits are the connection index, and the rest is the reconnect generation
+// Connection operations pack the kind into the low two bits of user_data,
+// followed by the connection index and generation. Timers and shutdown
+// notifications have separate tags.
 pub const OP_SEND: u64 = 0;
 pub const OP_RECV: u64 = 1;
 pub const OP_CONNECT: u64 = 2;
@@ -29,10 +30,8 @@ pub const CONN_IDX_BITS: u64 = 20;
 /// assertion is what says they still do.
 pub const GENERATION_BITS: u64 = 64 - 2 - CONN_IDX_BITS;
 
-/// Keep a generation inside that budget. It is only ever compared for
-/// equality, never ordered, so it may wrap: two live connections cannot hold
-/// generations 2^42 apart, because a closed connection's completions are
-/// drained in the same pass that closed it.
+/// Compare generations for equality to detect late CQEs after slot reuse.
+/// Wrapping assumes no operation survives 2^42 reuses of its slot.
 pub const GENERATION_MASK: u64 = (1 << GENERATION_BITS) - 1;
 
 pub fn user_data(conn_idx: usize, generation: u64, op: u64) -> u64 {
@@ -73,36 +72,19 @@ fn make_socket(addr: &SocketAddr) -> Result<socket2::Socket> {
 /// Paced workers use deadline CQEs and shutdown notifications instead.
 pub const WAIT_TIMEOUT: Duration = Duration::from_millis(100);
 
-/// Largest batch of completions a single wait will hold out for
+/// Automatic batch size cap for HTTP/1.1 and HTTP/3
 ///
 /// Measured on loopback: 8 captures nearly all of the syscall saving, while 16
 /// and 32 start giving it back.
 const MAX_BATCH: usize = 8;
 
-/// The ceiling for HTTP/2, where waiting pays off for longer. See
+/// Automatic batch size cap for HTTP/2. See
 /// [`BatchConfig::for_streams`].
 const MAX_BATCH_MULTIPLEXED: usize = 32;
 
-/// How long the kernel may linger collecting a batch before returning with
-/// whatever has arrived
-///
-/// This is a throughput governor as much as a batching trick. The wait is a
-/// floor, not a deadline: one pass of the loop takes at least this long, so a
-/// run's throughput is what it has in flight divided by it, plus whatever the
-/// server takes. Against a server that is itself the bottleneck that is free -
-/// the wait fits inside the server's own latency and saves the wakeups it
-/// batched away. Against one that answers instantly it is the whole limit:
-/// measured against a server costing 0.05us a request, 500us held a run to
-/// 1.7M requests a second where 10us reached 10M, for 6% more CPU a request.
-/// Which of those a run is in is not something a worker can tell, so
-/// [`BatchConfig::linger`] is configurable; the default suits a real server.
-///
-/// It only bites where the batch cannot be filled at once, so what decides
-/// whether it is felt is the batch selected by [`BatchConfig::for_streams`]
-/// or [`BatchConfig::for_connections`], rather than the protocol. Measured against the same fast server at 32 connections
-/// over 16 workers: at a batch of 2 the range from 500us to 10us moves
-/// throughput 14%, at 16 it moves it 5.8x, at 32 it moves it 2.4x. HTTP/1.1
-/// and HTTP/3 never hold out for more than eight, and eight arrive together.
+/// Default `min_wait_usec` for batches larger than one. A full batch can
+/// return immediately. Once this interval elapses, one completion suffices.
+/// With no completions the wait can continue until a separate timeout fires.
 pub const DEFAULT_BATCH_LINGER: u32 = 500;
 
 /// Immutable CLI batching settings, copied into each worker.
@@ -110,7 +92,7 @@ pub const DEFAULT_BATCH_LINGER: u32 = 500;
 pub struct BatchConfig {
     /// Zero selects the protocol's automatic completion count.
     pub size: usize,
-    /// Maximum time spent collecting a batch, in microseconds.
+    /// Time before a partial batch can wake the worker, in microseconds.
     pub linger: u32,
 }
 
@@ -139,17 +121,9 @@ impl Batch {
     };
 }
 
-/// Share of a worker's connections one wait may hold out for
-///
-/// A completion is what lets its connection issue the next request, so waiting
-/// on a batch stalls that fraction of the worker's pipeline. Waiting for a
-/// quarter of the connections amortises the syscall without the batch ever
-/// needing a full round trip to fill. Re-measured against a server costing
-/// 0.05us a request: a quarter is 60% ahead of waiting for all of them at 3
-/// connections a worker and 10% ahead at 6, and within noise from 12 up, where
-/// the cap of 8 applies either way. It was 7-14% against nginx, so the rule
-/// holds either side of the trade below - this is what a run gets when it says
-/// nothing, and [`BatchConfig::size`] is how it says otherwise.
+/// HTTP/1.1 and HTTP/3 automatically target a quarter of the worker's
+/// connections, clamped to 1–8 completions. Larger batches save wakeups
+/// but can delay work on sockets that are already ready.
 const BATCH_SHARE: usize = 4;
 
 impl BatchConfig {
@@ -161,35 +135,9 @@ impl BatchConfig {
         self.resolve((connections / BATCH_SHARE).clamp(1, MAX_BATCH), min_timeout)
     }
 
-    /// How many completions one wait should collect for HTTP/2
-    ///
-    /// HTTP/2 puts every stream on one socket, so several requests share a segment
-    /// only if their completions are handled in one pass and the connection is
-    /// flushed once afterwards. The more streams a connection carries, the more
-    /// completions land together and the more there is to join up: at 32 streams
-    /// and a server that is itself the bottleneck this cuts kernel time per
-    /// request from 9.5 to 2.8 microseconds and adds nothing to the median
-    /// latency.
-    ///
-    /// The sign flips where the server is not the bottleneck, for the same reason
-    /// the wait above does. A `min_complete` of 1 does not mean one completion an
-    /// `io_uring_enter`; it means not waiting for a second, and the kernel still
-    /// returns everything ready. Where completions are plentiful there is nothing
-    /// left to batch and the holding out is all cost: against a server costing
-    /// 0.05us a request, at 32 streams, a batch of 16 spends 0.588us of kernel
-    /// time a request against 1's 0.353 and reaches 8.6M requests a second against
-    /// 15.3M - measured with the wait held short, so that only the batching is.
-    ///
-    /// The other protocols use [`BatchConfig::for_connections`]. HTTP/1.1 has
-    /// one request per connection and so nothing to join; HTTP/3 joins datagrams inside
-    /// its own transmit pass, where waiting for more completions only delays them.
-    /// Re-measured against a server costing 0.05us a request rather than the nginx
-    /// the first measurement used, that is worse than it looked: at 32 workers and
-    /// one connection each, holding out for 16 completions instead of 1 leaves
-    /// 1.66M requests a second against 6.31M. Where a worker has connections to
-    /// spare - 32 of them each - the number stops mattering, which is why the
-    /// quarter-of-the-connections rule is safe: it only reaches for more where
-    /// there is more to reach for.
+    /// HTTP/2 automatically targets half the stream concurrency per connection,
+    /// clamped to 1–32 completions. Processing several completions together
+    /// lets the worker combine new requests into one flush per connection.
     pub fn for_streams(self, parallel: usize, min_timeout: bool) -> Batch {
         self.resolve((parallel / 2).clamp(1, MAX_BATCH_MULTIPLEXED), min_timeout)
     }
@@ -236,11 +184,9 @@ pub fn submit_nonblocking(
     }
 }
 
-/// Submit pending SQEs and wait for the resolved batch, bounded by
-/// `max_wait`
-///
-/// A timeout (ETIME) and a signal interruption (EINTR) both return Ok with no
-/// completions; the caller's loop then re-checks its stop conditions.
+/// Submit pending SQEs and wait for the resolved batch, bounded by `max_wait`.
+/// Treat ETIME and EINTR as normal wakeups. The caller checks the completion
+/// queue and stop conditions after either one.
 pub fn submit_and_wait_timeout(
     submitter: &Submitter<'_>,
     max_wait: std::time::Duration,
@@ -357,10 +303,8 @@ fn build_ring_inner(entries: u32) -> Result<IoUring> {
         })
 }
 
-/// Build the ring a worker runs on
-///
-/// Two entries per connection covers a send and a receive in flight at once,
-/// and the floor keeps a run with few connections from submitting in dribs.
+/// Reserve two SQ entries per connection for a connect and its linked
+/// timeout. The SQ size limits pending submissions, not operations in flight.
 pub fn build_worker_ring(connections: usize) -> Result<IoUring> {
     let entries = (connections * 2).next_power_of_two().max(256) as u32;
     build_ring(entries)
@@ -502,23 +446,13 @@ pub fn start_connect(
     Ok(socket.into_raw_fd())
 }
 
-/// Send a byte slice
+/// Queue a send on a registered socket using an ordinary userspace buffer.
 ///
-/// The slice must stay valid and at a stable address until the CQE arrives.
+/// Keep the slice alive, unchanged and at a stable address until completion.
+/// A successful CQE can report a partial write.
 ///
-/// Note: WriteFixed + a registered buffer was also tried, but the socket write
-/// path is slower than the send path and fixed buffers gain nothing for ~100B
-/// sends, measuring about 4% worse (2026-08). Keep using Send.
-/// Submit a send from a plain slice
-///
-/// The socket is a registered file but the buffer is not registered, and it
-/// does not need to be: a plain send copies out of user memory, so there are
-/// no pages to pin and nothing for `register_buffers` to save. Registration
-/// would only matter for a zero-copy send, and these are far too small for
-/// one to pay - measured 40 bytes on HTTP/1.1, where every request is its own
-/// send, and 663 to 766 on HTTP/2, where one send carries a couple of dozen.
-/// Zero copy adds a second completion per send and starts winning in the tens
-/// of kilobytes.
+/// In August 2026, `WriteFixed` with registered buffers was about 4% slower
+/// than `Send` for roughly 100-byte writes.
 pub fn push_send_slice(
     submitter: &Submitter<'_>,
     sq: &mut squeue::SubmissionQueue<'_>,

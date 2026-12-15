@@ -490,10 +490,8 @@ pub fn put_close(out: &mut Vec<u8>, error: u64, reason: &[u8]) {
     out.extend_from_slice(reason);
 }
 
-/// A transport close. shb never closes over a frame the peer sent, so the
-/// frame type is always "none"; what it does need this for is closing while
-/// the handshake is still on, when RFC 9000 Section 10.2.3 says an
-/// application close has to be sent as APPLICATION_ERROR with no reason.
+/// Encode a transport close with an empty reason. We use zero (PADDING)
+/// for the triggering frame type because we do not track it here.
 pub fn put_transport_close(out: &mut Vec<u8>, error: u64) {
     put_varint(out, CONNECTION_CLOSE_QUIC);
     put_varint(out, error);

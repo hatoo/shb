@@ -1,13 +1,8 @@
-//! The QUIC client connection
+//! QUIC client connection
 //!
-//! Ties the pieces together: rustls drives the handshake and owns the keys,
-//! this decides what goes in each packet and what to do with what comes back.
-//!
-//! Two choices differ from a general implementation and are the point of
-//! writing it. Packets are built straight into the caller's datagram buffer,
-//! so a datagram costs no allocation. And streams live in a ring indexed by
-//! stream number rather than a hash map, because a client opens them in order
-//! and finishes them in nearly the same order.
+//! rustls drives the handshake and provides packet keys. The connection
+//! builds packets directly in the caller's datagram buffer and tracks
+//! client streams by stream number so they can be looked up by index.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
