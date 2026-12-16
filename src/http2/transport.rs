@@ -6,19 +6,27 @@ pub(super) trait Transport: Default {
     /// Worker-local receive storage; plaintext needs none.
     type Scratch;
     fn new_scratch() -> Self::Scratch;
-    fn connect(&mut self, setup: &Self::Setup, h2: &mut Connection) -> Result<()>;
+    fn connect(
+        &mut self,
+        setup: &Self::Setup,
+        h2: &mut Connection<impl super::hpack::Table>,
+    ) -> Result<()>;
     fn reset(&mut self);
     fn is_handshaking(&self) -> bool;
     fn feed(
         &mut self,
-        h2: &mut Connection,
+        h2: &mut Connection<impl super::hpack::Table>,
         bytes: &[u8],
         scratch: &mut Self::Scratch,
         events: &mut impl conn::EventSink,
     ) -> Result<FeedStatus>;
     // Called only after the previous Send has released out.
-    fn prepare_output(&mut self, h2: &mut Connection, out: &mut Vec<u8>) -> Result<bool>;
-    fn recycle_output(&mut self, h2: &mut Connection, out: &mut Vec<u8>);
+    fn prepare_output(
+        &mut self,
+        h2: &mut Connection<impl super::hpack::Table>,
+        out: &mut Vec<u8>,
+    ) -> Result<bool>;
+    fn recycle_output(&mut self, h2: &mut Connection<impl super::hpack::Table>, out: &mut Vec<u8>);
     fn encode_goaway(&mut self, bytes: Vec<u8>) -> Vec<u8>;
 }
 
@@ -34,7 +42,7 @@ impl Transport for Plaintext {
     type Setup = ();
     type Scratch = ();
     fn new_scratch() {}
-    fn connect(&mut self, _: &(), h2: &mut Connection) -> Result<()> {
+    fn connect(&mut self, _: &(), h2: &mut Connection<impl super::hpack::Table>) -> Result<()> {
         h2.initiate();
         Ok(())
     }
@@ -44,7 +52,7 @@ impl Transport for Plaintext {
     }
     fn feed(
         &mut self,
-        h2: &mut Connection,
+        h2: &mut Connection<impl super::hpack::Table>,
         bytes: &[u8],
         _: &mut Self::Scratch,
         events: &mut impl conn::EventSink,
@@ -52,7 +60,11 @@ impl Transport for Plaintext {
         h2.feed(bytes, events)?;
         Ok(FeedStatus::Continue)
     }
-    fn prepare_output(&mut self, h2: &mut Connection, out: &mut Vec<u8>) -> Result<bool> {
+    fn prepare_output(
+        &mut self,
+        h2: &mut Connection<impl super::hpack::Table>,
+        out: &mut Vec<u8>,
+    ) -> Result<bool> {
         if let Some(buf) = h2.take_output() {
             *out = buf;
             Ok(true)
@@ -60,7 +72,7 @@ impl Transport for Plaintext {
             Ok(false)
         }
     }
-    fn recycle_output(&mut self, h2: &mut Connection, out: &mut Vec<u8>) {
+    fn recycle_output(&mut self, h2: &mut Connection<impl super::hpack::Table>, out: &mut Vec<u8>) {
         h2.recycle(std::mem::take(out));
     }
     fn encode_goaway(&mut self, bytes: Vec<u8>) -> Vec<u8> {
@@ -80,7 +92,11 @@ impl Transport for Tls {
     fn new_scratch() -> Self::Scratch {
         vec![0; 64 * 1024]
     }
-    fn connect(&mut self, setup: &TlsSetup, _: &mut Connection) -> Result<()> {
+    fn connect(
+        &mut self,
+        setup: &TlsSetup,
+        _: &mut Connection<impl super::hpack::Table>,
+    ) -> Result<()> {
         self.session = Some(TlsSession::new(setup)?);
         Ok(())
     }
@@ -94,7 +110,7 @@ impl Transport for Tls {
     }
     fn feed(
         &mut self,
-        h2: &mut Connection,
+        h2: &mut Connection<impl super::hpack::Table>,
         bytes: &[u8],
         scratch: &mut Self::Scratch,
         events: &mut impl conn::EventSink,
@@ -113,7 +129,11 @@ impl Transport for Tls {
         }
         Ok(FeedStatus::Continue)
     }
-    fn prepare_output(&mut self, h2: &mut Connection, out: &mut Vec<u8>) -> Result<bool> {
+    fn prepare_output(
+        &mut self,
+        h2: &mut Connection<impl super::hpack::Table>,
+        out: &mut Vec<u8>,
+    ) -> Result<bool> {
         let tls = self.session.as_mut().expect("connected TLS session");
         if let Some(buf) = h2.take_output() {
             let result = tls.write_plaintext_and_take_ciphertext(&buf, out);
@@ -125,7 +145,7 @@ impl Transport for Tls {
         }
         Ok(!out.is_empty())
     }
-    fn recycle_output(&mut self, _: &mut Connection, _: &mut Vec<u8>) {}
+    fn recycle_output(&mut self, _: &mut Connection<impl super::hpack::Table>, _: &mut Vec<u8>) {}
     fn encode_goaway(&mut self, bytes: Vec<u8>) -> Vec<u8> {
         let tls = self.session.as_mut().expect("connected TLS session");
         let _ = tls.write_plaintext(&bytes);
