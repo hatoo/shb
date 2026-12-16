@@ -19,7 +19,7 @@ use crate::clock::Instant;
 
 use self::conn::{Connection, Event};
 use crate::budget::{Budget, Counted, RunBudget, RunControl, Timed};
-use crate::buf_ring::BufRing;
+use crate::buf_ring::{BufRing, RECV_BUF_SIZE};
 
 use crate::rate::Pacer;
 #[cfg(test)]
@@ -68,6 +68,17 @@ impl<B: RunBudget> RunControl<B> {
             pace.discard(conn_idx, u64::MAX);
             fail_connect(stats, started, self.budget);
         }
+    }
+}
+
+// More concurrent streams can deliver a larger burst on one socket.
+// At 512 streams, 32 KiB fits a batch of 512 small (50-byte) responses
+// in one receive. Keep the default memory footprint for smaller workloads.
+fn recv_buffer_size(parallel: usize) -> usize {
+    match parallel {
+        0..=511 => RECV_BUF_SIZE,
+        512..=1023 => 32 * 1024,
+        _ => 64 * 1024,
     }
 }
 
@@ -806,7 +817,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport, D: Table>(
     // be cancelled), preventing a use-after-free where the kernel writes into
     // buffers that have already been freed.
     let buf_entries = (connections * 2).next_power_of_two().clamp(64, 32768) as u16;
-    let mut buf_ring = BufRing::new(buf_entries)?;
+    let mut buf_ring = BufRing::with_buffer_size(buf_entries, recv_buffer_size(parallel))?;
     let mut conns: Vec<Conn<T, D>> = Vec::with_capacity(connections);
     for _ in 0..connections {
         conns.push(Conn::new());
@@ -1341,6 +1352,20 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport, D: Table>(
     }
 
     Ok(stats)
+}
+
+#[test]
+fn receive_buffer_size_scales_with_parallelism_and_is_capped() {
+    for (parallel, kib) in [
+        (1, 16),
+        (511, 16),
+        (512, 32),
+        (1023, 32),
+        (1024, 64),
+        (usize::MAX, 64),
+    ] {
+        assert_eq!(recv_buffer_size(parallel), kib * 1024);
+    }
 }
 
 #[cfg(test)]
