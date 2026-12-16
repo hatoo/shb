@@ -3,7 +3,7 @@ use std::time::Duration;
 use anyhow::Result;
 
 use crate::Args;
-use crate::stats::{PERCENTILES, Stats, latency_summary};
+use crate::stats::{PERCENTILES, Stats};
 
 /// Format a percentile label like oha: "50" / "99.9" / "99.99"
 fn percentile_label(p: f64) -> String {
@@ -76,7 +76,7 @@ pub fn print_report(args: &Args, threads: usize, stats: &mut Stats, elapsed: Dur
         }
     }
 
-    if let Some(l) = latency_summary(stats.latencies_ns.make_contiguous()) {
+    if let Some(l) = stats.latencies_ns.summary() {
         println!("Latency (ms):");
         println!(
             "  min {:.3}  mean {:.3}  max {:.3}",
@@ -105,7 +105,7 @@ pub fn print_json_report(
         .filter(|&(_, &n)| n > 0)
         .map(|(code, &n)| (code.to_string(), n.into()))
         .collect();
-    let latency = latency_summary(stats.latencies_ns.make_contiguous()).map(|l| {
+    let latency = stats.latencies_ns.summary().map(|l| {
         let mut obj = serde_json::Map::new();
         obj.insert("min".to_string(), l.min.into());
         obj.insert("mean".to_string(), l.mean.into());

@@ -167,6 +167,11 @@ pub struct LatencySummary {
     pub percentiles: [f64; 9],
 }
 
+fn percentile_ranks(len: usize) -> [usize; PERCENTILES.len()] {
+    // Same index formula as oha: floor(p/100 * len), clamped to the last element.
+    PERCENTILES.map(|p| ((p / 100.0 * len as f64) as usize).min(len - 1))
+}
+
 /// Selects exact percentile ranks in place; large unordered samples do not need
 /// a full sort or copy. The sample multiset is preserved, but its order is
 /// unspecified.
@@ -178,8 +183,7 @@ pub fn latency_summary(latencies_ns: &mut [u64]) -> Option<LatencySummary> {
     let len = lat.len();
     // The total can exceed u64 even when every individual sample fits.
     let mean = lat.iter().map(|&ns| u128::from(ns)).sum::<u128>() as f64 / len as f64 / 1e9;
-    // Same index formula as oha: floor(p/100 * len), clamped to the last element.
-    let ranks = PERCENTILES.map(|p| ((p / 100.0 * len as f64) as usize).min(len - 1));
+    let ranks = percentile_ranks(len);
 
     // Sorting is cheaper for small inputs. Preserve the linear ordered-input
     // path too: selection would repeatedly partition those same samples.
