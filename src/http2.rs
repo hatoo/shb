@@ -5,6 +5,7 @@
 
 mod conn;
 mod hpack;
+use hpack::{DynamicTable, Table};
 
 mod transport;
 use transport::{FeedStatus, Plaintext, Tls, Transport};
@@ -36,7 +37,7 @@ use io_uring::{Submitter, cqueue, squeue, types};
 pub use crate::budget::Timeouts;
 
 impl<B: RunBudget> RunControl<B> {
-    fn stop<T: Transport>(&mut self, conns: &mut [Conn<T>], stats: &mut Stats) {
+    fn stop<T: Transport, D: Table>(&mut self, conns: &mut [Conn<T, D>], stats: &mut Stats) {
         if self.stop_issuing() {
             // These attempts were waiting for an answer on their connection
             // before becoming retryable. Once issuing ends they cannot retry.
@@ -46,7 +47,7 @@ impl<B: RunBudget> RunControl<B> {
         }
     }
 
-    fn refresh<T: Transport>(&mut self, conns: &mut [Conn<T>], stats: &mut Stats) {
+    fn refresh<T: Transport, D: Table>(&mut self, conns: &mut [Conn<T, D>], stats: &mut Stats) {
         if !self.stopped && self.issuing_ended() {
             self.stop(conns, stats);
         }
@@ -105,12 +106,12 @@ fn warn_once(what: &str) {
     }
 }
 
-struct Conn<T: Transport = Plaintext> {
+struct Conn<T: Transport = Plaintext, D: Table = ()> {
     fd: RawFd,
     /// Whether the TCP connection is established (true after a successful Connect CQE)
     connected: bool,
     /// HTTP/2 connection state machine (recreated per TCP connection)
-    h2: Option<Connection>,
+    h2: Option<Connection<D>>,
     transport: T,
     /// Bytes currently being sent; must stay untouched while a Send is in flight
     out: Vec<u8>,
@@ -136,7 +137,7 @@ struct Conn<T: Transport = Plaintext> {
     idle_since: Instant,
 }
 
-impl<T: Transport> Conn<T> {
+impl<T: Transport, D: Table> Conn<T, D> {
     fn live(&self) -> usize {
         self.h2.as_ref().map_or(0, |h| h.open.len())
     }
@@ -146,7 +147,7 @@ impl<T: Transport> Conn<T> {
     #[cfg(test)]
     fn mock_open(&mut self, id: u64, start: Instant) {
         self.h2
-            .get_or_insert_with(Connection::new)
+            .get_or_insert_with(Connection::with_table)
             .mock_open(id, start);
     }
 
@@ -222,7 +223,7 @@ impl<T: Transport> Conn<T> {
     }
 }
 
-impl<T: Transport> Drop for Conn<T> {
+impl<T: Transport, D: Table> Drop for Conn<T, D> {
     fn drop(&mut self) {
         // The worker drops its ring before its connections, including when
         // submission/cancellation fails and it exits without normal teardown.
@@ -236,15 +237,15 @@ impl<T: Transport> Drop for Conn<T> {
 /// SETTINGS_MAX_CONCURRENT_STREAMS limit); filling is retried after
 /// completions.
 #[cfg(test)]
-fn fill_streams<B: RunBudget, T: Transport>(
-    conn: &mut Conn<T>,
+fn fill_streams<B: RunBudget, T: Transport, D: Table>(
+    conn: &mut Conn<T, D>,
     header_block: &[u8],
     body: &[u8],
     parallel: usize,
     started: &mut u64,
     control: &RunControl<B>,
 ) {
-    fill_streams_paced::<_, _, T>(
+    fill_streams_paced(
         conn,
         header_block,
         body,
@@ -257,8 +258,8 @@ fn fill_streams<B: RunBudget, T: Transport>(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn fill_streams_paced<P: Pacer, B: RunBudget, T: Transport>(
-    conn: &mut Conn<T>,
+fn fill_streams_paced<P: Pacer, B: RunBudget, T: Transport, D: Table>(
+    conn: &mut Conn<T, D>,
     header_block: &[u8],
     body: &[u8],
     parallel: usize,
@@ -315,11 +316,11 @@ fn fill_streams_paced<P: Pacer, B: RunBudget, T: Transport>(
 
 /// Finish kernel access to this socket and its send storage before reusing the
 /// connection. Closing the raw fd or replacing the fixed slot alone does neither.
-fn retire<T: Transport>(
+fn retire<T: Transport, D: Table>(
     submitter: &Submitter<'_>,
     sq: &mut squeue::SubmissionQueue<'_>,
     conn_idx: usize,
-    conn: &mut Conn<T>,
+    conn: &mut Conn<T, D>,
 ) -> Result<()> {
     if conn.fd >= 0 {
         // Fixed-file SQEs resolve their socket at submission. A partial send
@@ -355,7 +356,7 @@ fn retire<T: Transport>(
 
 /// Admission changes only when this connection handles I/O, times out, or
 /// opens streams. Body/window progress is still processed on receive events.
-fn ready_to_start<T: Transport>(conn: &Conn<T>, parallel: usize) -> bool {
+fn ready_to_start<T: Transport, D: Table>(conn: &Conn<T, D>, parallel: usize) -> bool {
     conn.fd < 0
         || (!conn.transport.is_handshaking()
             && !conn.goaway
@@ -365,11 +366,11 @@ fn ready_to_start<T: Transport>(conn: &Conn<T>, parallel: usize) -> bool {
 
 /// Move pending h2 output into the send buffer and submit it, unless a send
 /// is already in flight
-fn flush<T: Transport>(
+fn flush<T: Transport, D: Table>(
     submitter: &Submitter<'_>,
     sq: &mut squeue::SubmissionQueue<'_>,
     conn_idx: usize,
-    conn: &mut Conn<T>,
+    conn: &mut Conn<T, D>,
 ) -> Result<()> {
     if conn.sending {
         return Ok(());
@@ -425,21 +426,21 @@ impl PendingFlush {
 }
 
 /// One flush per marked slot, using the current connection generation.
-fn flush_pending<T: Transport>(
+fn flush_pending<T: Transport, D: Table>(
     submitter: &Submitter<'_>,
     sq: &mut squeue::SubmissionQueue<'_>,
-    conns: &mut [Conn<T>],
+    conns: &mut [Conn<T, D>],
     pending: &mut PendingFlush,
 ) -> Result<()> {
-    pending.drain(|conn_idx| flush::<T>(submitter, sq, conn_idx, &mut conns[conn_idx]))
+    pending.drain(|conn_idx| flush(submitter, sq, conn_idx, &mut conns[conn_idx]))
 }
 
 /// Account for sends completed by the last submission, after the request
 /// budget was met. This pass does not retry partial sends or process responses.
 /// The later best-effort GOAWAY uses libc::send and remains outside this count.
-fn drain_final_completions<T: Transport>(
+fn drain_final_completions<T: Transport, D: Table>(
     cq: &mut cqueue::CompletionQueue<'_>,
-    conns: &mut [Conn<T>],
+    conns: &mut [Conn<T, D>],
     buf_ring: &mut BufRing,
     stats: &mut Stats,
 ) {
@@ -523,8 +524,8 @@ impl Drop for Direct<'_> {
 
 /// Adapt synthetic events to the worker path used after parsing a response.
 #[cfg(test)]
-fn process_events<T: Transport>(
-    conn: &mut Conn<T>,
+fn process_events<T: Transport, D: Table>(
+    conn: &mut Conn<T, D>,
     events: &[Event],
     stats: &mut Stats,
     started: &mut u64,
@@ -570,8 +571,8 @@ fn process_events<T: Transport>(
 /// rejections until then. This also bounds retries on a counted run when
 /// the peer rejects every stream on every connection.
 #[allow(clippy::too_many_arguments)]
-fn process_events_paced<P: Pacer, T: Transport>(
-    conn: &mut Conn<T>,
+fn process_events_paced<P: Pacer, T: Transport, D: Table>(
+    conn: &mut Conn<T, D>,
     events: &[Event],
     stats: &mut Stats,
     started: &mut u64,
@@ -682,8 +683,8 @@ pub fn run_worker_paced<P: Pacer>(
     dynamic_table: bool,
     pace: P,
 ) -> Result<Stats> {
-    if let Some(setup) = tls_setup {
-        run_worker_with_transport::<P, Tls>(
+    match (tls_setup, dynamic_table) {
+        (Some(setup), true) => run_worker_with_transport::<P, Tls, Box<DynamicTable>>(
             target,
             setup,
             connections,
@@ -692,11 +693,20 @@ pub fn run_worker_paced<P: Pacer>(
             busy_poll,
             timeouts,
             parallel,
-            dynamic_table,
             pace,
-        )
-    } else {
-        run_worker_with_transport::<P, Plaintext>(
+        ),
+        (Some(setup), false) => run_worker_with_transport::<P, Tls, ()>(
+            target,
+            setup,
+            connections,
+            budget,
+            batch_config,
+            busy_poll,
+            timeouts,
+            parallel,
+            pace,
+        ),
+        (None, true) => run_worker_with_transport::<P, Plaintext, Box<DynamicTable>>(
             target,
             &(),
             connections,
@@ -705,15 +715,25 @@ pub fn run_worker_paced<P: Pacer>(
             busy_poll,
             timeouts,
             parallel,
-            dynamic_table,
             pace,
-        )
+        ),
+        (None, false) => run_worker_with_transport::<P, Plaintext, ()>(
+            target,
+            &(),
+            connections,
+            budget,
+            batch_config,
+            busy_poll,
+            timeouts,
+            parallel,
+            pace,
+        ),
     }
 }
 
 // Select transport once, keeping TLS branches out of the plaintext loop.
 #[allow(clippy::too_many_arguments)]
-fn run_worker_with_transport<P: Pacer, T: Transport>(
+fn run_worker_with_transport<P: Pacer, T: Transport, D: Table>(
     target: &Target,
     setup: &T::Setup,
     connections: usize,
@@ -722,11 +742,10 @@ fn run_worker_with_transport<P: Pacer, T: Transport>(
     busy_poll: bool,
     timeouts: Timeouts,
     parallel: usize,
-    dynamic_table: bool,
     pace: P,
 ) -> Result<Stats> {
     match pace.budget(budget) {
-        Budget::Requests(n) => run_worker_with_budget::<P, _, T>(
+        Budget::Requests(n) => run_worker_with_budget::<P, _, T, D>(
             target,
             setup,
             connections,
@@ -735,10 +754,9 @@ fn run_worker_with_transport<P: Pacer, T: Transport>(
             busy_poll,
             timeouts,
             parallel,
-            dynamic_table,
             pace,
         ),
-        Budget::Duration(d) => run_worker_with_budget::<P, _, T>(
+        Budget::Duration(d) => run_worker_with_budget::<P, _, T, D>(
             target,
             setup,
             connections,
@@ -747,7 +765,6 @@ fn run_worker_with_transport<P: Pacer, T: Transport>(
             busy_poll,
             timeouts,
             parallel,
-            dynamic_table,
             pace,
         ),
     }
@@ -757,7 +774,7 @@ fn run_worker_with_transport<P: Pacer, T: Transport>(
 // event loops have independent stack/register allocation.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
+fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport, D: Table>(
     target: &Target,
     setup: &T::Setup,
     connections: usize,
@@ -766,7 +783,6 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
     busy_poll: bool,
     timeouts: Timeouts,
     parallel: usize,
-    dynamic_table: bool,
     mut pace: P,
 ) -> Result<Stats> {
     if connections == 0 || budget.is_empty() {
@@ -791,7 +807,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
     // buffers that have already been freed.
     let buf_entries = (connections * 2).next_power_of_two().clamp(64, 32768) as u16;
     let mut buf_ring = BufRing::new(buf_entries)?;
-    let mut conns: Vec<Conn<T>> = Vec::with_capacity(connections);
+    let mut conns: Vec<Conn<T, D>> = Vec::with_capacity(connections);
     for _ in 0..connections {
         conns.push(Conn::new());
     }
@@ -894,7 +910,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
                     )?;
                 }
                 let before = started;
-                fill_streams_paced::<_, _, T>(
+                fill_streams_paced(
                     conn,
                     &header_block,
                     &target.body,
@@ -909,7 +925,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
                 }
                 ready.set(conn_idx, ready_to_start(conn, parallel));
             }
-            flush_pending::<T>(&submitter, &mut sq, &mut conns, &mut pending_flush)?;
+            flush_pending(&submitter, &mut sq, &mut conns, &mut pending_flush)?;
         }
         // Pacing has its own compile-time wait path. Unlimited retains the
         // submission/wait or busy-poll behavior without timer management.
@@ -1058,14 +1074,14 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
                         // neither goes until the handshake is done and the
                         // server has agreed to h2; this flush carries the
                         // ClientHello.
-                        let mut h2 = Connection::with_dynamic_table(dynamic_table);
+                        let mut h2 = Connection::<D>::with_table();
                         h2.set_status_events(P::TRACE);
                         if target.method == "HEAD" {
                             h2.set_head_request();
                         }
                         conn.transport.connect(setup, &mut h2)?;
                         conn.h2 = Some(h2);
-                        fill_streams_paced::<_, _, T>(
+                        fill_streams_paced(
                             conn,
                             &header_block,
                             &target.body,
@@ -1215,7 +1231,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
                             // gained by waiting for it to close
                             Ok(()) if conn.goaway && conn.live() == 0 => conn_broken = true,
                             Ok(()) => {
-                                fill_streams_paced::<_, _, T>(
+                                fill_streams_paced(
                                     conn,
                                     &header_block,
                                     &target.body,
@@ -1280,7 +1296,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport>(
         // One send per connection for everything this batch produced. Sending
         // from each completion instead put a request on the wire on its own,
         // and TCP_NODELAY made each one its own segment.
-        flush_pending::<T>(&submitter, &mut sq, &mut conns, &mut pending_flush)?;
+        flush_pending(&submitter, &mut sq, &mut conns, &mut pending_flush)?;
     }
 
     stats.finish_requests(

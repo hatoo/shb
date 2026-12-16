@@ -279,15 +279,15 @@ const SLOTS: usize = TABLE_SIZE as usize / 32;
 const OTHER: u16 = u16::MAX;
 const BAD_STATUS: u16 = u16::MAX - 1;
 
-struct DynamicTable {
+pub(super) struct DynamicTable {
     entries: [u16; SLOTS],
     head: usize,
     len: usize,
     limit: usize,
 }
 
-impl DynamicTable {
-    pub fn new() -> Self {
+impl Default for DynamicTable {
+    fn default() -> Self {
         Self {
             entries: [OTHER; SLOTS],
             head: 0,
@@ -295,7 +295,28 @@ impl DynamicTable {
             limit: SLOTS,
         }
     }
+}
 
+pub(super) trait Table: Default {
+    const SIZE: u32;
+    fn table(&mut self) -> Option<&mut DynamicTable>;
+}
+
+impl Table for () {
+    const SIZE: u32 = 0;
+    fn table(&mut self) -> Option<&mut DynamicTable> {
+        None
+    }
+}
+
+impl Table for Box<DynamicTable> {
+    const SIZE: u32 = TABLE_SIZE;
+    fn table(&mut self) -> Option<&mut DynamicTable> {
+        Some(self)
+    }
+}
+
+impl DynamicTable {
     fn lookup(table: Option<&Self>, index: u32) -> Result<u16> {
         match index {
             0 => bail!("invalid HPACK index"),
@@ -317,31 +338,23 @@ impl DynamicTable {
     }
 }
 
-pub(super) struct ResponseDecoder {
-    dynamic: Option<Box<DynamicTable>>,
+pub(super) struct ResponseDecoder<D> {
+    dynamic: D,
     // Only blocks independent of the dynamic table may bypass parsing.
     cached: Option<(Vec<u8>, ResponseHeaders)>,
 }
 
-impl ResponseDecoder {
-    pub fn new(dynamic: bool) -> Self {
+impl<D: Table> ResponseDecoder<D> {
+    pub fn new() -> Self {
         Self {
-            dynamic: dynamic.then(|| Box::new(DynamicTable::new())),
+            dynamic: D::default(),
             cached: None,
-        }
-    }
-
-    pub fn table_size(&self) -> u32 {
-        if self.dynamic.is_some() {
-            TABLE_SIZE
-        } else {
-            0
         }
     }
 
     #[inline]
     pub fn leading_status(&self, block: &[u8]) -> Option<u16> {
-        if self.dynamic.is_some() {
+        if D::SIZE != 0 {
             return None;
         }
         leading_status(block)
@@ -370,7 +383,7 @@ impl ResponseDecoder {
     fn scan(&mut self, block: &[u8]) -> Result<ResponseHeaders> {
         const CACHE_LIMIT: usize = 128;
         let mut cacheable = block.len() <= CACHE_LIMIT;
-        let mut table = self.dynamic.as_deref_mut();
+        let mut table = self.dynamic.table();
         let mut pos = 0;
         let mut first_status = OTHER;
         while pos < block.len() {
@@ -453,7 +466,7 @@ fn leading_status(block: &[u8]) -> Option<u16> {
 
 #[cfg(test)]
 pub fn decode_response(block: &[u8]) -> Result<ResponseHeaders> {
-    ResponseDecoder::new(false).decode(block)
+    ResponseDecoder::<()>::new().decode(block)
 }
 
 #[cfg(test)]
@@ -644,7 +657,9 @@ mod tests {
                 block.extend_from_slice(tail);
                 assert_eq!(decode_response(&block).unwrap().status, Some(200));
                 assert!(
-                    ResponseDecoder::new(true).decode(&block).is_err(),
+                    ResponseDecoder::<Box<DynamicTable>>::new()
+                        .decode(&block)
+                        .is_err(),
                     "{block:?}"
                 );
             }
@@ -957,7 +972,7 @@ mod tests {
 
     #[test]
     fn dynamic_status_follows_insertions_and_indexed_names() {
-        let mut decoder = ResponseDecoder::new(true);
+        let mut decoder = ResponseDecoder::<Box<DynamicTable>>::new();
         let mut status = |block: &[u8]| decoder.decode(block).unwrap().status;
         assert_eq!(status(b"\x48\x03201"), Some(201));
         assert_eq!(status(b"\xbe"), Some(201));
@@ -976,7 +991,7 @@ mod tests {
 
     #[test]
     fn dynamic_status_wraps_and_resets_on_zero_size() {
-        let mut decoder = ResponseDecoder::new(true);
+        let mut decoder = ResponseDecoder::<Box<DynamicTable>>::new();
         for i in 0..3 * SLOTS {
             let code = 200 + (i % 100) as u16;
             let block = format!("H\x03{code}");
@@ -998,7 +1013,7 @@ mod tests {
 
     #[test]
     fn malformed_indexed_status_preserves_the_name() {
-        let mut decoder = ResponseDecoder::new(true);
+        let mut decoder = ResponseDecoder::<Box<DynamicTable>>::new();
         assert!(decoder.decode(b"\x48\x03bad").unwrap().malformed);
         assert!(decoder.decode(&[0xbe]).unwrap().malformed);
         assert_eq!(decoder.decode(b"\x7e\x03503").unwrap().status, Some(503));

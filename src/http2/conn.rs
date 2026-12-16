@@ -138,7 +138,7 @@ impl OpenStream {
     }
 }
 
-pub struct Connection {
+pub struct Connection<D = ()> {
     /// Bytes waiting to be written to the socket
     out: Vec<u8>,
     /// The last buffer the sender finished with, waiting to become `out` again
@@ -147,7 +147,7 @@ pub struct Connection {
     pending: Vec<u8>,
     /// Header block fragments of a HEADERS still awaiting END_HEADERS
     header_block: Vec<u8>,
-    decoder: hpack::ResponseDecoder,
+    decoder: hpack::ResponseDecoder<D>,
     /// Stream awaiting CONTINUATION, or zero when no field block is pending.
     /// The first fragment may be empty, so the buffer length is not its state.
     header_stream: u32,
@@ -197,7 +197,14 @@ pub struct Connection {
     emit_status: bool,
 }
 
+#[cfg(test)]
 impl Connection {
+    pub fn new() -> Self {
+        Self::with_table()
+    }
+}
+
+impl<D: hpack::Table> Connection<D> {
     #[cfg(test)]
     pub(super) fn mock_open(&mut self, id: u64, start: Instant) {
         self.open.push(
@@ -213,18 +220,13 @@ impl Connection {
         );
     }
 
-    #[cfg(test)]
-    pub fn new() -> Self {
-        Self::with_dynamic_table(false)
-    }
-
-    pub(super) fn with_dynamic_table(enabled: bool) -> Self {
+    pub(super) fn with_table() -> Self {
         Connection {
             out: Vec::with_capacity(4096),
             spare: Vec::new(),
             pending: Vec::new(),
             header_block: Vec::new(),
-            decoder: hpack::ResponseDecoder::new(enabled),
+            decoder: hpack::ResponseDecoder::new(),
             header_stream: 0,
             header_end_stream: false,
             next_id: 1,
@@ -269,7 +271,7 @@ impl Connection {
         let peer_drew = std::mem::take(&mut self.out);
         self.out.extend_from_slice(PREFACE);
         let settings: [(u16, u32); 3] = [
-            (SETTINGS_HEADER_TABLE_SIZE, self.decoder.table_size()),
+            (SETTINGS_HEADER_TABLE_SIZE, D::SIZE),
             (SETTINGS_ENABLE_PUSH, 0),
             (SETTINGS_INITIAL_WINDOW_SIZE, MAX_WINDOW),
         ];
@@ -1353,7 +1355,7 @@ mod tests {
         wire.extend(frame(HEADERS, FLAG_END_HEADERS, 5, b"\xbf"));
         wire.extend(frame(DATA, FLAG_END_STREAM, 5, b"ok"));
         for cut in 0..=wire.len() {
-            let mut c = Connection::with_dynamic_table(true);
+            let mut c = Connection::<Box<hpack::DynamicTable>>::with_table();
             c.initiate();
             let preface = c.take_output().unwrap();
             assert_eq!(
