@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU16, Ordering};
 use anyhow::{Context, Result, bail};
 use io_uring::types;
 
-/// Default TCP receive buffer size. HTTP/3 sizes its buffers for UDP GRO.
+/// Default TCP receive buffer size. HTTP/2 can use larger buffers at high parallelism.
 pub const RECV_BUF_SIZE: usize = 16 * 1024;
 
 /// Provided buffer ring for one-shot and multishot receives.
@@ -43,7 +43,7 @@ impl BufRing {
         Self::with_buffer_size(entries, RECV_BUF_SIZE)
     }
 
-    /// Protocol-specific capacity; TCP workers keep their existing 16 KiB buffers.
+    /// Set the capacity of each buffer independently of the ring entry count.
     pub fn with_buffer_size(entries: u16, buffer_size: usize) -> Result<Self> {
         assert!(entries.is_power_of_two());
         assert!(buffer_size > 0 && buffer_size <= u32::MAX as usize);
