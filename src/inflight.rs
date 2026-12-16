@@ -23,9 +23,6 @@ pub struct Ring<T, const SHIFT: u32, const OFFSET: u64> {
     base: u64,
     /// How many slots hold a request
     open: usize,
-    /// The `head` at which the retired prefix has grown enough to be worth
-    /// moving the rest down over it
-    compact_at: usize,
 }
 
 /// Minimum retired prefix length before moving the remaining slots.
@@ -52,6 +49,7 @@ impl<T> H2Ring<T> {
     /// Append a batch of consecutive odd stream IDs in wire order.
     pub fn extend_streams(&mut self, first: u32, streams: impl Iterator<Item = T>) {
         let base = u64::from(first >> 1);
+        self.prepare_append();
         if self.slots.is_empty() {
             self.base = base;
         }
@@ -98,7 +96,6 @@ impl<T> H2Ring<T> {
             self.base += self.live() as u64;
             self.head = 0;
             self.open = 0;
-            self.compact_at = COMPACT_FLOOR;
             let clear = ClearOnDrop(&mut self.slots);
             for slot in &mut clear.0[retired_prefix..] {
                 if let Some(item) = slot.take() {
@@ -131,7 +128,6 @@ impl<T, const SHIFT: u32, const OFFSET: u64> Ring<T, SHIFT, OFFSET> {
             head: 0,
             base: 0,
             open: 0,
-            compact_at: COMPACT_FLOOR,
         }
     }
 
@@ -151,11 +147,11 @@ impl<T, const SHIFT: u32, const OFFSET: u64> Ring<T, SHIFT, OFFSET> {
         self.head = 0;
         self.base = 0;
         self.open = 0;
-        self.compact_at = COMPACT_FLOOR;
     }
 
     pub fn push(&mut self, stream_id: u64, item: T) {
         let n = stream_id >> SHIFT;
+        self.prepare_append();
         if self.slots.is_empty() {
             self.base = n;
         }
@@ -230,13 +226,11 @@ impl<T, const SHIFT: u32, const OFFSET: u64> Ring<T, SHIFT, OFFSET> {
             // out, and neither is the common case.
             if matches!(self.slots.get(self.head), None | Some(None)) {
                 self.settle();
-            } else if self.head >= self.compact_at {
-                self.compact();
             }
         }
     }
 
-    /// Advance past completed requests and clear or compact the slots if needed.
+    /// Advance past completed requests and clear the slots if drained.
     #[cold]
     fn settle(&mut self) {
         while matches!(self.slots.get(self.head), Some(None)) {
@@ -246,20 +240,23 @@ impl<T, const SHIFT: u32, const OFFSET: u64> Ring<T, SHIFT, OFFSET> {
         if self.head == self.slots.len() {
             self.slots.clear();
             self.head = 0;
-            self.compact_at = COMPACT_FLOOR;
-        } else if self.head >= self.compact_at {
+        }
+    }
+
+    /// Wait until we append to reclaim the prefix. A batch of responses
+    /// often drains the ring, in which case no slots need to move at all.
+    /// Move at most one remaining slot per retired slot.
+    #[inline]
+    fn prepare_append(&mut self) {
+        if self.head >= COMPACT_FLOOR && self.head >= self.live() {
             self.compact();
         }
     }
 
-    /// Discard the retired prefix. The next compaction waits until at least
-    /// as many slots have retired as remain here, subject to `COMPACT_FLOOR`.
-    /// An unfinished request at the front prevents the prefix from advancing.
     #[cold]
     fn compact(&mut self) {
         self.slots.drain(..self.head);
         self.head = 0;
-        self.compact_at = self.slots.len().max(COMPACT_FLOOR);
     }
 
     /// Slots the vector is holding on to, retired ones included. Only the
@@ -368,7 +365,7 @@ mod tests {
     }
 
     #[test]
-    fn inspect_and_remove_compacts_while_a_suffix_remains() {
+    fn compact_a_surviving_suffix_only_on_append() {
         let mut ring = h3();
         for n in 0..256 {
             ring.push(n * 4, n as u32);
@@ -377,11 +374,29 @@ mod tests {
             assert_eq!(ring.remove_with(n * 4, |x| *x), Some(n as u32));
         }
         assert_eq!(ring.len(), 56);
-        assert!(ring.footprint() < 256);
-        for n in 200..256 {
+        assert_eq!(ring.footprint(), 256);
+        ring.push(256 * 4, 256);
+        assert_eq!(ring.footprint(), 57);
+        for n in 200..=256 {
             assert_eq!(ring.remove_with(n * 4, |x| *x), Some(n as u32));
         }
         assert!(ring.is_empty());
+    }
+
+    #[test]
+    fn batch_append_preserves_stream_ids_across_compaction() {
+        let mut ring = h2();
+        ring.extend_streams(1, 0..128);
+        for n in 0..64 {
+            assert_eq!(ring.remove_response(2 * n + 1, |x| *x), Some(n));
+        }
+        assert_eq!(ring.footprint(), 128);
+        ring.extend_streams(257, 128..192);
+        assert_eq!(ring.footprint(), 128);
+        for n in 64..192 {
+            assert_eq!(ring.remove_response(2 * n + 1, |x| *x), Some(n));
+        }
+        assert_eq!(ring.footprint(), 0);
     }
 
     /// HTTP/3: client bidirectional streams are 0, 4, 8
@@ -404,8 +419,10 @@ mod tests {
         for n in 0..65 {
             ring.take(4 * n);
         }
+        ring.push(4 * 96, 96);
+        assert_eq!(ring.head, 0);
         let entries: Vec<_> = ring.entries_mut().map(|(id, value)| (id, *value)).collect();
-        let expected: Vec<_> = (65..96)
+        let expected: Vec<_> = (65..=96)
             .filter(|&n| n != 80)
             .map(|n| (4 * n, n as u32))
             .collect();

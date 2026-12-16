@@ -16,7 +16,6 @@ fn check(ring: &mut H2Ring<u32>, model: &BTreeMap<u32, u32>) {
     } else {
         assert!(ring.slots.is_empty());
         assert_eq!(ring.head, 0);
-        assert_eq!(ring.compact_at, COMPACT_FLOOR);
     }
     for (&id, &value) in model {
         assert_eq!(ring.get_mut(id.into()).copied(), Some(value));
