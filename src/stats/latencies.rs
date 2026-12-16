@@ -7,10 +7,18 @@ pub struct LatencySamples {
     sealed: Vec<Vec<u64>>,
     sealed_len: usize,
     current: Vec<u64>,
+    // (stored sample index, number of additional copies). Singleton samples
+    // keep the original dense layout, including all traced requests.
+    repeats: Vec<(usize, usize)>,
+    extra: usize,
 }
 
 impl LatencySamples {
     pub fn len(&self) -> usize {
+        self.stored_len() + self.extra
+    }
+
+    fn stored_len(&self) -> usize {
         self.sealed_len + self.current.len()
     }
 
@@ -38,6 +46,12 @@ impl LatencySamples {
 
     #[inline]
     pub(super) fn push_repeated(&mut self, sample: u64, mut count: usize) {
+        // A run costs one sample and two usizes. Store short runs directly.
+        if count >= 4 {
+            self.repeats.push((self.stored_len(), count - 1));
+            self.extra += count - 1;
+            return self.push(sample);
+        }
         if count == 1 {
             return self.push(sample);
         }
@@ -68,10 +82,23 @@ impl LatencySamples {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &u64> {
+        self.groups()
+            .flat_map(|(ns, count)| std::iter::repeat_n(ns, count))
+    }
+
+    fn groups(&self) -> impl Iterator<Item = (&u64, usize)> {
+        let mut repeats = self.repeats.iter().peekable();
         self.sealed
             .iter()
             .flat_map(|chunk| chunk.iter())
             .chain(self.current.iter())
+            .enumerate()
+            .map(move |(i, ns)| {
+                let count = repeats
+                    .next_if(|&&(at, _)| i == at)
+                    .map_or(1, |&(_, extra)| extra + 1);
+                (ns, count)
+            })
     }
 
     /// Transfer ownership in worker order without copying any sample buffers.
@@ -83,16 +110,59 @@ impl LatencySamples {
             *self = other;
             return;
         }
+        let offset = self.stored_len();
+        self.extra += other.extra;
+        self.repeats.extend(
+            other
+                .repeats
+                .into_iter()
+                .map(|(i, extra)| (offset + i, extra)),
+        );
         self.seal_current();
         self.sealed_len += other.sealed_len;
         self.sealed.append(&mut other.sealed);
         self.current = other.current;
     }
 
+    pub fn summary(&mut self) -> Option<super::LatencySummary> {
+        // A weighted pair occupies two words. Keep the existing selection
+        // path when the dense representation is smaller.
+        if self.extra <= self.stored_len() {
+            return super::latency_summary(self.make_contiguous());
+        }
+        let mut groups = Vec::with_capacity(self.stored_len());
+        let mut sum = 0u128;
+        for (&ns, count) in self.groups() {
+            sum += ns as u128 * count as u128;
+            groups.push((ns, count));
+        }
+        groups.sort_unstable_by_key(|&(ns, _)| ns);
+        let mut i = 0;
+        let mut end = groups[0].1;
+        let percentiles = super::percentile_ranks(self.len()).map(|rank| {
+            while rank >= end {
+                i += 1;
+                end += groups[i].1;
+            }
+            groups[i].0 as f64 / 1e9
+        });
+        Some(super::LatencySummary {
+            min: groups[0].0 as f64 / 1e9,
+            mean: sum as f64 / self.len() as f64 / 1e9,
+            max: groups.last().unwrap().0 as f64 / 1e9,
+            percentiles,
+        })
+    }
+
     /// Reporting only: materialize once, after the benchmark clock has stopped.
     /// A single chunk retains its allocation; multiple chunks use one exact
     /// reservation, freeing each old buffer as it is consumed.
     pub fn make_contiguous(&mut self) -> &mut Vec<u64> {
+        if self.extra != 0 {
+            let mut expanded = Vec::with_capacity(self.len());
+            expanded.extend(self.iter().copied());
+            *self = expanded.into();
+        }
         debug_assert!(self.capacity() >= self.len());
         if !self.sealed.is_empty() {
             let mut samples = Vec::with_capacity(self.len());
@@ -137,6 +207,48 @@ impl<const N: usize> PartialEq<[u64; N]> for LatencySamples {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn weighted_summary_matches_expanded_samples_across_workers() {
+        for large_run in [4, 512, CHUNK_SAMPLES + 1] {
+            let mut combined = LatencySamples::default();
+            let mut expected = Vec::new();
+            for worker in 0..3 {
+                let mut part = LatencySamples::default();
+                for i in 0..257 {
+                    let count = if i % 29 == 0 { large_run } else { i % 4 };
+                    let ns = [0, 5, u64::MAX, 73, 5, 11][(worker + i) % 6];
+                    part.push_repeated(ns, count);
+                    expected.extend(std::iter::repeat_n(ns, count));
+                }
+                combined.append(part);
+            }
+            assert_eq!(combined, expected);
+            assert_eq!(combined.clone().make_contiguous(), &expected);
+            let actual = combined.summary().unwrap();
+            let oracle = super::super::latency_summary(&mut expected.clone()).unwrap();
+            assert_eq!(actual.percentiles, oracle.percentiles);
+            assert_eq!(actual.mean, oracle.mean);
+            assert_eq!(actual.min, oracle.min);
+            assert_eq!(actual.max, oracle.max);
+            if large_run > 4 {
+                assert!(combined.stored_len() < combined.len() / 2);
+            }
+        }
+    }
+
+    #[test]
+    fn large_batch_has_one_stored_value_and_exact_ranks() {
+        let mut samples = LatencySamples::default();
+        samples.push_repeated(u64::MAX, 1_000_000);
+        assert_eq!(samples.stored_len(), 1);
+        assert_eq!(samples.len(), 1_000_000);
+        assert_eq!(
+            samples.summary().unwrap().percentiles,
+            [u64::MAX as f64 / 1e9; 9]
+        );
+        assert_eq!(samples.stored_len(), 1);
+    }
 
     #[test]
     fn repeated_samples_span_partial_and_full_chunks() {
