@@ -218,6 +218,17 @@ impl Batch {
     }
 }
 
+/// Progress through the consecutive response pairs in one receive.
+enum ResponseCursor {
+    Batch {
+        next: u32,
+        end: u32,
+        start: Instant,
+        no_body: bool,
+    },
+    Ring(usize),
+}
+
 impl OpenStreams {
     pub(super) fn len(&self) -> usize {
         self.batched + self.ring.len()
@@ -259,41 +270,62 @@ impl OpenStreams {
         self.ring.slot(index).copied()
     }
 
-    /// `retired` counts completed slots within the front batch or ring.
-    /// Pop a finished batch immediately so the same receive can continue
-    /// with the next batch's start time.
-    #[inline(always)]
-    fn ordered(&mut self, stream: u32, retired: &mut usize) -> Option<(u16, bool, Instant)> {
-        if let Some(batch) = self.batches.front() {
-            if batch.first.id + 2 * *retired as u32 != stream {
-                return None;
-            }
-            let result = (0, batch.first.no_body, batch.first.start);
-            *retired += 1;
-            if *retired == batch.count {
-                self.batched -= batch.count;
-                self.batches.pop_front();
-                *retired = 0;
-            }
-            Some(result)
-        } else {
-            let s = self.ring.slot(*retired).filter(|s| s.id == stream)?;
-            *retired += 1;
-            Some((s.status, s.no_body, s.start))
+    fn cursor(&self) -> ResponseCursor {
+        match self.batches.front() {
+            Some(batch) => ResponseCursor::Batch {
+                next: batch.first.id,
+                end: batch.first.id + 2 * batch.count as u32,
+                start: batch.first.start,
+                no_body: batch.first.no_body,
+            },
+            None => ResponseCursor::Ring(0),
         }
     }
 
-    fn retire_prefix(&mut self, n: usize) {
-        if n == 0 {
-            return;
+    #[inline(always)]
+    fn ordered(
+        &mut self,
+        stream: u32,
+        cursor: &mut ResponseCursor,
+    ) -> Option<(u16, bool, Instant)> {
+        match cursor {
+            ResponseCursor::Batch {
+                next,
+                end,
+                start,
+                no_body,
+            } => {
+                if *next != stream {
+                    return None;
+                }
+                let result = (0, *no_body, *start);
+                *next += 2;
+                if *next == *end {
+                    self.batched -= self.batches.pop_front().unwrap().count;
+                    *cursor = self.cursor();
+                }
+                Some(result)
+            }
+            ResponseCursor::Ring(retired) => {
+                let s = self.ring.slot(*retired).filter(|s| s.id == stream)?;
+                *retired += 1;
+                Some((s.status, s.no_body, s.start))
+            }
         }
-        if let Some(batch) = self.batches.front_mut() {
-            debug_assert!(n < batch.count);
-            batch.first.id += 2 * n as u32;
-            batch.count -= n;
-            self.batched -= n;
-        } else {
-            self.ring.retire_prefix(n);
+    }
+
+    // A partial batch remains at the front until the paired run ends.
+    // Both fallback paths switch to individual stream state.
+    fn commit(&mut self, cursor: &mut ResponseCursor) {
+        match std::mem::replace(cursor, ResponseCursor::Ring(0)) {
+            ResponseCursor::Batch { next, .. } => {
+                let batch = self.batches.front_mut().unwrap();
+                let completed = ((next - batch.first.id) / 2) as usize;
+                batch.first.id = next;
+                batch.count -= completed;
+                self.batched -= completed;
+            }
+            ResponseCursor::Ring(n) => self.ring.retire_prefix(n),
         }
     }
 
@@ -805,7 +837,7 @@ impl<D: hpack::Table> Connection<D> {
             // preface or CONTINUATION state. Leave the first unmatched frame
             // for the general path, including partial and oversized frames.
             if self.peer_preface_seen && self.header_stream == 0 {
-                let mut retired = 0;
+                let mut cursor = self.open.cursor();
                 while let Some((h, rest)) = remaining.split_first_chunk::<FRAME_HEADER_LEN>() {
                     if [h[3], h[4]] != [HEADERS, FLAG_END_HEADERS] {
                         break;
@@ -818,14 +850,13 @@ impl<D: hpack::Table> Connection<D> {
                     let Some((block, next)) = rest.split_at_checked(len) else {
                         break;
                     };
-                    let Some(n) =
-                        self.paired_response(stream, block, next, events, &mut retired)?
+                    let Some(n) = self.paired_response(stream, block, next, events, &mut cursor)?
                     else {
                         break;
                     };
                     remaining = &next[n..];
                 }
-                self.open.retire_prefix(retired);
+                self.open.commit(&mut cursor);
             }
             let Some((h, rest)) = remaining.split_first_chunk::<FRAME_HEADER_LEN>() else {
                 break;
@@ -908,7 +939,7 @@ impl<D: hpack::Table> Connection<D> {
         block: &[u8],
         next: &[u8],
         events: &mut impl EventSink,
-        retired: &mut usize,
+        cursor: &mut ResponseCursor,
     ) -> Result<Option<usize>> {
         let Some(h) = next.first_chunk::<FRAME_HEADER_LEN>() else {
             return Ok(None);
@@ -934,7 +965,7 @@ impl<D: hpack::Table> Connection<D> {
             else {
                 // Commit earlier responses before returning a decode error or
                 // applying these headers. Never replay HPACK inserts.
-                self.open.retire_prefix(std::mem::take(retired));
+                self.open.commit(cursor);
                 self.apply_headers(stream, false, headers?, events);
                 return Ok(Some(0));
             };
@@ -943,8 +974,8 @@ impl<D: hpack::Table> Connection<D> {
         // A hole, duplicate or out-of-order ID requires a normal lookup.
         let response = self
             .open
-            .ordered(stream, retired)
-            .or_else(|| self.remove_unordered(stream, std::mem::take(retired)));
+            .ordered(stream, cursor)
+            .or_else(|| self.remove_unordered(stream, cursor));
         if let Some((old, no_body, start)) = response {
             if old != 0 {
                 // A second final status fails at HEADERS, before DATA credit.
@@ -971,8 +1002,12 @@ impl<D: hpack::Table> Connection<D> {
     }
 
     #[inline(never)]
-    fn remove_unordered(&mut self, stream: u32, retired: usize) -> Option<(u16, bool, Instant)> {
-        self.open.retire_prefix(retired);
+    fn remove_unordered(
+        &mut self,
+        stream: u32,
+        cursor: &mut ResponseCursor,
+    ) -> Option<(u16, bool, Instant)> {
+        self.open.commit(cursor);
         self.open
             .individual()
             .remove_response(stream, |s| (s.status, s.no_body, s.start))
@@ -1809,6 +1844,25 @@ mod tests {
         assert_eq!(c.open.slot(0).unwrap().id, 11);
         assert_eq!(c.start_stream(&[0x82], b""), Some(13));
         assert_eq!(c.open.slot(1).unwrap().id, 13);
+    }
+
+    #[test]
+    fn partial_batch_commits_before_decode_error_at_stream_id_limit() {
+        let mut c = connected();
+        c.next_id = MAX_STREAM_ID - 4;
+        let headers = RequestHeaders::new(vec![0x82; 20], 3);
+        assert_eq!(c.start_batch(&headers, 3, 3), Some(3));
+        let mut wire = Vec::new();
+        for id in [MAX_STREAM_ID - 4, MAX_STREAM_ID - 2, MAX_STREAM_ID] {
+            let status = if id == MAX_STREAM_ID { 0xff } else { 0x88 };
+            wire.extend(frame(HEADERS, FLAG_END_HEADERS, id, &[status]));
+            wire.extend(frame(DATA, FLAG_END_STREAM, id, b"ok"));
+        }
+        let mut events = Vec::new();
+        assert!(c.feed(&wire, &mut events).is_err());
+        assert_eq!(events.len(), 4);
+        assert_eq!(c.open.batched, 1);
+        assert_eq!(c.open.slot(0).unwrap().id, MAX_STREAM_ID);
     }
 
     #[test]
