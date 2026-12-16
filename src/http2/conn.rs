@@ -193,8 +193,11 @@ impl OpenStream {
 pub struct Connection<D = ()> {
     /// Bytes waiting to be written to the socket
     out: Vec<u8>,
-    /// The last buffer the sender finished with, waiting to become `out` again
+    /// The last send buffer. Only its reusable HEADERS prefix remains in the vector.
     spare: Vec<u8>,
+    /// Bytes of repeated HEADERS at the start of out and the one outstanding send.
+    batch_prefix: usize,
+    sending_prefix: usize,
     /// A partial frame carried over from an earlier receive
     pending: Vec<u8>,
     /// Header block fragments of a HEADERS still awaiting END_HEADERS
@@ -276,6 +279,8 @@ impl<D: hpack::Table> Connection<D> {
         Connection {
             out: Vec::with_capacity(4096),
             spare: Vec::new(),
+            batch_prefix: 0,
+            sending_prefix: 0,
             pending: Vec::new(),
             header_block: Vec::new(),
             decoder: hpack::ResponseDecoder::new(),
@@ -320,6 +325,7 @@ impl<D: hpack::Table> Connection<D> {
     /// balancer both do this, and both closed the connection when the ACK
     /// arrived where the preface should be.
     pub fn initiate(&mut self) {
+        self.batch_prefix = 0;
         let peer_drew = std::mem::take(&mut self.out);
         self.out.extend_from_slice(PREFACE);
         let settings: [(u16, u32); 3] = [
@@ -384,11 +390,24 @@ impl<D: hpack::Table> Connection<D> {
         }
         let bytes = len.checked_mul(count)?;
         let offset = self.out.len();
-        self.out.reserve(bytes);
+        if offset == 0 {
+            self.batch_prefix = bytes;
+            // A recycled batch contains copies of a single frame. Check the
+            // first one except for its ID before reusing any of its bytes.
+            if self.spare.len() >= len
+                && self.spare[..5] == headers.frames[..5]
+                && self.spare[FRAME_HEADER_LEN..len] == headers.block
+            {
+                std::mem::swap(&mut self.out, &mut self.spare);
+                self.out.truncate(bytes);
+            }
+        }
+        let reused = self.out.len() - offset;
+        let mut left = bytes - reused;
+        self.out.reserve(left);
         let start = Instant::now();
         // Both sizes are multiples of len, so the last copy ends on a
         // frame boundary even when only part of the template is needed.
-        let mut left = bytes;
         while left > headers.frames.len() {
             self.out.extend_from_slice(&headers.frames);
             left -= headers.frames.len();
@@ -561,6 +580,8 @@ impl<D: hpack::Table> Connection<D> {
             // Leave whatever came back from the last send in its place, so the
             // requests written between now and the next flush go into a buffer
             // that is already the size they need
+            self.sending_prefix = std::mem::take(&mut self.batch_prefix);
+            self.spare.clear();
             Some(std::mem::replace(
                 &mut self.out,
                 std::mem::take(&mut self.spare),
@@ -572,8 +593,9 @@ impl<D: hpack::Table> Connection<D> {
     /// left `out` empty, and allocating that back per flush was the largest
     /// single allocation the run made.
     pub fn recycle(&mut self, mut buf: Vec<u8>) {
+        let prefix = std::mem::take(&mut self.sending_prefix);
         if buf.capacity() > self.spare.capacity() {
-            buf.clear();
+            buf.truncate(prefix);
             self.spare = buf;
         }
     }
@@ -643,7 +665,32 @@ impl<D: hpack::Table> Connection<D> {
             bail!("server answered the HTTP/2 preface with HTTP/1.1; is h2c enabled?");
         }
         let mut remaining = buf;
-        while let Some((h, rest)) = remaining.split_first_chunk::<FRAME_HEADER_LEN>() {
+        loop {
+            // A run of complete HEADERS + DATA responses cannot change the
+            // preface or CONTINUATION state. Leave the first unmatched frame
+            // for the general path, including partial and oversized frames.
+            if self.peer_preface_seen && self.header_stream == 0 {
+                while let Some((h, rest)) = remaining.split_first_chunk::<FRAME_HEADER_LEN>() {
+                    if [h[3], h[4]] != [HEADERS, FLAG_END_HEADERS] {
+                        break;
+                    }
+                    let len = (u32::from_be_bytes(*h.first_chunk::<4>().unwrap()) >> 8) as usize;
+                    let stream = u32::from_be_bytes(*h.last_chunk::<4>().unwrap()) & MAX_STREAM_ID;
+                    if len > DEFAULT_MAX_FRAME as usize || stream == 0 {
+                        break;
+                    }
+                    let Some((block, next)) = rest.split_at_checked(len) else {
+                        break;
+                    };
+                    let Some(n) = self.paired_response(stream, block, next, events)? else {
+                        break;
+                    };
+                    remaining = &next[n..];
+                }
+            }
+            let Some((h, rest)) = remaining.split_first_chunk::<FRAME_HEADER_LEN>() else {
+                break;
+            };
             // The length is the top three bytes of the frame header and the
             // type is the fourth, so one 32-bit load carries both
             let head = u32::from_be_bytes([h[0], h[1], h[2], h[3]]);
@@ -689,14 +736,6 @@ impl<D: hpack::Table> Connection<D> {
                 bail!("frame interleaved with a header block");
             }
 
-            if kind == HEADERS
-                && flags == FLAG_END_HEADERS
-                && stream != 0
-                && let Some(n) = self.paired_response(stream, payload, remaining, events)?
-            {
-                remaining = &remaining[n..];
-                continue;
-            }
             match kind {
                 DATA => self.on_data(stream, flags, payload, events)?,
                 HEADERS => self.on_headers(stream, flags, payload, events)?,
@@ -1444,6 +1483,98 @@ mod tests {
             }
             assert_eq!(c.out, expected);
             assert_eq!(c.next_id, first + 1024);
+        }
+    }
+
+    #[test]
+    fn recycled_batches_only_reuse_matching_headers_and_refresh_every_id() {
+        let mut c = connected();
+        for (count, size, byte) in [
+            (8, 20, 0x82),
+            (4, 20, 0x82),
+            (12, 20, 0x82),
+            (12, 20, 0x83),
+            (6, 10, 0x83),
+            (4, 10, 0x83),
+        ] {
+            let headers = RequestHeaders::new(vec![byte; size], 12);
+            let first = c.next_id;
+            assert_eq!(c.start_batch(&headers, 100, count), Some(count as usize));
+            let mut expected = Vec::new();
+            for i in 0..count as u32 {
+                expected.extend(frame(
+                    HEADERS,
+                    FLAG_END_HEADERS | FLAG_END_STREAM,
+                    first + 2 * i,
+                    &headers.block,
+                ));
+            }
+            c.window_update(0, 42);
+            expected.extend(frame(WINDOW_UPDATE, 0, 0, &42u32.to_be_bytes()));
+            let buf = c.take_output().unwrap();
+            assert_eq!(buf, expected);
+            c.recycle(buf);
+            assert_eq!(c.spare.len(), count as usize * (FRAME_HEADER_LEN + size));
+            assert!(c.take_output().is_none());
+        }
+    }
+
+    #[test]
+    fn recycling_an_outstanding_batch_preserves_queued_control_frames() {
+        let mut c = connected();
+        let headers = RequestHeaders::new(vec![0x82; 20], 4);
+        assert_eq!(c.start_batch(&headers, 10, 2), Some(2));
+        let sent = c.take_output().unwrap();
+        c.window_update(0, 42);
+        assert_eq!(c.start_batch(&headers, 10, 2), Some(2));
+        c.recycle(sent);
+        let mut expected = frame(WINDOW_UPDATE, 0, 0, &42u32.to_be_bytes());
+        for id in [5, 7] {
+            expected.extend(frame(
+                HEADERS,
+                FLAG_END_HEADERS | FLAG_END_STREAM,
+                id,
+                &headers.block,
+            ));
+        }
+        let buf = c.take_output().unwrap();
+        assert_eq!(buf, expected);
+        c.recycle(buf);
+        assert!(c.spare.is_empty());
+    }
+
+    #[test]
+    fn consecutive_pairs_resume_after_control_frames_at_every_split() {
+        let mut wire = Vec::new();
+        for id in [1, 3, 5, 7] {
+            if id == 5 {
+                wire.extend(frame(PING, 0, 0, b"abcdefgh"));
+            }
+            wire.extend(frame(HEADERS, FLAG_END_HEADERS, id, &[0x88]));
+            wire.extend(frame(DATA, FLAG_END_STREAM, id, b"ok"));
+        }
+        for cut in 0..=wire.len() {
+            let mut c = connected();
+            for id in [1, 3, 5, 7] {
+                assert_eq!(c.start_stream(&[0x82], b""), Some(id));
+            }
+            c.take_output();
+            let mut events = Vec::new();
+            c.feed(&wire[..cut], &mut events).unwrap();
+            c.feed(&wire[cut..], &mut events).unwrap();
+            assert_eq!(events.len(), 8);
+            for (pair, id) in events.as_chunks::<2>().0.iter().zip([1, 3, 5, 7]) {
+                assert!(
+                    matches!(pair, [Event::Status { stream_id: s, status: 200 }, Event::End { stream_id: e, status: 200, .. }] if *s == id && *e == id)
+                );
+            }
+            assert_eq!(
+                c.take_output().unwrap(),
+                frame(PING, FLAG_ACK, 0, b"abcdefgh")
+            );
+            assert_eq!(c.recv_consumed, 8);
+            assert!(c.pending.is_empty());
+            assert!(c.open.is_empty());
         }
     }
 
