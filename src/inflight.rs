@@ -59,6 +59,29 @@ impl<T> H2Ring<T> {
         self.open += self.slots.len() - before;
     }
 
+    /// Retire a consecutive prefix of occupied slots inspected in wire order.
+    /// If the whole ring drained, clear it without writing None to every slot.
+    #[inline(never)]
+    pub fn retire_prefix(&mut self, count: usize) {
+        if count == 0 {
+            return;
+        }
+        let end = self.head + count;
+        debug_assert!(self.slots[self.head..end].iter().all(Option::is_some));
+        self.open -= count;
+        self.base += count as u64;
+        if end == self.slots.len() {
+            self.slots.clear();
+            self.head = 0;
+        } else {
+            self.slots[self.head..end].fill_with(|| None);
+            self.head = end;
+            if self.slots[end].is_none() {
+                self.settle();
+            }
+        }
+    }
+
     /// Responses often arrive in request order. For the oldest stream the
     /// slot is already known, including after jumping over completed streams.
     #[inline(always)]

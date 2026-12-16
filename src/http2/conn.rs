@@ -670,6 +670,7 @@ impl<D: hpack::Table> Connection<D> {
             // preface or CONTINUATION state. Leave the first unmatched frame
             // for the general path, including partial and oversized frames.
             if self.peer_preface_seen && self.header_stream == 0 {
+                let mut retired = 0;
                 while let Some((h, rest)) = remaining.split_first_chunk::<FRAME_HEADER_LEN>() {
                     if [h[3], h[4]] != [HEADERS, FLAG_END_HEADERS] {
                         break;
@@ -682,11 +683,14 @@ impl<D: hpack::Table> Connection<D> {
                     let Some((block, next)) = rest.split_at_checked(len) else {
                         break;
                     };
-                    let Some(n) = self.paired_response(stream, block, next, events)? else {
+                    let Some(n) =
+                        self.paired_response(stream, block, next, events, &mut retired)?
+                    else {
                         break;
                     };
                     remaining = &next[n..];
                 }
+                self.open.retire_prefix(retired);
             }
             let Some((h, rest)) = remaining.split_first_chunk::<FRAME_HEADER_LEN>() else {
                 break;
@@ -769,6 +773,7 @@ impl<D: hpack::Table> Connection<D> {
         block: &[u8],
         next: &[u8],
         events: &mut impl EventSink,
+        retired: &mut usize,
     ) -> Result<Option<usize>> {
         let Some(h) = next.first_chunk::<FRAME_HEADER_LEN>() else {
             return Ok(None);
@@ -786,23 +791,29 @@ impl<D: hpack::Table> Connection<D> {
         let status = if let Some(status) = self.decoder.leading_status(block) {
             status
         } else {
-            let headers = self.decoder.decode_cached(block)?;
-            let hpack::ResponseHeaders {
+            let headers = self.decoder.decode_cached(block);
+            let Ok(hpack::ResponseHeaders {
                 status: Some(status @ 200..=599),
                 malformed: false,
-            } = headers
+            }) = headers
             else {
-                // HPACK inserts must be applied exactly once. Consume HEADERS
-                // here and let the main loop process DATA on its own.
-                self.apply_headers(stream, false, headers, events);
+                // Commit earlier responses before returning a decode error or
+                // applying these headers. Never replay HPACK inserts.
+                self.open.retire_prefix(std::mem::take(retired));
+                self.apply_headers(stream, false, headers?, events);
                 return Ok(Some(0));
             };
             status
         };
-        if let Some((old, no_body, start)) = self
-            .open
-            .remove_response(stream, |s| (s.status, s.no_body, s.start))
-        {
+        // Keep the ring unchanged while responses match its live prefix.
+        // A hole, duplicate or out-of-order ID requires a normal lookup.
+        let response = if let Some(s) = self.open.slot(*retired).filter(|s| s.id == stream) {
+            *retired += 1;
+            Some((s.status, s.no_body, s.start))
+        } else {
+            self.remove_unordered(stream, std::mem::take(retired))
+        };
+        if let Some((old, no_body, start)) = response {
             if old != 0 {
                 // A second final status fails at HEADERS, before DATA credit.
                 self.response_error(stream, events);
@@ -825,6 +836,13 @@ impl<D: hpack::Table> Connection<D> {
             self.consume_data(len);
         }
         Ok(Some(end))
+    }
+
+    #[inline(never)]
+    fn remove_unordered(&mut self, stream: u32, retired: usize) -> Option<(u16, bool, Instant)> {
+        self.open.retire_prefix(retired);
+        self.open
+            .remove_response(stream, |s| (s.status, s.no_body, s.start))
     }
 
     fn on_data(
@@ -1541,6 +1559,52 @@ mod tests {
         assert_eq!(buf, expected);
         c.recycle(buf);
         assert!(c.spare.is_empty());
+    }
+
+    #[test]
+    fn ordered_pairs_can_cross_holes_and_ignore_duplicate_completions() {
+        let mut c = connected();
+        for id in [1, 3, 5, 7, 9, 11] {
+            assert_eq!(c.start_stream(&[0x82], b""), Some(id));
+        }
+        let mut wire = Vec::new();
+        for id in [1, 3, 7, 5, 5, 9] {
+            wire.extend(frame(HEADERS, FLAG_END_HEADERS, id, &[0x88]));
+            wire.extend(frame(DATA, FLAG_END_STREAM, id, b"ok"));
+        }
+        let mut events = Vec::new();
+        c.feed(&wire, &mut events).unwrap();
+        let ended: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::End { stream_id, .. } => Some(*stream_id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ended, [1, 3, 7, 5, 9]);
+        assert_eq!(c.recv_consumed, 12);
+        assert_eq!(c.open.len(), 1);
+        assert_eq!(c.open.slot(0).unwrap().id, 11);
+        assert_eq!(c.start_stream(&[0x82], b""), Some(13));
+        assert_eq!(c.open.slot(1).unwrap().id, 13);
+    }
+
+    #[test]
+    fn completed_pairs_are_retired_before_a_later_decode_error() {
+        let mut c = connected();
+        let mut wire = Vec::new();
+        for id in [1, 3, 5] {
+            assert_eq!(c.start_stream(&[0x82], b""), Some(id));
+            let status = if id == 5 { 0xff } else { 0x88 };
+            wire.extend(frame(HEADERS, FLAG_END_HEADERS, id, &[status]));
+            wire.extend(frame(DATA, FLAG_END_STREAM, id, b"ok"));
+        }
+        let mut events = Vec::new();
+        assert!(c.feed(&wire, &mut events).is_err());
+        assert_eq!(events.len(), 4);
+        assert_eq!(c.open.len(), 1);
+        assert_eq!(c.open.slot(0).unwrap().id, 5);
+        assert_eq!(c.recv_consumed, 4);
     }
 
     #[test]
