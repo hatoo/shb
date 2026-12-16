@@ -117,6 +117,47 @@ impl EventSink for Vec<Event> {
     }
 }
 
+fn frame_header_bytes(len: usize, kind: u8, flags: u8, stream: u32) -> [u8; FRAME_HEADER_LEN] {
+    // The 24-bit length and 8-bit type form the first word on the wire.
+    let prefix = ((len as u32) << 8) | u32::from(kind);
+    let mut header = [0; FRAME_HEADER_LEN];
+    header[..4].copy_from_slice(&prefix.to_be_bytes());
+    header[4] = flags;
+    header[5..].copy_from_slice(&stream.to_be_bytes());
+    header
+}
+
+/// One worker's HPACK block, plus a small batch of complete bodyless
+/// HEADERS frames. Only the stream IDs change between sends.
+pub(super) struct RequestHeaders {
+    block: Vec<u8>,
+    frames: Vec<u8>,
+}
+
+impl RequestHeaders {
+    pub(super) fn block(&self) -> &[u8] {
+        &self.block
+    }
+
+    pub(super) fn new(block: Vec<u8>, parallel: usize) -> Self {
+        // Bound the copy source per worker, independent of the stream limit.
+        const TEMPLATE_BYTES: usize = 4096;
+        let len = FRAME_HEADER_LEN + block.len();
+        let mut frames = Vec::new();
+        if parallel > 1 && len <= TEMPLATE_BYTES {
+            let prefix =
+                frame_header_bytes(block.len(), HEADERS, FLAG_END_HEADERS | FLAG_END_STREAM, 0);
+            let count = parallel.min(TEMPLATE_BYTES / len);
+            frames.reserve_exact(count * len);
+            for _ in 0..count {
+                frames.extend_from_slice(&prefix);
+                frames.extend_from_slice(&block);
+            }
+        }
+        Self { block, frames }
+    }
+}
+
 /// A stream we have opened and not yet finished
 pub(super) struct OpenStream {
     pub(super) start: Instant,
@@ -131,6 +172,17 @@ pub(super) struct OpenStream {
 }
 
 impl OpenStream {
+    fn new(id: u32, start: Instant, window: u32, no_body: bool) -> Self {
+        Self {
+            start,
+            id,
+            sent: 0,
+            window: window as i64,
+            status: 0,
+            no_body,
+        }
+    }
+
     // Body eligibility is fixed once the final status arrives. Reject the
     // first nonempty DATA on a bodyless response, even before END_STREAM.
     fn accepts_data(&self, content_len: usize) -> bool {
@@ -304,6 +356,61 @@ impl<D: hpack::Table> Connection<D> {
         self.start_stream_with(block, body, |_| Instant::ZERO)
     }
 
+    /// Emit complete HEADERS frames in one reservation. None asks
+    /// the caller to use the general path, including HPACK size updates.
+    pub(super) fn start_batch(
+        &mut self,
+        headers: &RequestHeaders,
+        parallel: usize,
+        remaining: u64,
+    ) -> Option<usize> {
+        if headers.frames.is_empty()
+            || self.table_size_update.is_some()
+            || headers.block.len() > self.peer_max_frame as usize
+        {
+            return None;
+        }
+        let len = FRAME_HEADER_LEN + headers.block.len();
+        if !self.can_open() {
+            return Some(0);
+        }
+        let ids = (MAX_STREAM_ID - self.next_id) / 2 + 1;
+        let slots = parallel
+            .min(self.max_concurrent as usize)
+            .saturating_sub(self.open.len());
+        let count = slots.min(remaining.min(u64::from(ids)) as usize);
+        if count < 2 {
+            return None;
+        }
+        let bytes = len.checked_mul(count)?;
+        let offset = self.out.len();
+        self.out.reserve(bytes);
+        let start = Instant::now();
+        // Both sizes are multiples of len, so the last copy ends on a
+        // frame boundary even when only part of the template is needed.
+        let mut left = bytes;
+        while left > headers.frames.len() {
+            self.out.extend_from_slice(&headers.frames);
+            left -= headers.frames.len();
+        }
+        self.out.extend_from_slice(&headers.frames[..left]);
+        let mut id = self.next_id;
+        let window = self.peer_initial_window;
+        let no_body = self.is_head;
+        let frames = self.out[offset..].chunks_exact_mut(len);
+        self.open.extend_streams(
+            id,
+            frames.map(|dst| {
+                dst[5..9].copy_from_slice(&id.to_be_bytes());
+                let stream = OpenStream::new(id, start, window, no_body);
+                id += 2;
+                stream
+            }),
+        );
+        self.next_id = id;
+        Some(count)
+    }
+
     /// Claim the stream only once we know it can open, and store the
     /// returned timestamp as part of the initial stream state.
     #[inline(always)]
@@ -347,14 +454,7 @@ impl<D: hpack::Table> Connection<D> {
 
         self.open.push(
             id as u64,
-            OpenStream {
-                start: claim(id),
-                id,
-                sent: 0,
-                window: self.peer_initial_window as i64,
-                status: 0,
-                no_body: self.is_head,
-            },
+            OpenStream::new(id, claim(id), self.peer_initial_window, self.is_head),
         );
         if !body.is_empty() {
             self.write_body(self.open.slot_count() - 1, body);
@@ -492,12 +592,7 @@ impl<D: hpack::Table> Connection<D> {
     }
 
     fn frame_header(&mut self, len: usize, kind: u8, flags: u8, stream: u32) {
-        // The 24-bit length and 8-bit type form the first word on the wire.
-        let prefix = ((len as u32) << 8) | u32::from(kind);
-        let mut header = [0; FRAME_HEADER_LEN];
-        header[..4].copy_from_slice(&prefix.to_be_bytes());
-        header[4] = flags;
-        header[5..].copy_from_slice(&stream.to_be_bytes());
+        let header = frame_header_bytes(len, kind, flags, stream);
         self.out.extend_from_slice(&header);
     }
 
@@ -1315,6 +1410,89 @@ mod tests {
                 0x86
             ]
         );
+    }
+
+    #[test]
+    fn batched_headers_match_individual_frames_and_streams() {
+        for len in [10, 15, 16, 29, 32, 33, 127, 512, 4096] {
+            let block: Vec<u8> = (0..len - FRAME_HEADER_LEN).map(|i| i as u8).collect();
+            let headers = RequestHeaders::new(block.clone(), 512);
+            let mut c = connected();
+            c.set_head_request();
+            c.peer_initial_window = 12345;
+            c.next_id = 0x01ff_fffd;
+            c.window_update(0, 42);
+            let mut expected = c.out.clone();
+            let first = c.next_id;
+            assert_eq!(c.start_batch(&headers, 512, u64::MAX), Some(512));
+            let start = c.open.slot(0).unwrap().start;
+            assert_ne!(start, Instant::ZERO);
+            for i in 0..512 {
+                let id = first + 2 * i;
+                expected.extend(frame(
+                    HEADERS,
+                    FLAG_END_HEADERS | FLAG_END_STREAM,
+                    id,
+                    &block,
+                ));
+                let stream = c.open.get_mut(id as u64).unwrap();
+                assert_eq!(
+                    (stream.id, stream.window, stream.status, stream.sent),
+                    (id, 12345, 0, 0)
+                );
+                assert!(stream.no_body && stream.start == start);
+            }
+            assert_eq!(c.out, expected);
+            assert_eq!(c.next_id, first + 1024);
+        }
+    }
+
+    #[test]
+    fn batch_admission_preserves_holes_limits_and_stream_id_exhaustion() {
+        let headers = RequestHeaders::new(vec![0x82; 20], 100);
+        let mut c = connected();
+        c.max_concurrent = 5;
+        assert_eq!(c.start_batch(&headers, 100, 4), Some(4));
+        c.open.remove_response(1, |_| ()).unwrap();
+        c.open.remove_response(5, |_| ()).unwrap();
+        assert_eq!(c.start_batch(&headers, 100, u64::MAX), Some(3));
+        assert_eq!(c.open.len(), 5);
+        for id in [3, 7, 9, 11, 13] {
+            assert_eq!(c.open.get_mut(id).unwrap().id as u64, id);
+        }
+        assert!(c.open.get_mut(5).is_none());
+        assert_eq!(c.start_batch(&headers, 100, 50), Some(0));
+        let mut c = connected();
+        c.next_id = MAX_STREAM_ID - 2;
+        assert_eq!(c.start_batch(&headers, usize::MAX, u64::MAX), Some(2));
+        assert!(c.stream_ids_exhausted());
+        assert!(c.open.get_mut(u64::from(MAX_STREAM_ID)).is_some());
+        assert_eq!(c.start_batch(&headers, 10, 10), Some(0));
+    }
+
+    #[test]
+    fn large_headers_and_single_streams_skip_the_template() {
+        let mut c = connected();
+        for (size, parallel) in [(20, 1), (4096, 20), (16385, 2)] {
+            let headers = RequestHeaders::new(vec![0x82; size], parallel);
+            assert!(headers.frames.is_empty());
+            assert_eq!(c.start_batch(&headers, parallel, 10), None);
+        }
+        assert!(c.out.is_empty());
+        assert_eq!(c.next_id, 1);
+    }
+
+    #[test]
+    fn pending_table_update_falls_back_without_modifying_output() {
+        let headers = RequestHeaders::new(vec![0x82; 20], 100);
+        let mut c = connected();
+        c.table_size_update = Some(0);
+        assert_eq!(c.start_batch(&headers, 100, 100), None);
+        assert!(c.out.is_empty());
+        assert_eq!(c.next_id, 1);
+        assert_eq!(c.start_stream(&headers.block, b""), Some(1));
+        assert_eq!(c.out[FRAME_HEADER_LEN], 0x20);
+        assert_eq!(c.start_batch(&headers, 100, 2), Some(2));
     }
 
     #[test]
