@@ -586,10 +586,19 @@ impl<D: hpack::Table> Connection<D> {
         let mut id = self.next_id;
         let window = self.peer_initial_window;
         let no_body = self.is_head;
-        let frames = self.out[offset..].chunks_exact_mut(len);
+        // Unroll the strided ID writes so several frames share one loop branch.
+        const GROUP: usize = 8;
+        let mut groups = self.out[offset..].chunks_exact_mut(len * GROUP);
         self.open
             .append(OpenStream::new(id, start, window, no_body), count);
-        for dst in frames {
+        for group in &mut groups {
+            for i in 0..GROUP {
+                let pos = i * len + 5;
+                group[pos..pos + 4].copy_from_slice(&id.to_be_bytes());
+                id += 2;
+            }
+        }
+        for dst in groups.into_remainder().chunks_exact_mut(len) {
             dst[5..9].copy_from_slice(&id.to_be_bytes());
             id += 2;
         }
@@ -1676,6 +1685,8 @@ mod tests {
     fn recycled_batches_only_reuse_matching_headers_and_refresh_every_id() {
         let mut c = connected();
         for (count, size, byte) in [
+            (11, 20, 0x82),
+            (9, 20, 0x82),
             (8, 20, 0x82),
             (4, 20, 0x82),
             (12, 20, 0x82),
