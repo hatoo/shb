@@ -159,6 +159,7 @@ impl RequestHeaders {
 }
 
 /// A stream we have opened and not yet finished
+#[derive(Clone, Copy)]
 pub(super) struct OpenStream {
     pub(super) start: Instant,
     id: u32,
@@ -190,6 +191,139 @@ impl OpenStream {
     }
 }
 
+/// Ordered bodyless requests share one initial state per send. The first
+/// operation needing individual state expands the outstanding batches into
+/// the ring. Keep using the ring until all those requests have finished.
+pub(super) struct OpenStreams {
+    ring: H2Ring<OpenStream>,
+    batches: std::collections::VecDeque<Batch>,
+    batched: usize,
+}
+
+struct Batch {
+    first: OpenStream,
+    count: usize,
+}
+
+impl Batch {
+    fn stream(&self, index: usize) -> OpenStream {
+        OpenStream {
+            id: self.first.id + 2 * index as u32,
+            ..self.first
+        }
+    }
+
+    fn expand(self, ring: &mut H2Ring<OpenStream>) {
+        ring.extend_streams(self.first.id, (0..self.count).map(|i| self.stream(i)));
+    }
+}
+
+impl OpenStreams {
+    pub(super) fn len(&self) -> usize {
+        self.batched + self.ring.len()
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.batched = 0;
+        self.batches.clear();
+        self.ring.clear();
+    }
+
+    fn append(&mut self, first: OpenStream, count: usize) {
+        let batch = Batch { first, count };
+        if self.ring.is_empty() {
+            self.batches.push_back(batch);
+            self.batched += count;
+        } else {
+            batch.expand(&mut self.ring);
+        }
+    }
+
+    fn individual(&mut self) -> &mut H2Ring<OpenStream> {
+        if self.batched != 0 {
+            for batch in self.batches.drain(..) {
+                batch.expand(&mut self.ring);
+            }
+            self.batched = 0;
+        }
+        &mut self.ring
+    }
+
+    pub(super) fn slot(&self, mut index: usize) -> Option<OpenStream> {
+        for batch in &self.batches {
+            if index < batch.count {
+                return Some(batch.stream(index));
+            }
+            index -= batch.count;
+        }
+        self.ring.slot(index).copied()
+    }
+
+    /// `retired` counts completed slots within the front batch or ring.
+    /// Pop a finished batch immediately so the same receive can continue
+    /// with the next batch's start time.
+    #[inline(always)]
+    fn ordered(&mut self, stream: u32, retired: &mut usize) -> Option<(u16, bool, Instant)> {
+        if let Some(batch) = self.batches.front() {
+            if batch.first.id + 2 * *retired as u32 != stream {
+                return None;
+            }
+            let result = (0, batch.first.no_body, batch.first.start);
+            *retired += 1;
+            if *retired == batch.count {
+                self.batched -= batch.count;
+                self.batches.pop_front();
+                *retired = 0;
+            }
+            Some(result)
+        } else {
+            let s = self.ring.slot(*retired).filter(|s| s.id == stream)?;
+            *retired += 1;
+            Some((s.status, s.no_body, s.start))
+        }
+    }
+
+    fn retire_prefix(&mut self, n: usize) {
+        if n == 0 {
+            return;
+        }
+        if let Some(batch) = self.batches.front_mut() {
+            debug_assert!(n < batch.count);
+            batch.first.id += 2 * n as u32;
+            batch.count -= n;
+            self.batched -= n;
+        } else {
+            self.ring.retire_prefix(n);
+        }
+    }
+
+    fn iter_mut(&mut self) -> impl Iterator<Item = &mut OpenStream> {
+        self.individual().iter_mut()
+    }
+
+    pub(super) fn get_mut(&mut self, id: u64) -> Option<&mut OpenStream> {
+        self.individual().get_mut(id)
+    }
+
+    pub(super) fn take(&mut self, id: u64) -> Option<OpenStream> {
+        self.individual().take(id)
+    }
+
+    pub(super) fn slot_count(&self) -> usize {
+        self.batched + self.ring.slot_count()
+    }
+
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    #[cfg(test)]
+    pub(super) fn iter(&self) -> impl Iterator<Item = OpenStream> + '_ {
+        (0..self.slot_count()).filter_map(|i| self.slot(i))
+    }
+}
+
 pub struct Connection<D = ()> {
     /// Bytes waiting to be written to the socket
     out: Vec<u8>,
@@ -215,7 +349,7 @@ pub struct Connection<D = ()> {
     /// RST_STREAM, and that arrives after the stream has already ended.
     /// Retiring by count would take the slot of whichever stream happens to be
     /// open instead, and that stream's own end would then be dropped.
-    pub(super) open: H2Ring<OpenStream>,
+    pub(super) open: OpenStreams,
     /// The peer's SETTINGS_MAX_CONCURRENT_STREAMS
     max_concurrent: u32,
     /// Whether `max_concurrent` is still the assumption rather than the
@@ -262,7 +396,7 @@ impl Connection {
 impl<D: hpack::Table> Connection<D> {
     #[cfg(test)]
     pub(super) fn mock_open(&mut self, id: u64, start: Instant) {
-        self.open.push(
+        self.open.individual().push(
             id,
             OpenStream {
                 id: id as u32,
@@ -287,7 +421,11 @@ impl<D: hpack::Table> Connection<D> {
             header_stream: 0,
             header_end_stream: false,
             next_id: 1,
-            open: H2Ring::new(),
+            open: OpenStreams {
+                ring: H2Ring::new(),
+                batches: Default::default(),
+                batched: 0,
+            },
             max_concurrent: ASSUMED_MAX_CONCURRENT,
             max_concurrent_assumed: true,
             pending_bodies: false,
@@ -417,15 +555,12 @@ impl<D: hpack::Table> Connection<D> {
         let window = self.peer_initial_window;
         let no_body = self.is_head;
         let frames = self.out[offset..].chunks_exact_mut(len);
-        self.open.extend_streams(
-            id,
-            frames.map(|dst| {
-                dst[5..9].copy_from_slice(&id.to_be_bytes());
-                let stream = OpenStream::new(id, start, window, no_body);
-                id += 2;
-                stream
-            }),
-        );
+        self.open
+            .append(OpenStream::new(id, start, window, no_body), count);
+        for dst in frames {
+            dst[5..9].copy_from_slice(&id.to_be_bytes());
+            id += 2;
+        }
         self.next_id = id;
         Some(count)
     }
@@ -471,7 +606,7 @@ impl<D: hpack::Table> Connection<D> {
             self.write_split_headers(block, id, end_stream, max);
         }
 
-        self.open.push(
+        self.open.individual().push(
             id as u64,
             OpenStream::new(id, claim(id), self.peer_initial_window, self.is_head),
         );
@@ -563,7 +698,7 @@ impl<D: hpack::Table> Connection<D> {
             };
             self.frame_header(n, DATA, flags, id);
             self.out.extend_from_slice(&body[sent..sent + n]);
-            let Some(s) = self.open.slot_mut(pos) else {
+            let Some(s) = self.open.individual().slot_mut(pos) else {
                 return;
             };
             s.sent += n;
@@ -805,14 +940,11 @@ impl<D: hpack::Table> Connection<D> {
             };
             status
         };
-        // Keep the ring unchanged while responses match its live prefix.
         // A hole, duplicate or out-of-order ID requires a normal lookup.
-        let response = if let Some(s) = self.open.slot(*retired).filter(|s| s.id == stream) {
-            *retired += 1;
-            Some((s.status, s.no_body, s.start))
-        } else {
-            self.remove_unordered(stream, std::mem::take(retired))
-        };
+        let response = self
+            .open
+            .ordered(stream, retired)
+            .or_else(|| self.remove_unordered(stream, std::mem::take(retired)));
         if let Some((old, no_body, start)) = response {
             if old != 0 {
                 // A second final status fails at HEADERS, before DATA credit.
@@ -842,6 +974,7 @@ impl<D: hpack::Table> Connection<D> {
     fn remove_unordered(&mut self, stream: u32, retired: usize) -> Option<(u16, bool, Instant)> {
         self.open.retire_prefix(retired);
         self.open
+            .individual()
             .remove_response(stream, |s| (s.status, s.no_body, s.start))
     }
 
@@ -1004,7 +1137,7 @@ impl<D: hpack::Table> Connection<D> {
 
     // Validate the final DATA while retiring the slot. HEADERS carry no body bytes.
     fn complete_response(&mut self, stream: u32, last: usize, events: &mut impl EventSink) {
-        let Some((status, start)) = self.open.remove_response(stream, |s| {
+        let Some((status, start)) = self.open.individual().remove_response(stream, |s| {
             (if s.accepts_data(last) { s.status } else { 0 }, s.start)
         }) else {
             return;
@@ -1150,7 +1283,7 @@ impl<D: hpack::Table> Connection<D> {
         // The error code follows; a load generator has no different answer
         // to a GOAWAY that blames it than to one that does not
         self.goaway = true;
-        self.open.retire_after(last, |stream| {
+        self.open.individual().retire_after(last, |stream| {
             events.push(Event::Unprocessed {
                 stream_id: stream.id,
             });
@@ -1562,6 +1695,95 @@ mod tests {
     }
 
     #[test]
+    fn ordered_responses_cross_send_batches_and_preserve_start_times() {
+        let mut c = connected();
+        let headers = RequestHeaders::new(vec![0x82; 20], 8);
+        assert_eq!(c.start_batch(&headers, 8, 3), Some(3));
+        let first = c.open.slot(0).unwrap().start;
+        assert_eq!(c.start_batch(&headers, 8, 5), Some(5));
+        let second = c.open.slot(3).unwrap().start;
+        let mut events = Vec::new();
+        for (ids, left) in [
+            (&[1, 3][..], 6),
+            (&[5, 7, 9][..], 3),
+            (&[11, 13, 15][..], 0),
+        ] {
+            let mut wire = Vec::new();
+            for &id in ids {
+                wire.extend(frame(HEADERS, FLAG_END_HEADERS, id, &[0x88]));
+                wire.extend(frame(DATA, FLAG_END_STREAM, id, b"ok"));
+            }
+            c.feed(&wire, &mut events).unwrap();
+            assert_eq!(c.open.len(), left);
+            assert_eq!(c.open.batched, left);
+        }
+        let ends: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::End {
+                    stream_id, start, ..
+                } => Some((*stream_id, *start)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ends.len(), 8);
+        for (i, (id, start)) in ends.into_iter().enumerate() {
+            assert_eq!(id, 2 * i as u32 + 1);
+            assert!(start == if i < 3 { first } else { second });
+        }
+    }
+
+    #[test]
+    fn out_of_order_pair_expands_only_surviving_streams() {
+        let mut c = connected();
+        let headers = RequestHeaders::new(vec![0x82; 20], 8);
+        for _ in 0..2 {
+            assert_eq!(c.start_batch(&headers, 8, 4), Some(4));
+        }
+        let mut wire = Vec::new();
+        for id in [1, 3, 11, 5] {
+            wire.extend(frame(HEADERS, FLAG_END_HEADERS, id, &[0x88]));
+            wire.extend(frame(DATA, FLAG_END_STREAM, id, b"ok"));
+        }
+        c.feed(&wire, &mut Vec::new()).unwrap();
+        assert_eq!(c.open.batched, 0);
+        assert_eq!(
+            c.open.iter().map(|s| s.id).collect::<Vec<_>>(),
+            [7, 9, 13, 15]
+        );
+        assert_eq!(c.start_batch(&headers, 8, 4), Some(4));
+        assert_eq!(
+            c.open.iter().map(|s| s.id).collect::<Vec<_>>(),
+            [7, 9, 13, 15, 17, 19, 21, 23]
+        );
+    }
+
+    #[test]
+    fn goaway_after_partial_batch_retries_only_unprocessed_ids() {
+        let mut c = connected();
+        let headers = RequestHeaders::new(vec![0x82; 20], 6);
+        for _ in 0..2 {
+            assert_eq!(c.start_batch(&headers, 6, 3), Some(3));
+        }
+        let mut wire = frame(HEADERS, FLAG_END_HEADERS, 1, &[0x88]);
+        wire.extend(frame(DATA, FLAG_END_STREAM, 1, b"ok"));
+        wire.extend(frame(GOAWAY, 0, 0, &[0, 0, 0, 7, 0, 0, 0, 0]));
+        let mut events = Vec::new();
+        c.feed(&wire, &mut events).unwrap();
+        assert!(matches!(
+            events.as_slice(),
+            [
+                Event::Status { stream_id: 1, .. },
+                Event::End { stream_id: 1, .. },
+                Event::Unprocessed { stream_id: 9 },
+                Event::Unprocessed { stream_id: 11 },
+                Event::Goaway
+            ]
+        ));
+        assert_eq!(c.open.iter().map(|s| s.id).collect::<Vec<_>>(), [3, 5, 7]);
+    }
+
+    #[test]
     fn ordered_pairs_can_cross_holes_and_ignore_duplicate_completions() {
         let mut c = connected();
         for id in [1, 3, 5, 7, 9, 11] {
@@ -1648,8 +1870,8 @@ mod tests {
         let mut c = connected();
         c.max_concurrent = 5;
         assert_eq!(c.start_batch(&headers, 100, 4), Some(4));
-        c.open.remove_response(1, |_| ()).unwrap();
-        c.open.remove_response(5, |_| ()).unwrap();
+        c.open.individual().remove_response(1, |_| ()).unwrap();
+        c.open.individual().remove_response(5, |_| ()).unwrap();
         assert_eq!(c.start_batch(&headers, 100, u64::MAX), Some(3));
         assert_eq!(c.open.len(), 5);
         for id in [3, 7, 9, 11, 13] {
