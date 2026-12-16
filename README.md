@@ -850,20 +850,22 @@ cheap:
   `memchr`, one case-insensitive byte decides whether a line is worth reading,
   nothing is allocated per response, and the scan runs straight over the
   receive buffer.
-- **HTTP/2 requests are one pre-encoded HPACK block**, built once at start-up
-  out of static-table indices and literals *without* indexing, so it never
-  touches a dynamic table and the same bytes are memcpy'd for every stream on
-  every connection. By default, shb advertises `SETTINGS_HEADER_TABLE_SIZE: 0`
-  and can stop decoding a response as soon as it finds `:status`.
+- **HTTP/2 workers encode the request headers once.** Static-table indices
+  and literals without indexing keep the HPACK block valid on every stream.
+  For short requests without a body, a worker can copy several complete
+  HEADERS frames at once and fill in their stream IDs. The template uses
+  at most 4 KiB per worker.
+- **HTTP/2 responses** use `SETTINGS_HEADER_TABLE_SIZE: 0` by default,
+  so shb can stop decoding as soon as it finds `:status`.
   With `--h2-dynamic-table`, shb advertises 4096 bytes and scans the full
   block for insertions. A 128-slot ring tracks status codes and the positions
   of other fields. This assumes the server never references entries evicted
   by the HPACK byte limit.
-- **HTTP/2 streams keep individual start times.** When one socket read
+- **HTTP/2 streams opened together share a start time.** When one socket read
   completes several responses, shb reads the clock at the first successful
   completion and uses that end time for all successes in the receive. This
   keeps the cost of recording earlier samples out of later samples.
-  With `--rate` or `--request-trace`, shb timestamps each completion separately.
+  With `--rate` or `--request-trace`, shb timestamps each stream separately.
 - **HTTP/3 does the same for QPACK**: the request field section is encoded
   once from static-table references, and `QPACK_MAX_TABLE_CAPACITY: 0` stops
   the peer inserting, so responses decode without a dynamic table and never

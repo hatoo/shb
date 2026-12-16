@@ -187,3 +187,19 @@ fn duration_runs_continue_counting_failed_attempts() {
     assert_eq!((started, stats.errors, stats.connect_errors), (8, 1, 1));
     assert_samples(&stats, 0);
 }
+
+#[test]
+fn header_batch_respects_remaining_budget_and_stopped_workers() {
+    let mut conn = Conn::<Plaintext>::new();
+    conn.h2 = Some(Connection::new());
+    let mut started = 7;
+    let mut control = RunControl::new(Counted(10), false).unwrap();
+    control.stopped = true;
+    fill_streams(&mut conn, &[0x82; 20], &[], 100, &mut started, &control);
+    assert_eq!((started, conn.live()), (7, 0));
+    control.stopped = false;
+    fill_streams(&mut conn, &[0x82; 20], &[], 100, &mut started, &control);
+    assert_eq!((started, conn.live()), (10, 3));
+    fill_streams(&mut conn, &[0x82; 20], &[], 100, &mut started, &control);
+    assert_eq!((started, conn.live()), (10, 3));
+}

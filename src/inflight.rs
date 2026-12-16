@@ -49,6 +49,18 @@ impl<T> H3Ring<T> {
 }
 
 impl<T> H2Ring<T> {
+    /// Append a batch of consecutive odd stream IDs in wire order.
+    pub fn extend_streams(&mut self, first: u32, streams: impl Iterator<Item = T>) {
+        let base = u64::from(first >> 1);
+        if self.slots.is_empty() {
+            self.base = base;
+        }
+        debug_assert_eq!(base, self.base + self.live() as u64);
+        let before = self.slots.len();
+        self.slots.extend(streams.map(Some));
+        self.open += self.slots.len() - before;
+    }
+
     /// Responses often arrive in request order. For the oldest stream the
     /// slot is already known, including after jumping over completed streams.
     #[inline(always)]

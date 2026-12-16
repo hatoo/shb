@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use crate::clock::Instant;
 
-use self::conn::{Connection, Event};
+use self::conn::{Connection, Event, RequestHeaders};
 use crate::budget::{Budget, Counted, RunBudget, RunControl, Timed};
 use crate::buf_ring::{BufRing, RECV_BUF_SIZE};
 
@@ -258,7 +258,7 @@ fn fill_streams<B: RunBudget, T: Transport, D: Table>(
 ) {
     fill_streams_paced(
         conn,
-        header_block,
+        &RequestHeaders::new(header_block.to_vec(), parallel),
         body,
         parallel,
         started,
@@ -271,7 +271,7 @@ fn fill_streams<B: RunBudget, T: Transport, D: Table>(
 #[allow(clippy::too_many_arguments)]
 fn fill_streams_paced<P: Pacer, B: RunBudget, T: Transport, D: Table>(
     conn: &mut Conn<T, D>,
-    header_block: &[u8],
+    headers: &RequestHeaders,
     body: &[u8],
     parallel: usize,
     started: &mut u64,
@@ -295,14 +295,28 @@ fn fill_streams_paced<P: Pacer, B: RunBudget, T: Transport, D: Table>(
     // GOAWAY too: the streams below its line are still going to be answered,
     // and only once their bodies have arrived
     h2.pump_bodies(body);
-    if conn.goaway {
+    if conn.goaway || control.stopped {
         return;
+    }
+    // Only unlimited, untraced batches share a start time. Draining
+    // duration runs must still check their deadline before each admission.
+    if !P::ENABLED && !P::TRACE && !control.drain && body.is_empty() && parallel > 1 {
+        let remaining = control
+            .budget
+            .expected_requests()
+            .unwrap_or(u64::MAX)
+            .saturating_sub(*started);
+        if let Some(n) = h2.start_batch(headers, parallel, remaining) {
+            *started += n as u64;
+            conn.goaway = h2.stream_ids_exhausted();
+            return;
+        }
     }
     // Streams opened together are flushed together. Keep individual
     // starts after each admission for rate scheduling and request traces.
     let mut batch_start = None;
     while h2.open.len() < parallel && control.may_start(*started) && pace.ready() {
-        let opened = h2.start_stream_with(header_block, body, |stream_id| {
+        let opened = h2.start_stream_with(headers.block(), body, |stream_id| {
             pace.claim(conn_idx, stream_id as u64);
             let request_start = if P::ENABLED || P::TRACE {
                 Instant::now()
@@ -808,7 +822,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport, D: Table>(
         );
     }
 
-    let header_block = build_header_block(target);
+    let headers = RequestHeaders::new(build_header_block(target), parallel);
     // Reused across receives so events never allocate on the hot path
     let mut events: Vec<Event> = Vec::with_capacity(64);
 
@@ -923,7 +937,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport, D: Table>(
                 let before = started;
                 fill_streams_paced(
                     conn,
-                    &header_block,
+                    &headers,
                     &target.body,
                     parallel,
                     &mut started,
@@ -1094,7 +1108,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport, D: Table>(
                         conn.h2 = Some(h2);
                         fill_streams_paced(
                             conn,
-                            &header_block,
+                            &headers,
                             &target.body,
                             parallel,
                             &mut started,
@@ -1244,7 +1258,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport, D: Table>(
                             Ok(()) => {
                                 fill_streams_paced(
                                     conn,
-                                    &header_block,
+                                    &headers,
                                     &target.body,
                                     parallel,
                                     &mut started,
