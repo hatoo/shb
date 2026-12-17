@@ -14,11 +14,13 @@ struct Snapshot {
 }
 
 fn snapshot(recv: &RecvStream) -> Snapshot {
+    let empty = super::Reassembly::default();
+    let buffers = recv.buffers.as_deref().unwrap_or(&empty);
     Snapshot {
-        ready: recv.ready.clone(),
-        ready_capacity: recv.ready.capacity(),
-        pending: recv.pending.clone(),
-        pending_capacity: recv.pending.capacity(),
+        ready: buffers.ready.clone(),
+        ready_capacity: buffers.ready.capacity(),
+        pending: buffers.pending.clone(),
+        pending_capacity: buffers.pending.capacity(),
         read_offset: recv.read_offset,
         received: recv.received,
         final_size: recv.final_size,
@@ -64,7 +66,7 @@ fn receive_limits_count_high_water_once_across_reordering_overlap_and_fin() {
     assert_eq!(recv.push_with_credit(6, b"gh", true, 0), Ok(0));
     assert_eq!(recv.push_with_credit(0, b"abcd", false, 0), Ok(0));
     assert!(recv.is_finished());
-    assert_eq!(recv.ready, b"abcdefgh");
+    assert_eq!(recv.buffers.as_ref().unwrap().ready, b"abcdefgh");
     recv.consume(|data| {
         assert_eq!(data, b"abcdefgh");
         Ok(())
@@ -131,7 +133,7 @@ fn receive_limits_grants_are_monotonic_and_pool_reuse_starts_fresh() {
     let reused = &mut recv;
     assert_eq!(reused.push(2, b"c", false), Err(RecvError::FlowControl));
     assert_eq!(reused.push(0, b"ab", true), Ok(2));
-    assert_eq!(reused.ready, b"ab");
+    assert_eq!(reused.buffers.as_ref().unwrap().ready, b"ab");
 }
 
 #[test]
@@ -158,7 +160,7 @@ fn receive_limits_crypto_reassembly_does_not_use_application_credit() {
     let mut recv = RecvStream::default();
     recv.push(8192, &[2; 8192], false).unwrap();
     recv.push(0, &[1; 8192], false).unwrap();
-    assert_eq!(recv.ready.len(), 16384);
+    assert_eq!(recv.buffers.as_ref().unwrap().ready.len(), 16384);
     assert_eq!(
         recv.consume(|data| {
             assert_eq!(&data[..8192], &[1; 8192]);
@@ -176,12 +178,35 @@ fn reinitializing_receive_stream_discards_gaps_fin_and_credit() {
     recv.consume(|_| Ok(())).unwrap();
     recv.grant(16384);
     recv.push(9000, b"old tail", true).unwrap();
-    assert!(!recv.pending.is_empty());
+    assert!(!recv.buffers.as_ref().unwrap().pending.is_empty());
     recv.reinitialize(2);
-    assert!(recv.ready.capacity() <= super::POOLED_CAPACITY);
-    assert_eq!(recv.pending.capacity(), 0);
+    assert!(recv.buffers.as_ref().unwrap().ready.capacity() <= super::POOLED_CAPACITY);
+    assert_eq!(recv.buffers.as_ref().unwrap().pending.capacity(), 0);
     assert!(!recv.size_known());
     assert_eq!(recv.push(2, b"x", false), Err(RecvError::FlowControl));
     assert_eq!(recv.push(0, b"ab", true), Ok(2));
-    assert_eq!(recv.ready, b"ab");
+    assert_eq!(recv.buffers.as_ref().unwrap().ready, b"ab");
+}
+
+#[test]
+fn direct_delivery_needs_no_reassembly_allocation() {
+    let mut recv = RecvStream::new(8);
+    assert_eq!(recv.try_complete(b"direct", 8, |_| true), Ok(Some(true)));
+    assert!(recv.buffers.is_none());
+    recv.reinitialize(8);
+    assert_eq!(recv.push_direct(0, b"one", false, 8, |_| true), Ok(3));
+    assert_eq!(recv.push_direct(3, b"two", true, 5, |_| true), Ok(3));
+    assert!(recv.is_finished());
+    assert!(recv.buffers.is_none());
+    recv.reinitialize(8);
+    assert_eq!(recv.try_complete(b"buffer", 8, |_| false), Ok(Some(false)));
+    assert!(recv.has_data());
+    assert_eq!(
+        recv.consume(|data| {
+            assert_eq!(data, b"buffer");
+            Ok(())
+        })
+        .unwrap(),
+        6
+    );
 }
