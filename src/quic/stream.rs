@@ -61,12 +61,8 @@ pub struct SendStream {
     base_offset: u64,
     /// How much of the live suffix has been put into a packet at least once
     sent: usize,
-    /// Offsets the peer has not acknowledged and that need sending again,
-    /// as (start, end) relative to `base_offset`
-    lost: Vec<(usize, usize)>,
-    /// Acknowledged runs beyond `base_offset`, in absolute stream offsets.
-    /// Sorted, disjoint and nonadjacent. In-order ACKs never allocate here.
-    acked: Vec<(u64, u64)>,
+    // Allocated only after a loss or a gap in acknowledged bytes.
+    ranges: Option<Box<SendRanges>>,
     /// The peer's MAX_STREAM_DATA for this stream
     limit: u64,
     fin: bool,
@@ -83,7 +79,51 @@ pub struct SendStream {
     reset_acked: bool,
 }
 
+#[derive(Default)]
+struct SendRanges {
+    /// Offsets the peer has not acknowledged and that need sending again,
+    /// as (start, end) relative to `base_offset`
+    lost: smallvec::SmallVec<[(usize, usize); 1]>,
+    /// Acknowledged runs beyond `base_offset`, in absolute stream offsets.
+    /// Sorted, disjoint and nonadjacent. In-order ACKs never allocate here.
+    acked: smallvec::SmallVec<[(u64, u64); 1]>,
+}
+
+impl SendRanges {
+    fn acknowledge_lost(&mut self, start: usize, end: usize) {
+        let mut i = 0;
+        while i < self.lost.len() {
+            let (lo, hi) = self.lost[i];
+            if hi <= start || lo >= end {
+                i += 1;
+            } else if lo < start {
+                self.lost[i].1 = start;
+                if hi > end {
+                    self.lost.insert(i + 1, (end, hi));
+                    i += 1;
+                }
+                i += 1;
+            } else if hi > end {
+                self.lost[i].0 = end;
+                i += 1;
+            } else {
+                self.lost.remove(i);
+            }
+        }
+        self.lost.sort_unstable();
+    }
+}
+
 impl SendStream {
+    fn lost(&self) -> &[(usize, usize)] {
+        self.ranges.as_ref().map_or(&[], |r| &r.lost)
+    }
+
+    #[cfg(test)]
+    fn acked(&self) -> &[(u64, u64)] {
+        self.ranges.as_ref().map_or(&[], |r| &r.acked)
+    }
+
     /// Start a new stream in the same allocation, preserving only a bounded
     /// payload buffer. Recovery state belongs to the old stream ID.
     pub(super) fn reinitialize(&mut self, limit: u64) {
@@ -93,15 +133,7 @@ impl SendStream {
         self.buf_start = 0;
         self.base_offset = 0;
         self.sent = 0;
-        // In-order delivery leaves both recovery vectors unallocated.
-        // Avoid rewriting their headers on every request, but release any
-        // allocation even if all ranges have already been removed.
-        if self.lost.capacity() != 0 {
-            self.lost = Vec::new();
-        }
-        if self.acked.capacity() != 0 {
-            self.acked = Vec::new();
-        }
+        self.ranges = None;
         self.limit = limit;
         self.fin = false;
         self.fin_sent = false;
@@ -188,7 +220,7 @@ impl SendStream {
     /// Whether `next_send` would produce anything, without borrowing the data
     pub fn has_pending(&self) -> bool {
         !self.reset
-            && (!self.lost.is_empty()
+            && (!self.lost().is_empty()
                 || self.buffered_end() - self.buf_start > self.sent
                 || (self.fin && !self.fin_sent))
     }
@@ -208,7 +240,7 @@ impl SendStream {
             return false;
         }
         // Reset clears shared_len. Lost bytes are below the send frontier.
-        debug_assert!(!self.reset && self.lost.is_empty() && self.base_offset == 0);
+        debug_assert!(!self.reset && self.lost().is_empty() && self.base_offset == 0);
         self.sent = len;
         self.fin_sent = true;
         true
@@ -235,7 +267,7 @@ impl SendStream {
         } else {
             &self.buf[self.buf_start..]
         };
-        if let Some(&(start, end)) = self.lost.first() {
+        if let Some(&(start, end)) = self.lost().first() {
             if max == 0 {
                 return None;
             }
@@ -281,12 +313,17 @@ impl SendStream {
             return len;
         }
         let mut new = 0;
-        if let Some(pos) = self.lost.iter().position(|&(s, e)| s == start && e > start) {
-            let (s, e) = self.lost[pos];
+        if let Some(ranges) = &mut self.ranges
+            && let Some(pos) = ranges
+                .lost
+                .iter()
+                .position(|&(s, e)| s == start && e > start)
+        {
+            let (s, e) = ranges.lost[pos];
             if s + len >= e {
-                self.lost.remove(pos);
+                ranges.lost.remove(pos);
             } else {
-                self.lost[pos] = (s + len, e);
+                ranges.lost[pos] = (s + len, e);
             }
         } else if len > 0 {
             // A frame carrying no data must not move the mark: the FIN's
@@ -339,8 +376,7 @@ impl SendStream {
                 self.buf_start = len;
                 self.base_offset = len as u64;
                 self.sent = 0;
-                self.acked.clear();
-                self.lost.clear();
+                self.ranges = None;
                 return;
             }
         }
@@ -358,15 +394,17 @@ impl SendStream {
         // SentPackets removes an acknowledged packet. A sparse run will not
         // get another callback when the earlier gap closes, so retain it here.
         if offset <= self.base_offset {
-            let mut consumed = 0;
-            for &(start, stop) in &self.acked {
-                if start > end {
-                    break;
+            if let Some(ranges) = &mut self.ranges {
+                let mut consumed = 0;
+                for &(start, stop) in &ranges.acked {
+                    if start > end {
+                        break;
+                    }
+                    end = end.max(stop);
+                    consumed += 1;
                 }
-                end = end.max(stop);
-                consumed += 1;
+                ranges.acked.drain(..consumed);
             }
-            self.acked.drain(..consumed);
             let drop = (end - self.base_offset) as usize;
             let drop = drop.min(self.buffered_end() - self.buf_start);
             self.buf_start += drop;
@@ -376,16 +414,19 @@ impl SendStream {
             }
             self.base_offset += drop as u64;
             self.sent = self.sent.saturating_sub(drop);
-            for r in &mut self.lost {
-                r.0 = r.0.saturating_sub(drop);
-                r.1 = r.1.saturating_sub(drop);
+            if let Some(ranges) = &mut self.ranges {
+                for r in &mut ranges.lost {
+                    r.0 = r.0.saturating_sub(drop);
+                    r.1 = r.1.saturating_sub(drop);
+                }
+                ranges.lost.retain(|r| r.1 > r.0);
             }
-            self.lost.retain(|&(s, e)| e > s);
         } else {
-            let first = self.acked.partition_point(|&(_, stop)| stop < offset);
+            let ranges = self.ranges.get_or_insert_default();
+            let first = ranges.acked.partition_point(|&(_, stop)| stop < offset);
             let mut last = first;
             let mut start = offset;
-            while let Some(&(lo, hi)) = self.acked.get(last) {
+            while let Some(&(lo, hi)) = ranges.acked.get(last) {
                 if lo > end {
                     break;
                 }
@@ -394,41 +435,18 @@ impl SendStream {
                 last += 1;
             }
             if first == last {
-                self.acked.insert(first, (start, end));
+                ranges.acked.insert(first, (start, end));
             } else {
-                self.acked[first] = (start, end);
-                self.acked.drain(first + 1..last);
+                ranges.acked[first] = (start, end);
+                ranges.acked.drain(first + 1..last);
             }
             // An original packet may arrive after its retransmission was
             // queued. Remove the acknowledged bytes from every queued copy.
-            self.acknowledge_lost(
+            ranges.acknowledge_lost(
                 (start - self.base_offset) as usize,
                 (end - self.base_offset) as usize,
             );
         }
-    }
-
-    fn acknowledge_lost(&mut self, start: usize, end: usize) {
-        let mut i = 0;
-        while i < self.lost.len() {
-            let (lo, hi) = self.lost[i];
-            if hi <= start || lo >= end {
-                i += 1;
-            } else if lo < start {
-                self.lost[i].1 = start;
-                if hi > end {
-                    self.lost.insert(i + 1, (end, hi));
-                    i += 1;
-                }
-                i += 1;
-            } else if hi > end {
-                self.lost[i].0 = end;
-                i += 1;
-            } else {
-                self.lost.remove(i);
-            }
-        }
-        self.lost.sort_unstable();
     }
 
     /// The packet carrying this run was declared lost
@@ -452,7 +470,11 @@ impl SendStream {
         // late loss can incorrectly classify fresh bytes as retransmissions.
         let end = (offset + len as u64)
             .min(self.base_offset + self.sent.min(self.buffered_end() - self.buf_start) as u64);
-        for &(lo, hi) in &self.acked {
+        if end <= start {
+            return;
+        }
+        let ranges = self.ranges.get_or_insert_default();
+        for &(lo, hi) in &ranges.acked {
             if lo >= end {
                 break;
             }
@@ -460,7 +482,7 @@ impl SendStream {
                 continue;
             }
             if lo > start {
-                self.lost.push((
+                ranges.lost.push((
                     (start - self.base_offset) as usize,
                     (lo - self.base_offset) as usize,
                 ));
@@ -468,12 +490,12 @@ impl SendStream {
             start = start.max(hi);
         }
         if end > start {
-            self.lost.push((
+            ranges.lost.push((
                 (start - self.base_offset) as usize,
                 (end - self.base_offset) as usize,
             ));
         }
-        self.lost.sort_unstable();
+        ranges.lost.sort_unstable();
     }
 
     /// STOP_SENDING: the peer does not want the rest, so drop it and say
@@ -484,8 +506,7 @@ impl SendStream {
         self.buf.clear();
         self.shared_len = 0;
         self.buf_start = 0;
-        self.lost.clear();
-        self.acked.clear();
+        self.ranges = None;
         self.base_offset + self.sent as u64
     }
 
@@ -529,10 +550,10 @@ impl std::error::Error for RecvError {}
 
 /// One end of a stream we read from
 pub struct RecvStream {
-    /// Offset the stream ends at, once the peer says so
-    final_size: Option<u64>,
-    /// Highest accepted end offset, including RESET final sizes and gaps
+    /// Highest accepted end offset, including gaps. Once FIN or RESET
+    /// fixes the final size, check_end prevents this offset from advancing.
     received: u64,
+    size_known: bool,
     /// The most the peer may send on this stream, as last told
     max_data: u64,
     /// Stream offset of the next byte the application will see
@@ -573,7 +594,7 @@ impl RecvStream {
                 })
             }),
             read_offset: 0,
-            final_size: None,
+            size_known: false,
             received: 0,
             max_data: window,
         }
@@ -588,7 +609,7 @@ impl RecvStream {
             buffers.pending = Vec::new();
         }
         self.read_offset = 0;
-        self.final_size = None;
+        self.size_known = false;
         self.received = 0;
         self.max_data = window;
     }
@@ -641,7 +662,7 @@ impl RecvStream {
         connection_credit: u64,
         deliver: impl FnOnce(&[u8]) -> bool,
     ) -> Result<Option<bool>, RecvError> {
-        if self.received != 0 || self.final_size.is_some() || data.is_empty() {
+        if self.received != 0 || self.size_known || data.is_empty() {
             return Ok(None);
         }
         let end = data.len() as u64;
@@ -650,7 +671,7 @@ impl RecvStream {
         }
         self.check_end(end, true, connection_credit)?;
         self.received = end;
-        self.final_size = Some(end);
+        self.size_known = true;
         let delivered = deliver(data);
         if delivered {
             self.read_offset = end;
@@ -679,7 +700,7 @@ impl RecvStream {
             .ok_or(RecvError::FrameEncoding)?;
         let new = self.check_end(end, fin, connection_credit)?;
         if fin {
-            self.final_size = Some(end);
+            self.size_known = true;
         }
         self.received = self.received.max(end);
         if offset == self.read_offset
@@ -723,16 +744,13 @@ impl RecvStream {
     /// The peer has said where the stream ends, so no more credit is owed
     /// on it (RFC 9000 Section 13.3)
     pub fn size_known(&self) -> bool {
-        self.final_size.is_some()
+        self.size_known
     }
 
     pub fn is_finished(&self) -> bool {
-        match self.final_size {
-            Some(size) => {
-                self.read_offset + self.buffers.as_ref().map_or(0, |b| b.ready.len()) as u64 >= size
-            }
-            None => false,
-        }
+        self.size_known
+            && self.read_offset + self.buffers.as_ref().map_or(0, |b| b.ready.len()) as u64
+                >= self.received
     }
 
     pub fn has_data(&self) -> bool {
@@ -745,11 +763,7 @@ impl RecvStream {
         final_size: bool,
         connection_credit: u64,
     ) -> Result<u64, RecvError> {
-        if self
-            .final_size
-            .is_some_and(|size| end > size || (final_size && end != size))
-            || (final_size && end < self.received)
-        {
+        if (self.size_known && end > self.received) || (final_size && end < self.received) {
             return Err(RecvError::FinalSize);
         }
         let new = end.saturating_sub(self.received);
@@ -763,7 +777,7 @@ impl RecvStream {
     /// Return only the increase so retransmitted resets cannot spend it twice.
     pub fn reset(&mut self, final_size: u64, connection_credit: u64) -> Result<u64, RecvError> {
         let new = self.check_end(final_size, true, connection_credit)?;
-        self.final_size = Some(final_size);
+        self.size_known = true;
         self.received = final_size;
         Ok(new)
     }

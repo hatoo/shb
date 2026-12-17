@@ -1252,6 +1252,7 @@ dependencies = [
  "ring",
  "rustls",
  "serde_json",
+ "smallvec",
  "socket2",
  "tokio",
  "tokio-rustls",
