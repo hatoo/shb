@@ -235,6 +235,61 @@ fn select_ranks(samples: &mut [u64], ranks: &[usize], offset: usize) {
     select_ranks(upper, &ranks[upper_start..], rank + 1);
 }
 
+/// Successes in one receive or QUIC event batch share the first completion
+/// time. Consecutive equal samples can be stored as one weighted observation.
+#[derive(Default)]
+pub(crate) struct ResponseBatch {
+    pending: Option<Responses>,
+}
+
+struct Responses {
+    end: Instant,
+    start: Instant,
+    status: u16,
+    count: usize,
+}
+
+impl ResponseBatch {
+    #[cfg(test)]
+    pub fn completion_time(&self) -> Instant {
+        self.pending.as_ref().unwrap().end
+    }
+
+    #[inline(always)]
+    pub fn push(&mut self, stats: &mut Stats, status: u16, start: Instant) {
+        let end = match &mut self.pending {
+            Some(group) if group.start == start && group.status == status => {
+                group.count += 1;
+                return;
+            }
+            Some(group) => {
+                group.record(stats);
+                group.end
+            }
+            None => Instant::now(),
+        };
+        self.pending = Some(Responses {
+            start,
+            end,
+            status,
+            count: 1,
+        });
+    }
+
+    #[inline]
+    pub fn finish(self, stats: &mut Stats) {
+        if let Some(group) = self.pending {
+            group.record(stats);
+        }
+    }
+}
+
+impl Responses {
+    fn record(&self, stats: &mut Stats) {
+        stats.record_successes_at(self.status, self.start, self.end, self.count);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -482,6 +537,30 @@ mod tests {
         assert_eq!(sorted.percentiles, shuffled.percentiles);
         assert_eq!(sorted.min, shuffled.min);
         assert_eq!(sorted.max, shuffled.max);
+    }
+
+    #[test]
+    fn response_batch_preserves_each_status_and_overlapping_start_times() {
+        let mut stats = Stats::default();
+        let mut batch = ResponseBatch::default();
+        let start = Instant::now();
+        for _ in 0..8 {
+            batch.push(&mut stats, 200, start);
+        }
+        batch.push(&mut stats, 404, start);
+        let later = batch.completion_time() + Duration::from_secs(1);
+        batch.push(&mut stats, 404, later);
+        batch.push(&mut stats, 200, start);
+        batch.finish(&mut stats);
+
+        assert_eq!(stats.completed, 11);
+        assert_eq!(stats.status_counts[200], 9);
+        assert_eq!(stats.status_counts[404], 2);
+        let samples: Vec<_> = stats.latencies_ns.iter().copied().collect();
+        assert_eq!(samples.len(), 11);
+        assert_eq!(samples[..9], [samples[0]; 9]);
+        assert_eq!(samples[9], 0);
+        assert_eq!(samples[10], samples[0]);
     }
 
     #[test]

@@ -39,7 +39,7 @@ use crate::rate::Pacer;
 #[cfg(test)]
 use crate::rate::Unlimited;
 use crate::ready::ReadySlots;
-use crate::stats::Stats;
+use crate::stats::{ResponseBatch, Stats};
 use crate::target::Target;
 use crate::uring::{self, CONN_IDX_BITS, OP_RECV, OP_SEND, TIMEOUT_USER_DATA};
 use anyhow::{Context, Result, bail};
@@ -499,6 +499,31 @@ fn fill_streams_paced<P: Pacer, B: RunBudget>(
     let Some(quic) = conn.quic.as_mut() else {
         return Ok(());
     };
+    // Draining runs check the deadline before each individual admission.
+    if !P::ENABLED && !P::TRACE && !control.drain && !control.stopped {
+        let remaining = control
+            .budget
+            .expected_requests()
+            .unwrap_or(u64::MAX)
+            .saturating_sub(*started);
+        let limit = remaining.min(parallel.saturating_sub(conn.streams.len()) as u64) as usize;
+        if let Some((first, count)) = quic.send_batch(request, limit) {
+            let start = Instant::now();
+            conn.streams.extend_streams(
+                first,
+                (0..count).map(|_| InFlight {
+                    start,
+                    reader: ResponseReader::new(conn.is_head),
+                    unsent: 0,
+                }),
+            );
+            *started += count as u64;
+            return Ok(());
+        }
+    }
+    // Requests opened together are flushed together. Preserve per-request
+    // timing for rate scheduling and traces.
+    let mut batch_start = None;
     while conn.streams.len() < parallel && control.may_start(*started) && pace.ready() {
         // None = the server's MAX_STREAMS limit; retry after completions
         let Some((qsid, sent)) = quic.send_oneshot(request) else {
@@ -508,7 +533,11 @@ fn fill_streams_paced<P: Pacer, B: RunBudget>(
             conn.has_unsent = true;
         }
         pace.claim(conn_idx, qsid);
-        let request_start = Instant::now();
+        let request_start = if P::ENABLED || P::TRACE {
+            Instant::now()
+        } else {
+            *batch_start.get_or_insert_with(Instant::now)
+        };
         pace.trace_start(conn_idx, qsid, request_start, conn.generation);
         conn.streams.push(
             qsid,
@@ -921,6 +950,7 @@ fn drive_paced<P: Pacer, B: RunBudget>(
                 }
             }
         }
+        let mut batch = ResponseBatch::default();
         for &(id, reset) in &completions {
             let Some((status, complete, start)) = conn.streams.remove_with(id, |inflight| {
                 (
@@ -971,12 +1001,16 @@ fn drive_paced<P: Pacer, B: RunBudget>(
                 stats.errors += 1;
                 pace.discard(conn_idx, id);
             } else {
-                // record consumes the scheduled start and any active trace.
-                pace.record(stats, status, start, conn_idx, id);
+                if P::ENABLED || P::TRACE {
+                    pace.record(stats, status, start, conn_idx, id);
+                } else {
+                    batch.push(stats, status, start);
+                }
                 conn.give_backs.completed += 1;
             }
             quic.retire(id, proto::H3_REQUEST_CANCELLED);
         }
+        batch.finish(stats);
 
         if let Some(goaway) = conn.goaway {
             // RFC 9114 Section 5.2: nothing on a stream at or above the id

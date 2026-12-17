@@ -861,13 +861,14 @@ cheap:
   block for insertions. A 128-slot ring tracks status codes and the positions
   of other fields. This assumes the server never references entries evicted
   by the HPACK byte limit.
-- **HTTP/2 streams opened together share a start time.** When one socket read
-  completes several responses, shb reads the clock at the first successful
-  completion and uses that end time for all successes in the receive. This
-  keeps the cost of recording earlier samples out of later samples.
+- **HTTP/2 and HTTP/3 streams opened together share a start time.**
+  The first successful completion sets the end time for all successes in
+  the same HTTP/2 socket read or HTTP/3 batch of QUIC events on a connection.
+  Consecutive responses with the same status and timing can share a stored
+  latency value. Each still counts as one sample in the reported percentiles.
   With `--rate` or `--request-trace`, shb timestamps each stream separately.
-- **HTTP/3 does the same for QPACK**: the request field section is encoded
-  once from static-table references, and `QPACK_MAX_TABLE_CAPACITY: 0` stops
+- **HTTP/3 workers reuse the encoded QPACK request field section.** It uses
+  static-table references, and `QPACK_MAX_TABLE_CAPACITY: 0` stops
   the peer inserting, so responses decode without a dynamic table and never
   block on one. Only `:status` is read; DATA and unknown frames are skipped by
   length.

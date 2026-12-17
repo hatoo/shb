@@ -214,7 +214,10 @@ impl Batch {
     }
 
     fn expand(self, ring: &mut H2Ring<OpenStream>) {
-        ring.extend_streams(self.first.id, (0..self.count).map(|i| self.stream(i)));
+        ring.extend_streams(
+            u64::from(self.first.id),
+            (0..self.count).map(|i| self.stream(i)),
+        );
     }
 }
 
