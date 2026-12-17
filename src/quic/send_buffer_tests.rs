@@ -179,11 +179,11 @@ fn overlapping_sparse_acks_merge_without_releasing_unsent_bytes() {
     for (start, end) in [(16, 24), (32, 40), (20, 36), (40, 48), (16, 48)] {
         s.on_acked(start, end - start as usize, false);
     }
-    assert_eq!(s.acked, [(16, 48)]);
+    assert_eq!(s.acked(), [(16, 48)]);
     s.on_acked(0, 8, false);
     s.on_acked(4, 12, false);
     assert_eq!(s.base_offset, 48);
-    assert!(s.acked.is_empty());
+    assert!(s.acked().is_empty());
     assert_eq!(s.writable(), 0);
     assert_eq!(s.next_send(64, 0), None);
     assert_eq!(s.next_send(64, 16), Some((48, &data[48..], false)));
@@ -207,13 +207,13 @@ fn ordered_acks_need_no_interval_allocation_and_reverse_acks_merge() {
         for n in 0..4096 {
             let offset = if reverse { 4095 - n } else { n };
             s.on_acked(offset, 1, offset == 4095);
-            assert!(s.acked.len() <= 1);
+            assert!(s.acked().len() <= 1);
             if !reverse {
-                assert_eq!(s.acked.capacity(), 0);
+                assert!(s.ranges.is_none());
             }
         }
         assert!(s.is_settled());
-        assert!(s.acked.is_empty());
+        assert!(s.acked().is_empty());
     }
 }
 
@@ -236,7 +236,7 @@ fn sparse_acks_survive_append_compaction_and_reset_discards_them() {
     assert_eq!(transmit(&mut s, &data, 32, 32), 32);
     s.on_acked(80, 16, false);
     assert_eq!(s.reset(), 96);
-    assert!(s.acked.is_empty());
+    assert!(s.acked().is_empty());
     s.on_acked(64, 32, false);
     s.on_lost(64, 32, true);
     assert!(!s.has_pending());
@@ -248,7 +248,7 @@ fn sparse_acks_survive_append_compaction_and_reset_discards_them() {
     replacement.write(b"new");
     replacement.finish();
     assert_eq!(replacement.next_send(3, 3), Some((0, &b"new"[..], true)));
-    assert_eq!(replacement.acked.capacity(), 0);
+    assert!(replacement.ranges.is_none());
 }
 
 /// Independent byte-set oracle: every acknowledged byte must disappear from
@@ -283,7 +283,7 @@ fn sparse_ack_and_loss_sequences_match_a_byte_set() {
                 acked.iter().take_while(|&&b| b).count()
             );
             assert_eq!(s.writable(), 0);
-            assert!(s.acked.windows(2).all(|w| w[0].1 < w[1].0));
+            assert!(s.acked().windows(2).all(|w| w[0].1 < w[1].0));
             if next() % 4 == 0 {
                 while let Some((offset, bytes, fin)) = s.next_send(7, 0) {
                     let range = offset as usize..offset as usize + bytes.len();
@@ -374,13 +374,14 @@ fn reinitializing_send_stream_discards_recovery_and_terminal_state() {
     send.on_sent(0, 8192, true);
     send.on_lost(0, 4096, false);
     send.on_acked(4096, 4096, true);
+    let ranges = send.ranges.as_ref().unwrap();
+    assert!(!ranges.lost.is_empty() && !ranges.lost.spilled());
+    assert!(!ranges.acked.is_empty() && !ranges.acked.spilled());
     send.reset();
     send.on_reset_acked();
-    assert!(send.lost.capacity() > 0);
-    assert!(send.acked.capacity() > 0);
+    assert!(send.ranges.is_none());
     send.reinitialize(3);
-    assert_eq!(send.lost.capacity(), 0);
-    assert_eq!(send.acked.capacity(), 0);
+    assert!(send.ranges.is_none());
     assert!(send.buf.capacity() <= super::POOLED_CAPACITY);
     assert_eq!(send.writable(), 3);
     assert!(!send.is_reset());
@@ -409,8 +410,8 @@ fn whole_shared_request_ack_supersedes_partial_retransmissions() {
     s.on_lost(0, 32, false);
     assert!(s.is_settled());
     assert!(!s.has_pending());
-    assert!(s.acked.is_empty());
-    assert!(s.lost.is_empty());
+    assert!(s.acked().is_empty());
+    assert!(s.lost().is_empty());
     assert_eq!(s.reset(), 128);
 }
 

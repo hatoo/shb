@@ -23,7 +23,7 @@ fn snapshot(recv: &RecvStream) -> Snapshot {
         pending_capacity: buffers.pending.capacity(),
         read_offset: recv.read_offset,
         received: recv.received,
-        final_size: recv.final_size,
+        final_size: recv.size_known().then_some(recv.received),
     }
 }
 
@@ -209,4 +209,23 @@ fn direct_delivery_needs_no_reassembly_allocation() {
         .unwrap(),
         6
     );
+}
+
+#[test]
+fn zero_final_size_is_distinct_from_an_unused_stream() {
+    let mut recv = RecvStream::new(8);
+    for reset in [false, true] {
+        assert!(!recv.size_known());
+        assert!(!recv.is_finished());
+        if reset {
+            assert_eq!(recv.reset(0, 0), Ok(0));
+        } else {
+            assert_eq!(recv.push(0, b"", true), Ok(0));
+        }
+        assert!(recv.size_known());
+        assert!(recv.is_finished());
+        assert_eq!(recv.push(0, b"x", false), Err(RecvError::FinalSize));
+        assert_eq!(recv.reset(1, 8), Err(RecvError::FinalSize));
+        recv.reinitialize(8);
+    }
 }
