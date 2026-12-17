@@ -2360,13 +2360,27 @@ impl Connection {
     }
 
     fn recycle_stream(&mut self, i: usize) {
+        // In order, remove the slot directly and skip any holes left by
+        // streams that finished earlier. Only the head can advance the base.
+        let pair = if i == 0 {
+            let first = self.streams.pop_front().expect("live stream");
+            self.base_stream += 1;
+            while matches!(self.streams.front(), Some(None)) {
+                self.streams.pop_front();
+                self.base_stream += 1;
+            }
+            first
+        } else {
+            self.streams[i].take()
+        };
+
         // One pass of the loop retires everything that finished and then
         // opens that many again, so the pool has to cover a whole pass to save
         // anything. It cannot grow past the streams that were open at once,
         // which is what bounds it: the cap is only there for a peer that
         // allows an unreasonable number.
         const SPARES: usize = 256;
-        if let Some(mut pair) = self.streams[i].take()
+        if let Some(mut pair) = pair
             && self.spare_streams.len() < SPARES
         {
             // Initial per-stream limits are fixed for this connection. Reset
@@ -2379,11 +2393,6 @@ impl Connection {
             pair.retired = false;
             pair.queued = false;
             self.spare_streams.push(pair);
-        }
-        // Trim the front so the ring does not grow for the life of the run
-        while matches!(self.streams.front(), Some(None)) {
-            self.streams.pop_front();
-            self.base_stream += 1;
         }
     }
 
@@ -4391,6 +4400,7 @@ mod tests {
             }
             assert!(conn.stream_mut(id).is_none());
             assert_eq!(conn.streams.iter().flatten().count(), 1);
+            assert_eq!(conn.base_stream, 0);
         }
         assert_eq!(conn.spare_streams.len(), 1);
         conn.on_frame_acked(SentFrame::Stream {
@@ -4400,6 +4410,7 @@ mod tests {
             fin: true,
         });
         assert!(conn.streams.is_empty());
+        assert_eq!(conn.base_stream, 65);
         assert_eq!(conn.spare_streams.len(), 2);
         assert_eq!(conn.unanswered, 0);
     }
