@@ -116,3 +116,71 @@ fn stream_index_rejects_retired_and_distant_streams() {
     assert_eq!(conn.stream_index(b + (1u64 << 34)), None);
     assert_eq!(conn.stream_index((1u64 << 62) - 4), None);
 }
+
+#[test]
+fn whole_requests_and_a_partial_tail_spend_credit_once() {
+    let request = Arc::new(b"test".to_vec());
+    let mut conn = client().with_request(Some(request.clone()));
+    conn.max_data_peer = 10;
+    conn.test_send_limits(3, 4);
+    assert_eq!(conn.send_batch(&request, 3), Some((0, 3)));
+    let mut out = Vec::new();
+    let mut frames = Vec::new();
+    conn.fill_data_payload(&mut out, 1200, 0, &mut frames, false)
+        .unwrap();
+    assert_eq!(conn.data_sent, 10);
+    assert_eq!(frames.len(), 3);
+    for (n, &id) in [0, 4, 8].iter().enumerate() {
+        assert_eq!(
+            frames[n],
+            SentFrame::Stream {
+                id,
+                offset: 0,
+                len: if id == 8 { 2 } else { 4 },
+                fin: id != 8
+            }
+        );
+    }
+    assert_eq!(conn.send_queue, [8]);
+    conn.on_frame_lost(Space::Data, frames[0]);
+    frames.clear();
+    out.clear();
+    conn.fill_data_payload(&mut out, 1200, 0, &mut frames, false)
+        .unwrap();
+    assert_eq!(
+        frames,
+        [SentFrame::Stream {
+            id: 0,
+            offset: 0,
+            len: 4,
+            fin: false
+        }]
+    );
+    assert_eq!(conn.data_sent, 10);
+    assert_eq!(conn.send_queue, [8, 0]);
+}
+
+#[test]
+fn whole_requests_preserve_queue_order_across_a_gap() {
+    let request = Arc::new(b"test".to_vec());
+    let mut conn = client().with_request(Some(request.clone()));
+    conn.max_data_peer = 16;
+    conn.test_send_limits(4, 4);
+    assert_eq!(conn.send_batch(&request, 4), Some((0, 4)));
+    conn.send_queue.swap(1, 2);
+
+    let mut frames = Vec::new();
+    conn.fill_data_payload(&mut Vec::new(), 1200, 0, &mut frames, false)
+        .unwrap();
+    assert_eq!(
+        frames,
+        [0, 8, 4, 12].map(|id| SentFrame::Stream {
+            id,
+            offset: 0,
+            len: 4,
+            fin: true,
+        })
+    );
+    assert!(conn.send_queue.is_empty());
+    assert_eq!(conn.data_sent, 16);
+}

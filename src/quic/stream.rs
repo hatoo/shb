@@ -193,6 +193,27 @@ impl SendStream {
                 || (self.fin && !self.fin_sent))
     }
 
+    /// Commit the first transmission of a complete shared request. The
+    /// caller emits exactly one STREAM frame and charges its full length.
+    #[inline]
+    pub(super) fn try_send_whole(&mut self, len: usize, room: usize, credit: u64) -> bool {
+        if len == 0
+            || len > room
+            || len as u64 > credit
+            || self.shared_len != len
+            || !self.fin
+            || self.buf_start != 0
+            || self.sent != 0
+        {
+            return false;
+        }
+        // Reset clears shared_len. Lost bytes are below the send frontier.
+        debug_assert!(!self.reset && self.lost.is_empty() && self.base_offset == 0);
+        self.sent = len;
+        self.fin_sent = true;
+        true
+    }
+
     /// Retransmissions use packet room but no new connection credit. Only
     /// previously unsent bytes are limited by `credit` (RFC 9000 Section 4.1).
     pub fn next_send(&self, max: usize, credit: u64) -> Option<(u64, &[u8], bool)> {
