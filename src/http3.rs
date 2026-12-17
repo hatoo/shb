@@ -301,9 +301,6 @@ struct Conn {
     /// Reuse completed send buffers across batches to avoid growing a fresh
     /// vector for each GSO payload.
     spare: Vec<Vec<u8>>,
-    /// Stream IDs and optional reset codes, in receive order. Delay accounting
-    /// until all readable events, including GOAWAY, have been parsed.
-    completions: Vec<(u64, Option<u64>)>,
     /// Pinned sendmsg bookkeeping for GSO sends
     msg_state: Box<MsgState>,
     sending: bool,
@@ -338,7 +335,6 @@ impl Conn {
             goaway: None,
             out_queue: VecDeque::new(),
             spare: Vec::new(),
-            completions: Vec::new(),
             msg_state: Box::new(unsafe { std::mem::zeroed() }),
             sending: false,
             recv_armed: false,
@@ -865,13 +861,12 @@ fn drive_paced<P: Pacer, B: RunBudget>(
     conn_idx: usize,
     narrate: bool,
 ) -> bool {
+    let mut completions = VecDeque::new();
     let result = (|| -> Result<bool> {
         let Some(quic) = conn.quic.as_mut() else {
             return Ok(true);
         };
         let mut alive = true;
-        let completions = &mut conn.completions;
-        completions.clear();
 
         // A known critical stream closing invalidates the whole batch. For
         // unknown stream types, remember FIN or reset before consuming data
@@ -885,6 +880,17 @@ fn drive_paced<P: Pacer, B: RunBudget>(
             check_critical_close(quic, uni_reader(&mut conn.uni, id))?;
         }
 
+        // The leading direct FINs are already in completion order. Trace
+        // them before any later event can fail, but defer accounting until
+        // all readable events (including GOAWAY) have been processed.
+        completions = quic.take_completions();
+        if P::TRACE {
+            for &(id, _) in &completions {
+                if let Some(inflight) = conn.streams.get_mut(id) {
+                    pace.trace_status(conn_idx, id, inflight.reader.final_status());
+                }
+            }
+        }
         while let Some(event) = quic.poll_event() {
             match event {
                 QuicEvent::Connected => {
@@ -915,7 +921,7 @@ fn drive_paced<P: Pacer, B: RunBudget>(
                             pace.trace_status(conn_idx, id, reader.status());
                         }
                         if matches!(event, QuicEvent::ReadableFinished(_)) {
-                            completions.push((id, None));
+                            completions.push_back((id, None));
                         }
                     } else {
                         let reader = uni_reader(&mut conn.uni, id);
@@ -944,7 +950,7 @@ fn drive_paced<P: Pacer, B: RunBudget>(
                             inflight.reader.on_readable();
                             pace.trace_status(conn_idx, id, inflight.reader.status());
                         }
-                        completions.push((id, reset));
+                        completions.push_back((id, reset));
                     }
                 }
             }
@@ -1014,6 +1020,7 @@ fn drive_paced<P: Pacer, B: RunBudget>(
             quic.retire(id, proto::H3_REQUEST_CANCELLED);
         }
         batch.finish(stats);
+        quic.reuse_completions(std::mem::take(&mut completions));
 
         if let Some(goaway) = conn.goaway {
             // RFC 9114 Section 5.2: nothing on a stream at or above the id
@@ -1078,7 +1085,7 @@ fn drive_paced<P: Pacer, B: RunBudget>(
         Err(e) => {
             // A later parse error can abort the completion pass. Publish only
             // the FINs already observed, without counting them as successes.
-            for &(id, reset) in &conn.completions {
+            for &(id, reset) in &completions {
                 if reset.is_none()
                     && let Some(inflight) = conn.streams.get_mut(id)
                 {

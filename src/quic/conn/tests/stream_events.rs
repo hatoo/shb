@@ -184,3 +184,25 @@ fn whole_requests_preserve_queue_order_across_a_gap() {
     assert!(conn.send_queue.is_empty());
     assert_eq!(conn.data_sent, 16);
 }
+
+#[test]
+fn direct_fins_stop_batching_at_the_first_buffered_event() {
+    let mut conn = client();
+    conn.max_streams_bidi = 4;
+    let [a, b, c, d] = std::array::from_fn(|_| conn.open_bi().unwrap());
+    for id in [b, a, c, d] {
+        conn.on_stream_with(id, 0, b"x", true, &mut |_, _| id != c)
+            .unwrap();
+    }
+    let batch = conn.take_completions();
+    assert_eq!(batch, [(b, None), (a, None)]);
+    assert_eq!(
+        events(&mut conn),
+        [
+            Event::ReadableFinished(c),
+            Event::Finished { id: d, reset: None }
+        ]
+    );
+    conn.reuse_completions(batch);
+    assert!(events(&mut conn).is_empty());
+}
