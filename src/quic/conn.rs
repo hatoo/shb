@@ -301,6 +301,8 @@ pub struct Connection {
     /// acknowledgement that says nothing about the packets waited on
     pto_space: Space,
     idle_deadline: Option<Instant>,
+    /// Direct FINs preceding every other event, in wire order.
+    completions: VecDeque<(u64, Option<u64>)>,
     events: VecDeque<Event>,
     pending_peer_closure: bool,
     /// Set when something needs sending that is not stream data
@@ -432,6 +434,7 @@ impl Connection {
             pto_probes: 0,
             pto_space: Space::Initial,
             idle_deadline: None,
+            completions: VecDeque::new(),
             events: VecDeque::new(),
             pending_peer_closure: false,
             needs_send: true,
@@ -482,7 +485,20 @@ impl Connection {
         })
     }
 
+    pub fn take_completions(&mut self) -> VecDeque<(u64, Option<u64>)> {
+        std::mem::take(&mut self.completions)
+    }
+
+    pub fn reuse_completions(&mut self, mut finished: VecDeque<(u64, Option<u64>)>) {
+        debug_assert!(self.completions.is_empty());
+        finished.clear();
+        self.completions = finished;
+    }
+
     pub fn poll_event(&mut self) -> Option<Event> {
+        if let Some((id, reset)) = self.completions.pop_front() {
+            return Some(Event::Finished { id, reset });
+        }
         self.events.pop_front().or_else(|| {
             self.pending_peer_closure = false;
             None
@@ -2413,11 +2429,15 @@ impl Connection {
                 pair.finished = true;
                 self.unanswered -= 1;
                 self.data_received += data.len() as u64;
-                self.events.push_back(if delivered {
-                    Event::Finished { id, reset: None }
+                // A later event can fail the connection. Never move a FIN
+                // ahead of an earlier control stream or buffered response.
+                if delivered && self.events.is_empty() {
+                    self.completions.push_back((id, None));
+                } else if delivered {
+                    self.events.push_back(Event::Finished { id, reset: None });
                 } else {
-                    Event::ReadableFinished(id)
-                });
+                    self.events.push_back(Event::ReadableFinished(id));
+                }
                 return Ok(());
             }
             let mut delivered = false;
