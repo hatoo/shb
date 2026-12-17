@@ -121,10 +121,15 @@ impl ResponseReader {
     /// Called only after QUIC FIN and after consuming all readable bytes.
     /// Completion follows QUIC FIN and frame boundaries, not Content-Length.
     pub fn complete(&self) -> bool {
-        (200..600).contains(&self.status)
+        (200..600).contains(&self.decoded_status)
             && self.skip == 0
             && self.pending.is_empty()
             && (!self.no_body || self.body == 0)
+    }
+
+    /// Direct delivery can reach FIN without a separate readable event.
+    pub fn final_status(&self) -> u16 {
+        self.decoded_status
     }
 
     pub fn status(&self) -> u16 {
@@ -456,6 +461,8 @@ mod tests {
                     let mut direct = ResponseReader::new(head);
                     assert!(direct.try_direct(&bytes));
                     assert_eq!(direct.status(), 0);
+                    assert_eq!(direct.final_status(), buffered.status());
+                    assert_eq!(direct.complete(), buffered.complete());
                     direct.on_readable();
                     assert_eq!(direct.status(), buffered.status());
                     assert_eq!(direct.complete(), buffered.complete());
