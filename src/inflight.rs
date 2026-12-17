@@ -35,6 +35,22 @@ pub type H2Ring<T> = Ring<T, 1, 1>;
 pub type H3Ring<T> = Ring<T, 2, 0>;
 
 impl<T> H3Ring<T> {
+    /// Consecutive stream slots starting at `id`, including any holes.
+    pub fn slots_from_mut(&mut self, id: u64) -> Option<&mut [Option<T>]> {
+        let start = self.index(id)?;
+        Some(&mut self.slots[start..])
+    }
+
+    #[cfg(test)]
+    pub fn position(&self, id: u64) -> Option<usize> {
+        self.index(id).map(|i| i - self.head)
+    }
+
+    #[cfg(test)]
+    pub fn base_stream(&self) -> u64 {
+        self.base
+    }
+
     /// Derive client bidirectional stream IDs before skipping holes.
     pub fn entries_mut(&mut self) -> impl Iterator<Item = (u64, &mut T)> {
         let base = self.base;
@@ -558,5 +574,24 @@ mod tests {
         assert_eq!(r.take(1), Some(0));
         assert_eq!(r.get_mut(1), None, "retired and trimmed away");
         assert_eq!(r.get_mut(3).copied(), Some(1));
+    }
+
+    #[test]
+    fn h3_send_slots_keep_gaps_after_prefix_compaction() {
+        let mut ring = H3Ring::new();
+        ring.extend_streams(0, 0..68);
+        for i in 0..64 {
+            assert_eq!(ring.take(i * 4), Some(i));
+        }
+        assert_eq!(ring.take(66 * 4), Some(66));
+        ring.push(68 * 4, 68);
+        assert_eq!(ring.head, 0);
+        assert_eq!(
+            ring.slots_from_mut(65 * 4).unwrap(),
+            [Some(65), None, Some(67), Some(68)]
+        );
+        for id in [63 * 4, 65 * 4 + 2, 69 * 4, (1 << 62) - 4] {
+            assert!(ring.slots_from_mut(id).is_none());
+        }
     }
 }
