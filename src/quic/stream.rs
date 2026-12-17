@@ -529,20 +529,26 @@ impl std::error::Error for RecvError {}
 
 /// One end of a stream we read from
 pub struct RecvStream {
-    /// Contiguous data from `read_offset` that the application has not taken.
-    /// Only ever appended to and taken whole, so a Vec beats a VecDeque: both
-    /// halves of the operation become a memcpy.
-    ready: Vec<u8>,
-    /// Stream offset of the next byte the application will see
-    read_offset: u64,
-    /// Data that arrived early, sorted by offset
-    pending: Vec<(u64, Vec<u8>)>,
     /// Offset the stream ends at, once the peer says so
     final_size: Option<u64>,
     /// Highest accepted end offset, including RESET final sizes and gaps
     received: u64,
     /// The most the peer may send on this stream, as last told
     max_data: u64,
+    /// Stream offset of the next byte the application will see
+    read_offset: u64,
+    // Direct delivery never needs reassembly storage.
+    buffers: Option<Box<Reassembly>>,
+}
+
+#[derive(Default)]
+struct Reassembly {
+    /// Contiguous data from `read_offset` that the application has not taken.
+    /// Only ever appended to and taken whole, so a Vec beats a VecDeque: both
+    /// halves of the operation become a memcpy.
+    ready: Vec<u8>,
+    /// Data that arrived early, sorted by offset
+    pending: Vec<(u64, Vec<u8>)>,
 }
 
 impl Default for RecvStream {
@@ -560,9 +566,13 @@ impl RecvStream {
         ready.clear();
         ready.shrink_to(POOLED_CAPACITY);
         Self {
-            ready,
+            buffers: (ready.capacity() != 0).then(|| {
+                Box::new(Reassembly {
+                    ready,
+                    pending: Vec::new(),
+                })
+            }),
             read_offset: 0,
-            pending: Vec::new(),
             final_size: None,
             received: 0,
             max_data: window,
@@ -572,11 +582,10 @@ impl RecvStream {
     /// Reset offsets, final size and flow control before reusing a receive
     /// stream. Drop out-of-order payloads immediately when it is retired.
     pub(super) fn reinitialize(&mut self, window: u64) {
-        self.ready.clear();
-        self.ready.shrink_to(POOLED_CAPACITY);
-        // Only out-of-order data allocates a pending queue.
-        if self.pending.capacity() != 0 {
-            self.pending = Vec::new();
+        if let Some(buffers) = &mut self.buffers {
+            buffers.ready.clear();
+            buffers.ready.shrink_to(POOLED_CAPACITY);
+            buffers.pending = Vec::new();
         }
         self.read_offset = 0;
         self.final_size = None;
@@ -646,7 +655,10 @@ impl RecvStream {
         if delivered {
             self.read_offset = end;
         } else {
-            self.ready.extend_from_slice(data);
+            self.buffers
+                .get_or_insert_default()
+                .ready
+                .extend_from_slice(data);
         }
         Ok(Some(delivered))
     }
@@ -671,8 +683,10 @@ impl RecvStream {
         }
         self.received = self.received.max(end);
         if offset == self.read_offset
-            && self.ready.is_empty()
-            && self.pending.is_empty()
+            && self
+                .buffers
+                .as_ref()
+                .is_none_or(|b| b.ready.is_empty() && b.pending.is_empty())
             && !data.is_empty()
             && deliver(data)
         {
@@ -680,34 +694,12 @@ impl RecvStream {
             return Ok(new);
         }
 
-        if offset <= self.read_offset + self.ready.len() as u64 {
-            // In order, or overlapping what we already have: the common case,
-            // and it costs one extend
-            let skip = (self.read_offset + self.ready.len() as u64 - offset) as usize;
-            if skip < data.len() {
-                self.ready.extend_from_slice(&data[skip..]);
-            }
-            self.drain_pending();
-        } else if !data.is_empty() {
-            self.pending.push((offset, data.to_vec()));
-            self.pending.sort_unstable_by_key(|(o, _)| *o);
+        if !data.is_empty() {
+            self.buffers
+                .get_or_insert_default()
+                .insert(self.read_offset, offset, data);
         }
         Ok(new)
-    }
-
-    /// Move anything that has become contiguous out of `pending`
-    fn drain_pending(&mut self) {
-        while let Some((offset, _)) = self.pending.first() {
-            let head = self.read_offset + self.ready.len() as u64;
-            if *offset > head {
-                break;
-            }
-            let (offset, data) = self.pending.remove(0);
-            let skip = (head - offset) as usize;
-            if skip < data.len() {
-                self.ready.extend_from_slice(&data[skip..]);
-            }
-        }
     }
 
     /// Show the application everything contiguous that is ready, in place
@@ -715,12 +707,15 @@ impl RecvStream {
     /// Consumed only if `f` succeeds. Handing over a slice rather than filling
     /// a buffer saves a copy of every response body.
     pub fn consume(&mut self, f: impl FnOnce(&[u8]) -> Result<()>) -> Result<usize> {
-        if self.ready.is_empty() {
+        let Some(buffers) = self.buffers.as_mut() else {
+            return Ok(0);
+        };
+        if buffers.ready.is_empty() {
             return Ok(0);
         }
-        f(&self.ready)?;
-        let n = self.ready.len();
-        self.ready.clear();
+        f(&buffers.ready)?;
+        let n = buffers.ready.len();
+        buffers.ready.clear();
         self.read_offset += n as u64;
         Ok(n)
     }
@@ -733,13 +728,15 @@ impl RecvStream {
 
     pub fn is_finished(&self) -> bool {
         match self.final_size {
-            Some(size) => self.read_offset + self.ready.len() as u64 >= size,
+            Some(size) => {
+                self.read_offset + self.buffers.as_ref().map_or(0, |b| b.ready.len()) as u64 >= size
+            }
             None => false,
         }
     }
 
     pub fn has_data(&self) -> bool {
-        !self.ready.is_empty()
+        self.buffers.as_ref().is_some_and(|b| !b.ready.is_empty())
     }
 
     fn check_end(
@@ -769,6 +766,38 @@ impl RecvStream {
         self.final_size = Some(final_size);
         self.received = final_size;
         Ok(new)
+    }
+}
+
+impl Reassembly {
+    fn insert(&mut self, read_offset: u64, offset: u64, data: &[u8]) {
+        if offset <= read_offset + self.ready.len() as u64 {
+            // In order, or overlapping what we already have: the common case,
+            // and it costs one extend
+            let skip = (read_offset + self.ready.len() as u64 - offset) as usize;
+            if skip < data.len() {
+                self.ready.extend_from_slice(&data[skip..]);
+            }
+            self.drain_pending(read_offset);
+        } else {
+            self.pending.push((offset, data.to_vec()));
+            self.pending.sort_unstable_by_key(|(o, _)| *o);
+        }
+    }
+
+    /// Move anything that has become contiguous out of `pending`
+    fn drain_pending(&mut self, read_offset: u64) {
+        while let Some((offset, _)) = self.pending.first() {
+            let head = read_offset + self.ready.len() as u64;
+            if *offset > head {
+                break;
+            }
+            let (offset, data) = self.pending.remove(0);
+            let skip = (head - offset) as usize;
+            if skip < data.len() {
+                self.ready.extend_from_slice(&data[skip..]);
+            }
+        }
     }
 }
 
