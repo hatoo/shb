@@ -870,7 +870,7 @@ fn drive_paced<P: Pacer, B: RunBudget>(
             return Ok(true);
         };
         let mut alive = true;
-        let mut completions = std::mem::take(&mut conn.completions);
+        let completions = &mut conn.completions;
         completions.clear();
 
         // A known critical stream closing invalidates the whole batch. For
@@ -935,15 +935,14 @@ fn drive_paced<P: Pacer, B: RunBudget>(
                 }
                 QuicEvent::Finished { id, reset } => {
                     if id & 3 != 3 {
-                        // Direct delivery can finish without a readable event.
-                        // Publish its status in the same order as buffered reads.
-                        if reset.is_none()
+                        // Only traces need the status before the completion pass,
+                        // in case a later event fails the connection.
+                        if P::TRACE
+                            && reset.is_none()
                             && let Some(inflight) = conn.streams.get_mut(id)
                         {
                             inflight.reader.on_readable();
-                            if P::TRACE {
-                                pace.trace_status(conn_idx, id, inflight.reader.status());
-                            }
+                            pace.trace_status(conn_idx, id, inflight.reader.status());
                         }
                         completions.push((id, reset));
                     }
@@ -951,10 +950,14 @@ fn drive_paced<P: Pacer, B: RunBudget>(
             }
         }
         let mut batch = ResponseBatch::default();
-        for &(id, reset) in &completions {
+        for &(id, reset) in completions.iter() {
             let Some((status, complete, start)) = conn.streams.remove_with(id, |inflight| {
                 (
-                    inflight.reader.status(),
+                    if reset.is_none() {
+                        inflight.reader.final_status()
+                    } else {
+                        inflight.reader.status()
+                    },
                     inflight.reader.complete(),
                     inflight.start,
                 )
@@ -1066,8 +1069,6 @@ fn drive_paced<P: Pacer, B: RunBudget>(
             conn.h3_ready = true;
         }
         flush_unsent(quic, &mut conn.streams, &mut conn.has_unsent, request);
-        // Back where the next pass will find it, with the capacity it grew.
-        conn.completions = completions;
         fill_streams_paced(conn, request, parallel, started, control, pace, conn_idx)?;
         Ok(alive)
     })();
@@ -1075,6 +1076,15 @@ fn drive_paced<P: Pacer, B: RunBudget>(
     match result {
         Ok(alive) => alive,
         Err(e) => {
+            // A later parse error can abort the completion pass. Publish only
+            // the FINs already observed, without counting them as successes.
+            for &(id, reset) in &conn.completions {
+                if reset.is_none()
+                    && let Some(inflight) = conn.streams.get_mut(id)
+                {
+                    inflight.reader.on_readable();
+                }
+            }
             if narrate {
                 eprintln!("[drive] {e:#}");
             }
