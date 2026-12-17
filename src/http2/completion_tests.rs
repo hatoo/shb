@@ -434,7 +434,7 @@ fn direct_completions_share_a_timestamp_and_survive_a_later_parse_error() {
     let mut direct = Direct {
         stats: &mut stats,
         events: &mut events,
-        pending: None,
+        batch: ResponseBatch::default(),
     };
     // A paired response, a refused stream, then headers with END_STREAM.
     let wire = [
@@ -444,7 +444,7 @@ fn direct_completions_share_a_timestamp_and_survive_a_later_parse_error() {
     ]
     .concat();
     h2.feed(&wire, &mut direct).unwrap();
-    let first = direct.pending.as_ref().unwrap().end;
+    let first = direct.batch.completion_time();
     let tail = [
         frame(1, 5, 5, &[0x8d], &[]).bytes,
         frame(6, 0, 0, &[], &[]).bytes,
@@ -452,7 +452,7 @@ fn direct_completions_share_a_timestamp_and_survive_a_later_parse_error() {
     .concat();
     // TLS can deliver several plaintext slices from a single receive.
     assert!(h2.feed(&tail, &mut direct).is_err());
-    assert!(direct.pending.as_ref().unwrap().end == first);
+    assert!(direct.batch.completion_time() == first);
     drop(direct);
     assert_eq!(events, [Event::Unprocessed { stream_id: 3 }]);
     assert_eq!(stats.completed, 2);
@@ -473,7 +473,7 @@ fn direct_completions_preserve_samples_across_start_time_changes() {
     let mut direct = Direct {
         stats: &mut stats,
         events: &mut events,
-        pending: None,
+        batch: ResponseBatch::default(),
     };
     let a = Instant::now();
     let b = Instant::ZERO;
@@ -481,7 +481,7 @@ fn direct_completions_preserve_samples_across_start_time_changes() {
     for (i, start) in starts.into_iter().enumerate() {
         direct.end(2 * i as u32 + 1, 200, start);
     }
-    let end = direct.pending.as_ref().unwrap().end;
+    let end = direct.batch.completion_time();
     drop(direct);
     let expected = starts.map(|start| end.duration_since(start).as_nanos() as u64);
     assert_eq!(stats.completed, 5);

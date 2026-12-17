@@ -174,3 +174,64 @@ fn finishing_startup_respects_stop_and_an_exhausted_budget() {
         assert_prefixes(&conn, [1024; 3]);
     }
 }
+
+#[test]
+fn shared_requests_respect_stream_credit_and_the_remaining_budget() {
+    let mut conn = connection(4096);
+    let request = Arc::new(b"request".to_vec());
+    let mut quic = conn
+        .quic
+        .take()
+        .unwrap()
+        .with_request(Some(request.clone()));
+    quic.test_send_limits(3, 7);
+    conn.quic = Some(quic);
+    conn.h3_ready = true;
+    let mut started = 1;
+    let budget = Budget::Requests(6);
+    fill_streams(&mut conn, &request, 8, &mut started, budget, false).unwrap();
+    assert_eq!((started, conn.streams.len()), (4, 3));
+    conn.quic.as_mut().unwrap().test_send_limits(8, 7);
+    fill_streams(&mut conn, &request, 8, &mut started, budget, false).unwrap();
+    assert_eq!((started, conn.streams.len()), (6, 5));
+    for id in [0, 4, 8, 12, 16] {
+        assert_eq!(conn.streams.get_mut(id).unwrap().unsent, 0);
+        assert_eq!(
+            conn.quic.as_ref().unwrap().test_buffered_request(id),
+            Some((request.as_slice(), true))
+        );
+    }
+}
+
+#[test]
+fn shared_requests_with_partial_stream_credit_keep_their_unsent_tails() {
+    let mut conn = connection(4096);
+    let request = Arc::new(b"request".to_vec());
+    let mut quic = conn
+        .quic
+        .take()
+        .unwrap()
+        .with_request(Some(request.clone()));
+    quic.test_send_limits(2, 3);
+    conn.quic = Some(quic);
+    conn.h3_ready = true;
+    let mut started = 0;
+    fill_streams(
+        &mut conn,
+        &request,
+        2,
+        &mut started,
+        Budget::Requests(2),
+        false,
+    )
+    .unwrap();
+    assert_eq!(started, 2);
+    assert!(conn.has_unsent);
+    for id in [0, 4] {
+        assert_eq!(conn.streams.get_mut(id).unwrap().unsent, 4);
+        assert_eq!(
+            conn.quic.as_ref().unwrap().test_buffered_request(id),
+            Some((&request[..3], false))
+        );
+    }
+}

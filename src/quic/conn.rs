@@ -2100,8 +2100,12 @@ impl Connection {
         let id = client_stream_id(Dir::Bi, self.next_bidi);
         self.next_bidi += 1;
         self.unanswered += 1;
+        Some((id, self.acquire_pair()))
+    }
+
+    fn acquire_pair(&mut self) -> Box<StreamPair> {
         let limit = self.params.initial_max_stream_data_bidi_remote;
-        let pair = self.spare_streams.pop().unwrap_or_else(|| {
+        self.spare_streams.pop().unwrap_or_else(|| {
             Box::new(StreamPair {
                 send: SendStream::new(limit),
                 recv: RecvStream::new(self.stream_window),
@@ -2109,8 +2113,7 @@ impl Connection {
                 retired: false,
                 queued: false,
             })
-        });
-        Some((id, pair))
+        })
     }
 
     /// Open a unidirectional stream for the HTTP/3 control and QPACK streams
@@ -2129,6 +2132,40 @@ impl Connection {
         assert!(self.next_bidi == 0);
         self.request = request;
         self
+    }
+
+    /// Queue consecutive requests that fit entirely in the initial stream
+    /// window. Return the first stream ID and the number admitted.
+    pub fn send_batch(&mut self, data: &[u8], limit: usize) -> Option<(u64, usize)> {
+        let count = self
+            .max_streams_bidi
+            .saturating_sub(self.next_bidi)
+            .min(limit as u64) as usize;
+        if count < 2
+            || data.len() as u64 > self.params.initial_max_stream_data_bidi_remote
+            || !self
+                .request
+                .as_ref()
+                .is_some_and(|r| std::ptr::eq(r.as_slice(), data))
+        {
+            return None;
+        }
+        let first = client_stream_id(Dir::Bi, self.next_bidi);
+        self.next_bidi += count as u64;
+        self.unanswered += count as u64;
+        self.needs_send = true;
+        self.streams.reserve(count);
+        for _ in 0..count {
+            let mut pair = self.acquire_pair();
+            let n = pair.send.share(data.len());
+            debug_assert_eq!(n, data.len());
+            pair.send.finish();
+            pair.queued = true;
+            self.streams.push_back(Some(pair));
+        }
+        self.send_queue
+            .extend((0..count).map(|i| first + 4 * i as u64));
+        Some((first, count))
     }
 
     /// Open a bidirectional stream and put a whole request on it at once
