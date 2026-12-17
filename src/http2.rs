@@ -71,15 +71,20 @@ impl<B: RunBudget> RunControl<B> {
     }
 }
 
-// More concurrent streams can deliver a larger burst on one socket.
-// At 512 streams, 32 KiB fits a batch of 512 small (50-byte) responses
-// in one receive. Keep the default memory footprint for smaller workloads.
+// Estimate a burst of small responses (about 50 bytes each including framing).
+// Round up in 8 KiB steps so intermediate stream counts fit without doubling
+// every buffer in the ring. Larger responses can span multiple receives.
 fn recv_buffer_size(parallel: usize) -> usize {
-    match parallel {
-        0..=511 => RECV_BUF_SIZE,
-        512..=1023 => 32 * 1024,
-        _ => 64 * 1024,
-    }
+    // Preserve the 64 KiB minimum at 1024 streams, where 56 KiB lost throughput.
+    let minimum = if parallel >= 1024 {
+        64 * 1024
+    } else {
+        RECV_BUF_SIZE
+    };
+    parallel
+        .saturating_mul(50)
+        .clamp(minimum, 128 * 1024)
+        .next_multiple_of(8 * 1024)
 }
 
 /// Build the HPACK block sent for every request on every connection
@@ -1372,11 +1377,16 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport, D: Table>(
 fn receive_buffer_size_scales_with_parallelism_and_is_capped() {
     for (parallel, kib) in [
         (1, 16),
-        (511, 16),
+        (327, 16),
+        (328, 24),
+        (384, 24),
         (512, 32),
-        (1023, 32),
+        (768, 40),
+        (1023, 56),
         (1024, 64),
-        (usize::MAX, 64),
+        (1536, 80),
+        (2048, 104),
+        (usize::MAX, 128),
     ] {
         assert_eq!(recv_buffer_size(parallel), kib * 1024);
     }
