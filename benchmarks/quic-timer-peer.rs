@@ -9,6 +9,9 @@ use std::time::Duration;
 #[path = "../src/clock.rs"]
 mod clock;
 #[allow(dead_code)]
+#[path = "../src/inflight.rs"]
+mod inflight;
+#[allow(dead_code)]
 #[path = "../src/quic/mod.rs"]
 mod quic;
 #[allow(dead_code)]

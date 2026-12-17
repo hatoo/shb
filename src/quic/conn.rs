@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::clock::Instant;
+use crate::inflight::H3Ring;
 
 use anyhow::{Context, Result, bail};
 use rustls::quic::{ClientConnection, DirectionalKeys, KeyChange, Keys};
@@ -270,13 +271,12 @@ pub struct Connection {
     /// Shared across request streams, including retransmissions after retirement.
     request: Option<Arc<Vec<u8>>>,
     /// Client-initiated bidirectional streams, indexed by number from `base`
-    streams: VecDeque<Option<Box<StreamPair>>>,
+    streams: H3Ring<Box<StreamPair>>,
     /// Streams with something to send, in the order they became ready. A
     /// request is written once and then only waits, so walking every open
     /// stream to build each packet is work proportional to the streams in
     /// flight; this keeps it proportional to the streams that have data.
     send_queue: VecDeque<u64>,
-    base_stream: u64,
     /// Cumulative peer uni limit advertised in our transport parameters. We
     /// never send MAX_STREAMS, and advertise no peer bidirectional streams.
     max_peer_uni: u64,
@@ -420,9 +420,8 @@ impl Connection {
             next_bidi: 0,
             next_uni: 0,
             request: None,
-            streams: VecDeque::new(),
+            streams: H3Ring::new(),
             send_queue: VecDeque::new(),
-            base_stream: 0,
             max_peer_uni: local_params.initial_max_streams_uni,
             peer_uni: Vec::new(),
             local_uni: Vec::new(),
@@ -1090,10 +1089,10 @@ impl Connection {
         // until a gap or partial send requires individual handling.
         if !request.is_empty()
             && let Some(&first) = self.send_queue.front()
-            && let Some(start) = self.stream_index(first)
+            && let Some(slots) = self.streams.slots_from_mut(first)
         {
             let mut consumed = 0;
-            for (&id, slot) in self.send_queue.iter().zip(self.streams.range_mut(start..)) {
+            for (&id, slot) in self.send_queue.iter().zip(slots) {
                 let Some(pair) = slot else {
                     break;
                 };
@@ -1131,10 +1130,7 @@ impl Connection {
             let Some(id) = self.send_queue.pop_front() else {
                 break;
             };
-            let Some(i) = self.stream_index(id) else {
-                continue;
-            };
-            let Some(pair) = self.streams[i].as_mut() else {
+            let Some(pair) = self.streams.get_mut(id) else {
                 continue;
             };
             let credit = self.max_data_peer.saturating_sub(self.data_sent);
@@ -1827,16 +1823,13 @@ impl Connection {
     }
 
     // ACKs update the send side and may release a retired request. Keep the
-    // stream lookup and settlement check together instead of looking up the
-    // same stream again. Control streams are never retired.
+    // settlement check here so only a settled stream needs removal.
+    // Control streams are never retired.
     fn acknowledge_stream(&mut self, id: u64, acknowledge: impl FnOnce(&mut SendStream)) {
-        if let Some(i) = self.stream_index(id) {
-            let Some(pair) = self.streams[i].as_mut() else {
-                return;
-            };
+        if let Some(pair) = self.streams.get_mut(id) {
             acknowledge(&mut pair.send);
             if pair.retired && pair.send.is_settled() {
-                self.recycle_stream(i);
+                self.recycle_stream(id);
             }
         } else if let Some(send) = self.send_mut(id) {
             acknowledge(send);
@@ -2081,23 +2074,9 @@ fn stateless_reset_tail(datagram: &[u8]) -> Option<[u8; 16]> {
 // -------------------------------------------------------------------------
 
 impl Connection {
-    /// Client-initiated bidirectional streams are numbered 0, 4, 8..., so the
-    /// stream number is the index into the ring once the base is taken off.
-    /// No hashing, and the memory is reused as streams retire.
-    fn stream_index(&self, id: u64) -> Option<usize> {
-        if !is_client_initiated(id) || stream_dir(id) != Dir::Bi {
-            return None;
-        }
-        let n = id / 4;
-        n.checked_sub(self.base_stream)
-            .and_then(|i| usize::try_from(i).ok())
-            .filter(|&i| i < self.streams.len())
-    }
-
     #[cfg(test)]
     fn stream_mut(&mut self, id: u64) -> Option<&mut StreamPair> {
-        let i = self.stream_index(id)?;
-        self.streams[i].as_deref_mut()
+        self.streams.get_mut(id).map(Box::as_mut)
     }
 
     /// The send half of a stream, wherever it lives
@@ -2107,8 +2086,8 @@ impl Connection {
     /// for the connection - but everything that writes, finishes,
     /// acknowledges or resends is indifferent to which it has.
     fn send_mut(&mut self, id: u64) -> Option<&mut SendStream> {
-        if let Some(i) = self.stream_index(id) {
-            return self.streams[i].as_mut().map(|pair| &mut pair.send);
+        if let Some(pair) = self.streams.get_mut(id) {
+            return Some(&mut pair.send);
         }
         self.local_uni
             .iter_mut()
@@ -2120,13 +2099,10 @@ impl Connection {
     /// written, a stream is finished, a loss puts bytes back, or a raised
     /// limit unblocks one.
     fn queue_send(&mut self, id: u64) {
-        let Some(i) = self.stream_index(id) else {
+        let Some(pair) = self.streams.get_mut(id) else {
             if is_client_initiated(id) && stream_dir(id) == Dir::Uni {
                 self.local_uni_pending = true;
             }
-            return;
-        };
-        let Some(pair) = self.streams[i].as_mut() else {
             return;
         };
         if pair.queued {
@@ -2140,7 +2116,7 @@ impl Connection {
     #[allow(dead_code)] // Also used by the standalone QUIC timer peer.
     pub fn open_bi(&mut self) -> Option<u64> {
         let (id, pair) = self.new_bidi_stream()?;
-        self.streams.push_back(Some(pair));
+        self.streams.push(id, pair);
         Some(id)
     }
 
@@ -2151,15 +2127,21 @@ impl Connection {
         let id = client_stream_id(Dir::Bi, self.next_bidi);
         self.next_bidi += 1;
         self.unanswered += 1;
-        Some((id, self.acquire_pair()))
+        Some((
+            id,
+            Self::acquire_pair(
+                self.spare_streams.pop(),
+                self.params.initial_max_stream_data_bidi_remote,
+                self.stream_window,
+            ),
+        ))
     }
 
-    fn acquire_pair(&mut self) -> Box<StreamPair> {
-        let limit = self.params.initial_max_stream_data_bidi_remote;
-        self.spare_streams.pop().unwrap_or_else(|| {
+    fn acquire_pair(spare: Option<Box<StreamPair>>, limit: u64, window: u64) -> Box<StreamPair> {
+        spare.unwrap_or_else(|| {
             Box::new(StreamPair {
                 send: SendStream::new(limit),
-                recv: RecvStream::new(self.stream_window),
+                recv: RecvStream::new(window),
                 finished: false,
                 retired: false,
                 queued: false,
@@ -2205,15 +2187,19 @@ impl Connection {
         self.next_bidi += count as u64;
         self.unanswered += count as u64;
         self.needs_send = true;
-        self.streams.reserve(count);
-        for _ in 0..count {
-            let mut pair = self.acquire_pair();
-            let n = pair.send.share(data.len());
-            debug_assert_eq!(n, data.len());
-            pair.send.finish();
-            pair.queued = true;
-            self.streams.push_back(Some(pair));
-        }
+        let limit = self.params.initial_max_stream_data_bidi_remote;
+        self.streams.extend_streams(
+            first,
+            (0..count).map(|_| {
+                let mut pair =
+                    Self::acquire_pair(self.spare_streams.pop(), limit, self.stream_window);
+                let n = pair.send.share(data.len());
+                debug_assert_eq!(n, data.len());
+                pair.send.finish();
+                pair.queued = true;
+                pair
+            }),
+        );
         self.send_queue
             .extend((0..count).map(|i| first + 4 * i as u64));
         Some((first, count))
@@ -2243,7 +2229,7 @@ impl Connection {
         }
         // A stream this new cannot already be queued
         pair.queued = true;
-        self.streams.push_back(Some(pair));
+        self.streams.push(id, pair);
         self.send_queue.push_back(id);
         Some((id, n))
     }
@@ -2251,11 +2237,9 @@ impl Connection {
     pub fn write(&mut self, id: u64, data: &[u8]) -> usize {
         self.needs_send = true;
         let n = if let Some(request) = &self.request
-            && let Some(i) = self.stream_index(id)
+            && let Some(pair) = self.streams.get_mut(id)
         {
-            self.streams[i]
-                .as_mut()
-                .map_or(0, |pair| pair.send.resume(request, data))
+            pair.send.resume(request, data)
         } else {
             self.send_mut(id).map_or(0, |send| send.write(data))
         };
@@ -2273,8 +2257,8 @@ impl Connection {
 
     /// The receive half of a stream, wherever it lives
     fn recv_mut(&mut self, id: u64) -> Option<&mut RecvStream> {
-        if let Some(i) = self.stream_index(id) {
-            return self.streams[i].as_mut().map(|pair| &mut pair.recv);
+        if let Some(pair) = self.streams.get_mut(id) {
+            return Some(&mut pair.recv);
         }
         self.peer_uni
             .iter_mut()
@@ -2334,10 +2318,7 @@ impl Connection {
     /// `cancel`, as curl does. Either way the stream stays until the peer
     /// has acknowledged everything, and nothing more is reported about it.
     pub fn retire(&mut self, id: u64, cancel: u64) {
-        let Some(i) = self.stream_index(id) else {
-            return;
-        };
-        let Some(pair) = self.streams[i].as_mut() else {
+        let Some(pair) = self.streams.get_mut(id) else {
             return;
         };
         // Given up on before it was answered, as after a GOAWAY
@@ -2348,7 +2329,7 @@ impl Connection {
         // A fully acknowledged request needs neither a reset nor a slot
         // waiting for a later ACK.
         if pair.send.is_settled() {
-            self.recycle_stream(i);
+            self.recycle_stream(id);
             return;
         }
         pair.retired = true;
@@ -2359,21 +2340,8 @@ impl Connection {
         }
     }
 
-    fn recycle_stream(&mut self, i: usize) {
-        // In order, remove the slot directly and skip any holes left by
-        // streams that finished earlier. Only the head can advance the base.
-        let pair = if i == 0 {
-            let first = self.streams.pop_front().expect("live stream");
-            self.base_stream += 1;
-            while matches!(self.streams.front(), Some(None)) {
-                self.streams.pop_front();
-                self.base_stream += 1;
-            }
-            first
-        } else {
-            self.streams[i].take()
-        };
-
+    fn recycle_stream(&mut self, id: u64) {
+        let pair = self.streams.take(id);
         // One pass of the loop retires everything that finished and then
         // opens that many again, so the pool has to cover a whole pass to save
         // anything. It cannot grow past the streams that were open at once,
@@ -2420,12 +2388,12 @@ impl Connection {
         deliver: &mut impl FnMut(u64, &[u8]) -> bool,
     ) -> Result<()> {
         let credit = self.max_data_local - self.data_received;
-        let new = if let Some(i) = self.stream_index(id) {
-            let Some(pair) = self.streams[i].as_mut().filter(|p| !p.retired) else {
+        let new = if let Some(pair) = self.streams.get_mut(id) {
+            if pair.retired {
                 // Already retired; the peer is answering a stream we stopped
                 // caring about, which is not an error
                 return Ok(());
-            };
+            }
             // A first frame that completes the stream has no previous
             // readable event to upgrade and consumes its full length in credit.
             if fin
@@ -2484,7 +2452,7 @@ impl Connection {
             }
             new
         } else if is_client_initiated(id) && stream_dir(id) == Dir::Bi {
-            // Below the ring's base: a stream we opened, finished and retired.
+            // No longer in the ring: a stream we opened, finished and retired.
             // Data for one of those is ordinary - a retransmission, or a frame
             // that crossed the response - and dropping it is right. Only an id
             // we have never handed out is a protocol violation.
@@ -2538,17 +2506,15 @@ impl Connection {
     #[inline(never)]
     fn on_reset(&mut self, id: u64, error: u64, final_size: u64) -> Result<()> {
         let credit = self.max_data_local - self.data_received;
-        if let Some(i) = self.stream_index(id) {
-            if let Some(pair) = self.streams[i].as_mut() {
-                self.data_received += pair.recv.reset(final_size, credit)?;
-                if !pair.finished {
-                    pair.finished = true;
-                    self.unanswered -= 1;
-                    self.events.push_back(Event::Finished {
-                        id,
-                        reset: Some(error),
-                    });
-                }
+        if let Some(pair) = self.streams.get_mut(id) {
+            self.data_received += pair.recv.reset(final_size, credit)?;
+            if !pair.finished {
+                pair.finished = true;
+                self.unanswered -= 1;
+                self.events.push_back(Event::Finished {
+                    id,
+                    reset: Some(error),
+                });
             }
         } else if is_client_initiated(id) {
             if stream_dir(id) == Dir::Uni || id / 4 >= self.next_bidi {
@@ -2803,7 +2769,7 @@ impl Connection {
     }
 
     pub(crate) fn test_buffered_request(&self, id: u64) -> Option<(&[u8], bool)> {
-        let pair = self.streams.get(self.stream_index(id)?)?.as_ref()?;
+        let pair = self.streams.slot(self.streams.position(id)?)?;
         pair.send
             .next_send_with(
                 usize::MAX,
@@ -4375,7 +4341,7 @@ mod tests {
             conn.send_queue.clear();
             while conn.poll_event().is_some() {}
         }
-        assert_eq!(conn.base_stream, 256);
+        assert_eq!(conn.streams.base_stream(), 256);
     }
 
     #[test]
@@ -4399,8 +4365,8 @@ mod tests {
                 });
             }
             assert!(conn.stream_mut(id).is_none());
-            assert_eq!(conn.streams.iter().flatten().count(), 1);
-            assert_eq!(conn.base_stream, 0);
+            assert_eq!(conn.streams.iter().count(), 1);
+            assert_eq!(conn.streams.base_stream(), 0);
         }
         assert_eq!(conn.spare_streams.len(), 1);
         conn.on_frame_acked(SentFrame::Stream {
@@ -4410,7 +4376,7 @@ mod tests {
             fin: true,
         });
         assert!(conn.streams.is_empty());
-        assert_eq!(conn.base_stream, 65);
+        assert_eq!(conn.streams.base_stream(), 65);
         assert_eq!(conn.spare_streams.len(), 2);
         assert_eq!(conn.unanswered, 0);
     }
