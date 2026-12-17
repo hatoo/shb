@@ -2366,6 +2366,25 @@ impl Connection {
                 // caring about, which is not an error
                 return Ok(());
             };
+            // A first frame that completes the stream has no previous
+            // readable event to upgrade and consumes its full length in credit.
+            if fin
+                && offset == 0
+                && !pair.finished
+                && let Some(delivered) = pair
+                    .recv
+                    .try_complete(data, credit, |bytes| deliver(id, bytes))?
+            {
+                pair.finished = true;
+                self.unanswered -= 1;
+                self.data_received += data.len() as u64;
+                self.events.push_back(if delivered {
+                    Event::Finished { id, reset: None }
+                } else {
+                    Event::ReadableFinished(id)
+                });
+                return Ok(());
+            }
             let mut delivered = false;
             let new = pair.recv.push_direct(offset, data, fin, credit, |bytes| {
                 delivered = deliver(id, bytes);

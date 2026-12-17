@@ -156,3 +156,56 @@ fn receive_limits_reset_retirement_does_not_charge_recycled_buffers_twice() {
     conn.on_stream(next, 0, b"abcdefgh", true).unwrap();
     assert_eq!(conn.data_received, 16);
 }
+
+#[test]
+fn whole_response_checks_credit_before_delivery_and_charges_duplicates_once() {
+    for (stream, connection) in [(4, 8), (8, 4)] {
+        let (mut conn, id) = fixture(stream, connection);
+        let err = conn
+            .on_stream_with(id, 0, b"extra", true, &mut |_, _| panic!())
+            .unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<RecvError>(),
+            Some(&RecvError::FlowControl)
+        );
+        assert_eq!(conn.data_received, 0);
+        assert_eq!(conn.unanswered, 1);
+        assert!(conn.events.is_empty());
+
+        conn.on_stream_with(id, 0, b"data", true, &mut |_, bytes| {
+            assert_eq!(bytes, b"data");
+            true
+        })
+        .unwrap();
+        conn.on_stream_with(id, 0, b"data", true, &mut |_, _| panic!())
+            .unwrap();
+        assert_eq!(conn.data_received, 4);
+        assert_eq!(conn.unanswered, 0);
+        assert_eq!(conn.poll_event(), Some(Event::Finished { id, reset: None }));
+        assert_eq!(conn.poll_event(), None);
+        assert!(conn.on_stream(id, 0, b"bad", true).is_err());
+    }
+}
+
+#[test]
+fn whole_response_declined_by_reader_is_buffered_once() {
+    let (mut conn, id) = fixture(4, 4);
+    let mut calls = 0;
+    conn.on_stream_with(id, 0, b"data", true, &mut |_, _| {
+        calls += 1;
+        false
+    })
+    .unwrap();
+    assert_eq!(calls, 1);
+    assert_eq!(conn.poll_event(), Some(Event::ReadableFinished(id)));
+    assert_eq!(conn.poll_event(), None);
+    assert_eq!(
+        conn.consume(id, |bytes| {
+            assert_eq!(bytes, b"data");
+            Ok(())
+        })
+        .unwrap(),
+        4
+    );
+    assert_eq!(conn.data_received, 4);
+}
