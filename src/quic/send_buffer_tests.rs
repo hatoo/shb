@@ -489,3 +489,31 @@ fn fresh_shared_request_respects_packet_room_and_connection_credit() {
     assert_eq!(s.on_sent(64, 0, true), 0);
     assert!(!s.has_pending());
 }
+
+#[test]
+fn whole_send_only_commits_a_fresh_shared_request_once() {
+    let data = body(64);
+    let mut s = SendStream::new(64);
+    s.share(64);
+    assert!(!s.try_send_whole(64, 64, 64));
+    s.finish();
+    assert!(!s.try_send_whole(64, 63, 64));
+    assert!(!s.try_send_whole(64, 64, 63));
+    assert!(s.try_send_whole(64, 64, 64));
+    assert!(!s.has_pending());
+    assert!(!s.try_send_whole(64, 64, 64));
+    s.on_lost(0, 64, true);
+    assert!(!s.try_send_whole(64, 64, 64));
+    assert_eq!(s.next_send_with(64, 0, &data), Some((0, &data[..], false)));
+    s.on_acked(0, 64, true);
+    assert!(s.is_settled());
+    assert!(!s.try_send_whole(64, 64, 64));
+    s.reinitialize(64);
+    s.share(64);
+    s.finish();
+    assert_eq!(s.on_sent(0, 8, false), 8);
+    assert!(!s.try_send_whole(64, 64, 64));
+    s.on_acked(0, 8, false);
+    assert!(!s.try_send_whole(64, 64, 64));
+    assert_eq!(s.next_send_with(64, 64, &data), Some((8, &data[8..], true)));
+}

@@ -1070,6 +1070,41 @@ impl Connection {
         // it still has data, so a stream that cannot be emptied in one packet
         // does not hold up the ones behind it
         let request = self.request.as_ref().map_or(&[][..], |r| r.as_slice());
+        // Walk the queue and stream slots for consecutive client bidi IDs
+        // until a gap or partial send requires individual handling.
+        if !request.is_empty()
+            && let Some(&first) = self.send_queue.front()
+            && let Some(start) = self.stream_index(first)
+        {
+            let mut consumed = 0;
+            for (&id, slot) in self.send_queue.iter().zip(self.streams.range_mut(start..)) {
+                let Some(pair) = slot else {
+                    break;
+                };
+                let credit = self.max_data_peer.saturating_sub(self.data_sent);
+                if id != first + 4 * consumed as u64
+                    || !pair.send.try_send_whole(
+                        request.len(),
+                        room(out).saturating_sub(16),
+                        credit,
+                    )
+                {
+                    break;
+                }
+                frame::put_stream(out, id, 0, true, request);
+                self.data_sent += request.len() as u64;
+                frames.push(SentFrame::Stream {
+                    id,
+                    offset: 0,
+                    len: request.len(),
+                    fin: true,
+                });
+                ack_eliciting = true;
+                pair.queued = false;
+                consumed += 1;
+            }
+            self.send_queue.drain(..consumed);
+        }
         let mut turns = self.send_queue.len();
         while turns > 0 {
             turns -= 1;
