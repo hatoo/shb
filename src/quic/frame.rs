@@ -411,6 +411,7 @@ pub fn put_crypto(out: &mut Vec<u8>, offset: u64, data: &[u8]) {
 }
 
 /// A STREAM frame, always with an explicit length so more frames can follow
+#[inline(always)]
 pub fn put_stream(out: &mut Vec<u8>, id: u64, offset: u64, fin: bool, data: &[u8]) {
     // A small request usually fits in one frame. After the first 4096
     // requests the stream ID takes four bytes, so emit the header at once.
@@ -421,6 +422,12 @@ pub fn put_stream(out: &mut Vec<u8>, id: u64, offset: u64, fin: bool, data: &[u8
         out.extend_from_slice(data);
         return;
     }
+    put_stream_general(out, id, offset, fin, data);
+}
+
+// Keep variable-width encoding out of the loop sending consecutive requests.
+#[inline(never)]
+fn put_stream_general(out: &mut Vec<u8>, id: u64, offset: u64, fin: bool, data: &[u8]) {
     let mut kind = STREAM_BASE | STREAM_LEN;
     if offset != 0 {
         kind |= STREAM_OFF;
