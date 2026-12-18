@@ -69,6 +69,37 @@ fn receive(conn: &mut Connection, now: Instant, wire: &[u8]) {
 }
 
 #[test]
+fn receive_batch_uses_last_authenticated_receive_or_first_send() {
+    let mut conn = receiver();
+    let start = Instant::now();
+    let idle = conn.idle_timeout().unwrap();
+    let mut deliver = |_: u64, _: &[u8]| false;
+    for pn in 0..2 {
+        let mut packet = protected(&conn, Space::Data, pn, &[frame::PING as u8]);
+        conn.handle_datagram_with(start + Duration::from_millis(pn), &mut packet, &mut deliver)
+            .unwrap();
+    }
+    let received = start + Duration::from_millis(1);
+    let mut bad = protected(&conn, Space::Data, 2, &[frame::PING as u8]);
+    *bad.last_mut().unwrap() ^= 1;
+    conn.handle_datagram_with(start + Duration::from_millis(2), &mut bad, &mut deliver)
+        .unwrap();
+    conn.finish_receive_batch();
+    assert_eq!(conn.idle_deadline, Some(received + idle));
+    assert_eq!(conn.next_keepalive, Some(received + idle / 2));
+
+    let mut packet = protected(&conn, Space::Data, 2, &[frame::PING as u8]);
+    conn.handle_datagram_with(start + Duration::from_millis(3), &mut packet, &mut deliver)
+        .unwrap();
+    let sent = start + Duration::from_millis(4);
+    conn.note_sent(sent);
+    conn.note_sent(sent + Duration::from_millis(1));
+    conn.finish_receive_batch();
+    assert_eq!(conn.idle_deadline, Some(sent + idle));
+    assert_eq!(conn.next_keepalive, Some(sent + idle / 2));
+}
+
+#[test]
 fn duplicate_packets_preserve_pending_probes_in_every_number_space() {
     for space in [Space::Initial, Space::Handshake, Space::Data] {
         let mut conn = receiver();
