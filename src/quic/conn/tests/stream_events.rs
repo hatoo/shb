@@ -195,7 +195,7 @@ fn direct_fins_stop_batching_at_the_first_buffered_event() {
             .unwrap();
     }
     let batch = conn.take_completions();
-    assert_eq!(batch, [(b, None), (a, None)]);
+    assert_eq!(batch, [b, a]);
     assert_eq!(
         events(&mut conn),
         [
@@ -205,4 +205,23 @@ fn direct_fins_stop_batching_at_the_first_buffered_event() {
     );
     conn.reuse_completions(batch);
     assert!(events(&mut conn).is_empty());
+}
+
+#[test]
+fn polling_one_event_at_a_time_preserves_the_direct_fin_prefix() {
+    let (mut conn, a, b) = fixture();
+    for id in [b, a] {
+        conn.on_stream_with(id, 0, b"x", true, &mut |_, _| true)
+            .unwrap();
+    }
+    conn.on_stream(3, 0, b"control", false).unwrap();
+    assert_eq!(
+        conn.poll_event(),
+        Some(Event::Finished { id: b, reset: None })
+    );
+    assert_eq!(
+        conn.poll_event(),
+        Some(Event::Finished { id: a, reset: None })
+    );
+    assert_eq!(conn.poll_event(), Some(Event::Opened(3)));
 }

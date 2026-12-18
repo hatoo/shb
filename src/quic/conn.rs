@@ -302,7 +302,7 @@ pub struct Connection {
     pto_space: Space,
     idle_deadline: Option<Instant>,
     /// Direct FINs preceding every other event, in wire order.
-    completions: VecDeque<(u64, Option<u64>)>,
+    completions: Vec<u64>,
     events: VecDeque<Event>,
     pending_peer_closure: bool,
     /// Set when something needs sending that is not stream data
@@ -433,7 +433,7 @@ impl Connection {
             pto_probes: 0,
             pto_space: Space::Initial,
             idle_deadline: None,
-            completions: VecDeque::new(),
+            completions: Vec::new(),
             events: VecDeque::new(),
             pending_peer_closure: false,
             needs_send: true,
@@ -484,19 +484,22 @@ impl Connection {
         })
     }
 
-    pub fn take_completions(&mut self) -> VecDeque<(u64, Option<u64>)> {
+    pub fn take_completions(&mut self) -> Vec<u64> {
         std::mem::take(&mut self.completions)
     }
 
-    pub fn reuse_completions(&mut self, mut finished: VecDeque<(u64, Option<u64>)>) {
+    pub fn reuse_completions(&mut self, mut finished: Vec<u64>) {
         debug_assert!(self.completions.is_empty());
         finished.clear();
         self.completions = finished;
     }
 
     pub fn poll_event(&mut self) -> Option<Event> {
-        if let Some((id, reset)) = self.completions.pop_front() {
-            return Some(Event::Finished { id, reset });
+        // Single-event consumers need the same order as take_completions.
+        if !self.completions.is_empty() {
+            for id in self.completions.drain(..).rev() {
+                self.events.push_front(Event::Finished { id, reset: None });
+            }
         }
         self.events.pop_front().or_else(|| {
             self.pending_peer_closure = false;
@@ -2409,7 +2412,7 @@ impl Connection {
                 // A later event can fail the connection. Never move a FIN
                 // ahead of an earlier control stream or buffered response.
                 if delivered && self.events.is_empty() {
-                    self.completions.push_back((id, None));
+                    self.completions.push(id);
                 } else if delivered {
                     self.events.push_back(Event::Finished { id, reset: None });
                 } else {
