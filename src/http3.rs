@@ -34,7 +34,7 @@ use crate::clock::Instant;
 use crate::budget::{Budget, Counted, RunBudget, RunControl, Timed, Timeouts};
 use crate::buf_ring::BufRing;
 use crate::inflight::H3Ring;
-use crate::quic::conn::{Connection, Event as QuicEvent, LocalParamsInput};
+use crate::quic::conn::{Connection, Event as QuicEvent, LocalParamsInput, SharedRequest};
 use crate::rate::Pacer;
 #[cfg(test)]
 use crate::rate::Unlimited;
@@ -1216,7 +1216,10 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
         .h3_request
         .get_or_init(|| {
             let field_section = build_field_section(target);
-            Arc::new(proto::request_bytes(&field_section, &target.body))
+            Arc::new(SharedRequest::new(proto::request_bytes(
+                &field_section,
+                &target.body,
+            )))
         })
         .as_slice();
     let tls_config = crate::tls::client_config(b"h3")?;

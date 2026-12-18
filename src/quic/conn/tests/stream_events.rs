@@ -120,7 +120,7 @@ fn stream_index_rejects_retired_and_distant_streams() {
 
 #[test]
 fn whole_requests_and_a_partial_tail_spend_credit_once() {
-    let request = Arc::new(b"test".to_vec());
+    let request = Arc::new(SharedRequest::new(b"test".to_vec()));
     let mut conn = client().with_request(Some(request.clone()));
     conn.max_data_peer = 10;
     conn.test_send_limits(3, 4);
@@ -163,7 +163,7 @@ fn whole_requests_and_a_partial_tail_spend_credit_once() {
 
 #[test]
 fn whole_requests_preserve_queue_order_across_a_gap() {
-    let request = Arc::new(b"test".to_vec());
+    let request = Arc::new(SharedRequest::new(b"test".to_vec()));
     let mut conn = client().with_request(Some(request.clone()));
     conn.max_data_peer = 16;
     conn.test_send_limits(4, 4);
@@ -228,7 +228,7 @@ fn polling_one_event_at_a_time_preserves_the_direct_fin_prefix() {
 }
 
 fn sent_whole_requests() -> (Connection, Vec<SentFrame>) {
-    let request = Arc::new(b"test".to_vec());
+    let request = Arc::new(SharedRequest::new(b"test".to_vec()));
     let mut conn = client().with_request(Some(request.clone()));
     conn.max_data_peer = 8;
     conn.test_send_limits(2, 4);
@@ -282,7 +282,7 @@ fn whole_request_acks_survive_fallback_and_never_settle_a_reset() {
 
 #[test]
 fn whole_requests_cancel_at_the_sent_offset_and_reuse_clean_buffers() {
-    let request = Arc::new(b"test".to_vec());
+    let request = Arc::new(SharedRequest::new(b"test".to_vec()));
     let mut conn = client().with_request(Some(request.clone()));
     conn.max_data_peer = 6;
     conn.test_send_limits(6, 4);
@@ -397,7 +397,7 @@ fn whole_exchange_never_acquires_buffers_even_when_a_spare_is_available() {
 #[test]
 fn batch_slots_keep_the_shared_request_across_the_datagram_threshold() {
     for len in [MAX_DATAGRAM, MAX_DATAGRAM + 1] {
-        let request = Arc::new(vec![42; len]);
+        let request = Arc::new(SharedRequest::new(vec![42; len]));
         let mut conn = client().with_request(Some(request.clone()));
         conn.test_send_limits(3, len as u64);
         assert_eq!(conn.send_batch(&request, 3), Some((0, 3)));
@@ -412,5 +412,98 @@ fn batch_slots_keep_the_shared_request_across_the_datagram_threshold() {
             );
         }
         assert_eq!(conn.send_queue, [0, 4, 8]);
+    }
+}
+
+#[test]
+fn consecutive_requests_match_individual_stream_frames_across_width_changes() {
+    for first in [0x3ffc, 0x4000, 0x4000_0000 - 8] {
+        for len in [1, 27, 63, 64] {
+            let request = Arc::new(SharedRequest::new(vec![0xaa; len]));
+            let mut conn = client().with_request(Some(request.clone()));
+            conn.next_bidi = first / 4;
+            conn.test_send_limits(conn.next_bidi + 4, len as u64);
+            conn.max_data_peer = (4 * len) as u64;
+            assert_eq!(conn.send_batch(&request, 4), Some((first, 4)));
+            let mut out = vec![0x42; 3];
+            let mut expected = out.clone();
+            let mut frames = Vec::new();
+            conn.fill_data_payload(&mut out, 1200, 3, &mut frames, false)
+                .unwrap();
+            for i in 0..4 {
+                let id = first + 4 * i;
+                frame::put_stream(&mut expected, id, 0, true, &request);
+                assert_eq!(
+                    frames[i as usize],
+                    SentFrame::Stream {
+                        id,
+                        offset: 0,
+                        len,
+                        fin: true
+                    }
+                );
+            }
+            assert_eq!(out, expected);
+            assert!(conn.send_queue.is_empty());
+            assert_eq!(conn.data_sent, conn.max_data_peer);
+
+            // Losing one of the batched frames requeues only that stream,
+            // even after all connection credit has been consumed.
+            conn.on_frame_lost(Space::Data, frames[1]);
+            // Recovery sends the lost range and then a separate FIN.
+            let id = first + 4;
+            for (offset, fin, data) in [(0, false, request.as_slice()), (len as u64, true, &[][..])]
+            {
+                frames.clear();
+                out.clear();
+                expected.clear();
+                conn.fill_data_payload(&mut out, 1200, 0, &mut frames, false)
+                    .unwrap();
+                frame::put_stream(&mut expected, id, offset, fin, data);
+                assert_eq!(out, expected);
+                assert_eq!(
+                    frames,
+                    [SentFrame::Stream {
+                        id,
+                        offset,
+                        len: data.len(),
+                        fin
+                    }]
+                );
+            }
+            assert!(conn.send_queue.is_empty());
+            assert_eq!(conn.data_sent, conn.max_data_peer);
+        }
+    }
+}
+
+#[test]
+fn short_stream_batch_respects_packet_room_credit_and_queue_order() {
+    let request = Arc::new(SharedRequest::new(b"test".to_vec()));
+    for (budget, credit) in [(1200, 10), (38, 16)] {
+        let mut conn = client().with_request(Some(request.clone()));
+        conn.next_bidi = 4096;
+        conn.test_send_limits(4100, 4);
+        conn.max_data_peer = credit;
+        conn.send_batch(&request, 4).unwrap();
+        conn.send_queue.swap(2, 3);
+        let mut out = Vec::new();
+        let mut frames = Vec::new();
+        conn.fill_data_payload(&mut out, budget, 0, &mut frames, false)
+            .unwrap();
+        let mut expected = Vec::new();
+        for id in [16384, 16388] {
+            frame::put_stream(&mut expected, id, 0, true, &request);
+        }
+        frame::put_stream(&mut expected, 16396, 0, false, b"te");
+        assert_eq!(out, expected);
+        assert_eq!(conn.data_sent, 10);
+        assert_eq!(frames.len(), 3);
+        // The last stream gets a turn only if the packet has room left.
+        if budget == 38 {
+            assert_eq!(conn.send_queue, [16392, 16396]);
+        } else {
+            assert_eq!(conn.send_queue, [16396, 16392]);
+        }
     }
 }

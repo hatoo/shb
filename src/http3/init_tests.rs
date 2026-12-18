@@ -178,7 +178,7 @@ fn finishing_startup_respects_stop_and_an_exhausted_budget() {
 #[test]
 fn shared_requests_respect_stream_credit_and_the_remaining_budget() {
     let mut conn = connection(4096);
-    let request = Arc::new(b"request".to_vec());
+    let request = Arc::new(SharedRequest::new(b"request".to_vec()));
     let mut quic = conn
         .quic
         .take()
@@ -206,7 +206,7 @@ fn shared_requests_respect_stream_credit_and_the_remaining_budget() {
 #[test]
 fn shared_requests_with_partial_stream_credit_keep_their_unsent_tails() {
     let mut conn = connection(4096);
-    let request = Arc::new(b"request".to_vec());
+    let request = Arc::new(SharedRequest::new(b"request".to_vec()));
     let mut quic = conn
         .quic
         .take()
