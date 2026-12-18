@@ -273,3 +273,25 @@ fn ignored_metadata_still_waits_for_fin_and_counts_the_first_status() {
     assert!(step(&mut conn, &mut stats, &mut started));
     assert_eq!(stats.completed, 4);
 }
+
+#[test]
+fn completion_order_survives_interleaved_resets_and_fins() {
+    let mut batch = Completions::default();
+    batch.fins.extend([8, 0]);
+    batch.push(12, None);
+    assert!(batch.tail.is_empty());
+    batch.push(4, Some(proto::H3_REQUEST_REJECTED));
+    batch.push(20, None);
+    batch.push(16, Some(0));
+    assert_eq!(
+        batch.iter().collect::<Vec<_>>(),
+        [
+            (8, None),
+            (0, None),
+            (12, None),
+            (4, Some(proto::H3_REQUEST_REJECTED)),
+            (20, None),
+            (16, Some(0)),
+        ]
+    );
+}

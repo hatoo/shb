@@ -849,6 +849,31 @@ fn drive(
     )
 }
 
+/// FINs need only a stream ID. Preserve the order of resets relative to
+/// subsequent FINs by switching to full records at the first reset.
+#[derive(Default)]
+struct Completions {
+    fins: Vec<u64>,
+    tail: Vec<(u64, Option<u64>)>,
+}
+
+impl Completions {
+    fn push(&mut self, id: u64, reset: Option<u64>) {
+        if reset.is_none() && self.tail.is_empty() {
+            self.fins.push(id);
+        } else {
+            self.tail.push((id, reset));
+        }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (u64, Option<u64>)> + '_ {
+        self.fins
+            .iter()
+            .map(|&id| (id, None))
+            .chain(self.tail.iter().copied())
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn drive_paced<P: Pacer, B: RunBudget>(
     conn: &mut Conn,
@@ -861,7 +886,7 @@ fn drive_paced<P: Pacer, B: RunBudget>(
     conn_idx: usize,
     narrate: bool,
 ) -> bool {
-    let mut completions = VecDeque::new();
+    let mut completions = Completions::default();
     let result = (|| -> Result<bool> {
         let Some(quic) = conn.quic.as_mut() else {
             return Ok(true);
@@ -883,9 +908,9 @@ fn drive_paced<P: Pacer, B: RunBudget>(
         // The leading direct FINs are already in completion order. Trace
         // them before any later event can fail, but defer accounting until
         // all readable events (including GOAWAY) have been processed.
-        completions = quic.take_completions();
+        completions.fins = quic.take_completions();
         if P::TRACE {
-            for &(id, _) in &completions {
+            for &id in &completions.fins {
                 if let Some(inflight) = conn.streams.get_mut(id) {
                     pace.trace_status(conn_idx, id, inflight.reader.final_status());
                 }
@@ -921,7 +946,7 @@ fn drive_paced<P: Pacer, B: RunBudget>(
                             pace.trace_status(conn_idx, id, reader.status());
                         }
                         if matches!(event, QuicEvent::ReadableFinished(_)) {
-                            completions.push_back((id, None));
+                            completions.push(id, None);
                         }
                     } else {
                         let reader = uni_reader(&mut conn.uni, id);
@@ -950,13 +975,13 @@ fn drive_paced<P: Pacer, B: RunBudget>(
                             inflight.reader.on_readable();
                             pace.trace_status(conn_idx, id, inflight.reader.status());
                         }
-                        completions.push_back((id, reset));
+                        completions.push(id, reset);
                     }
                 }
             }
         }
         let mut batch = ResponseBatch::default();
-        for &(id, reset) in completions.iter() {
+        for (id, reset) in completions.iter() {
             let Some((status, complete, start)) = conn.streams.remove_with(id, |inflight| {
                 (
                     if reset.is_none() {
@@ -1020,7 +1045,8 @@ fn drive_paced<P: Pacer, B: RunBudget>(
             quic.retire(id, proto::H3_REQUEST_CANCELLED);
         }
         batch.finish(stats);
-        quic.reuse_completions(std::mem::take(&mut completions));
+        quic.reuse_completions(std::mem::take(&mut completions.fins));
+        completions.tail.clear();
 
         if let Some(goaway) = conn.goaway {
             // RFC 9114 Section 5.2: nothing on a stream at or above the id
@@ -1085,7 +1111,7 @@ fn drive_paced<P: Pacer, B: RunBudget>(
         Err(e) => {
             // A later parse error can abort the completion pass. Publish only
             // the FINs already observed, without counting them as successes.
-            for &(id, reset) in &completions {
+            for (id, reset) in completions.iter() {
                 if reset.is_none()
                     && let Some(inflight) = conn.streams.get_mut(id)
                 {
