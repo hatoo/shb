@@ -19,8 +19,8 @@ pub struct Ring<T, const SHIFT: u32, const OFFSET: u64> {
     /// While requests are in flight, `slots[head]` holds the oldest one.
     /// All slots before it have retired.
     head: usize,
-    /// Stream number of `slots[head]`
-    base: u64,
+    /// Stream number of physical slot zero, unchanged as the head advances.
+    first: u64,
     /// How many slots hold a request
     open: usize,
 }
@@ -35,6 +35,29 @@ pub type H2Ring<T> = Ring<T, 1, 1>;
 pub type H3Ring<T> = Ring<T, 2, 0>;
 
 impl<T> H3Ring<T> {
+    /// Resolve client bidi streams already identified by QUIC. The ring
+    /// cannot grow or compact during delivery. Retired slots are empty.
+    pub fn delivery_slots(
+        &mut self,
+        mut deliver: impl FnMut(&mut T, &[u8]) -> bool,
+    ) -> impl FnMut(u64, &[u8]) -> bool {
+        // Stream number at physical slot zero. ACKs may advance the QUIC
+        // ring independently, so compute this from the application ring.
+        let first = self.first;
+        let slots = &mut self.slots;
+        move |id, data| {
+            debug_assert_eq!(id & 3, 0);
+            // Older IDs wrap beyond the slice. Keep the bounds check even
+            // when the stream is still present in the transport ring.
+            let index = (id >> 2).wrapping_sub(first);
+            usize::try_from(index)
+                .ok()
+                .and_then(|i| slots.get_mut(i))
+                .and_then(Option::as_mut)
+                .is_some_and(|stream| deliver(stream, data))
+        }
+    }
+
     /// Update a live stream and take it only if the update permits recycling.
     #[inline]
     pub fn take_if(&mut self, id: u64, release: impl FnOnce(&mut T) -> bool) -> Option<T> {
@@ -44,25 +67,52 @@ impl<T> H3Ring<T> {
         Some(item)
     }
 
+    /// Update the live part of a consecutive batch, skipping already
+    /// released IDs. Trim the front once after all updates.
+    pub fn remove_range_if(
+        &mut self,
+        first: u64,
+        count: usize,
+        mut release: impl FnMut(&mut T) -> bool,
+    ) {
+        debug_assert_eq!(first & 3, 0);
+        let start = first >> 2;
+        let offset = start.saturating_sub(self.base());
+        let skip = self.base().saturating_sub(start);
+        if offset >= self.live() as u64 || skip >= count as u64 {
+            return;
+        }
+        let n = (count - skip as usize).min(self.live() - offset as usize);
+        let i = self.head + offset as usize;
+        for slot in &mut self.slots[i..i + n] {
+            if slot.take_if(&mut release).is_some() {
+                self.open -= 1;
+            }
+        }
+        if offset == 0 && self.slots[i].is_none() {
+            self.settle();
+        }
+    }
+
     /// Consecutive stream slots starting at `id`, including any holes.
     pub fn slots_from_mut(&mut self, id: u64) -> Option<&mut [Option<T>]> {
-        let start = self.index(id)?;
+        let start = self.index(id).filter(|&i| i >= self.head)?;
         Some(&mut self.slots[start..])
     }
 
     #[cfg(test)]
     pub fn position(&self, id: u64) -> Option<usize> {
-        self.index(id).map(|i| i - self.head)
+        self.index(id)?.checked_sub(self.head)
     }
 
     #[cfg(test)]
     pub fn base_stream(&self) -> u64 {
-        self.base
+        self.base()
     }
 
     /// Derive client bidirectional stream IDs before skipping holes.
     pub fn entries_mut(&mut self) -> impl Iterator<Item = (u64, &mut T)> {
-        let base = self.base;
+        let base = self.base();
         self.slots[self.head..]
             .iter_mut()
             .enumerate()
@@ -81,8 +131,8 @@ impl<T> H2Ring<T> {
         let end = self.head + count;
         debug_assert!(self.slots[self.head..end].iter().all(Option::is_some));
         self.open -= count;
-        self.base += count as u64;
         if end == self.slots.len() {
+            self.first += end as u64;
             self.slots.clear();
             self.head = 0;
         } else {
@@ -103,7 +153,7 @@ impl<T> H2Ring<T> {
         inspect: impl FnOnce(&T) -> R,
     ) -> Option<R> {
         let id = u64::from(stream_id);
-        if id == (self.base << 1) | 1 {
+        if id == (self.base() << 1) | 1 {
             self.remove_at(self.head, inspect)
         } else {
             self.remove_with(id, inspect)
@@ -116,7 +166,7 @@ impl<T> H2Ring<T> {
     /// must still land at their original positions.
     pub fn retire_after(&mut self, last: u32, mut retire: impl FnMut(T)) {
         let first = u64::from(last).div_ceil(2);
-        let offset = first.saturating_sub(self.base).min(self.live() as u64) as usize;
+        let offset = first.saturating_sub(self.base()).min(self.live() as u64) as usize;
         if offset == 0 {
             // Clear the storage even if a callback unwinds, keeping the
             // allocation for reuse. Only visit the live suffix: an almost
@@ -128,7 +178,7 @@ impl<T> H2Ring<T> {
                 }
             }
             let retired_prefix = self.head;
-            self.base += self.live() as u64;
+            self.first += self.slots.len() as u64;
             self.head = 0;
             self.open = 0;
             let clear = ClearOnDrop(&mut self.slots);
@@ -156,9 +206,9 @@ impl<T, const SHIFT: u32, const OFFSET: u64> Ring<T, SHIFT, OFFSET> {
         let base = first >> SHIFT;
         self.prepare_append();
         if self.slots.is_empty() {
-            self.base = base;
+            self.first = base;
         }
-        debug_assert_eq!(base, self.base + self.live() as u64);
+        debug_assert_eq!(base, self.first + self.slots.len() as u64);
         let before = self.slots.len();
         self.slots.extend(streams.map(Some));
         self.open += self.slots.len() - before;
@@ -174,7 +224,7 @@ impl<T, const SHIFT: u32, const OFFSET: u64> Ring<T, SHIFT, OFFSET> {
         Self {
             slots: Vec::new(),
             head: 0,
-            base: 0,
+            first: 0,
             open: 0,
         }
     }
@@ -193,7 +243,7 @@ impl<T, const SHIFT: u32, const OFFSET: u64> Ring<T, SHIFT, OFFSET> {
     pub fn clear(&mut self) {
         self.slots.clear();
         self.head = 0;
-        self.base = 0;
+        self.first = 0;
         self.open = 0;
     }
 
@@ -201,15 +251,19 @@ impl<T, const SHIFT: u32, const OFFSET: u64> Ring<T, SHIFT, OFFSET> {
         let n = stream_id >> SHIFT;
         self.prepare_append();
         if self.slots.is_empty() {
-            self.base = n;
+            self.first = n;
         }
         debug_assert_eq!(
             n,
-            self.base + self.live() as u64,
+            self.first + self.slots.len() as u64,
             "streams are opened in order, so they land in order"
         );
         self.slots.push(Some(item));
         self.open += 1;
+    }
+
+    fn base(&self) -> u64 {
+        self.first + self.head as u64
     }
 
     /// Slots from the front onwards, holes included
@@ -223,8 +277,11 @@ impl<T, const SHIFT: u32, const OFFSET: u64> Ring<T, SHIFT, OFFSET> {
         if stream_id & Self::MASK != OFFSET {
             return None;
         }
-        let i = (stream_id >> SHIFT).checked_sub(self.base)?;
-        (i < self.live() as u64).then(|| self.head + i as usize)
+        // The prefix stays empty until compaction. A single bounds check
+        // against the physical vector also rejects IDs before slot zero.
+        let first = self.first;
+        let i = (stream_id >> SHIFT).wrapping_sub(first);
+        (i < self.slots.len() as u64).then_some(i as usize)
     }
 
     #[inline(always)]
@@ -268,7 +325,6 @@ impl<T, const SHIFT: u32, const OFFSET: u64> Ring<T, SHIFT, OFFSET> {
         // not, and stays out of line so the rest of this inlines.
         if i == self.head {
             self.head += 1;
-            self.base += 1;
             // `None` here is the ring having drained, `Some(None)` a request
             // that finished ahead of this one; both are for `settle` to sort
             // out, and neither is the common case.
@@ -283,9 +339,9 @@ impl<T, const SHIFT: u32, const OFFSET: u64> Ring<T, SHIFT, OFFSET> {
     fn settle(&mut self) {
         while matches!(self.slots.get(self.head), Some(None)) {
             self.head += 1;
-            self.base += 1;
         }
         if self.head == self.slots.len() {
+            self.first += self.head as u64;
             self.slots.clear();
             self.head = 0;
         }
@@ -303,6 +359,7 @@ impl<T, const SHIFT: u32, const OFFSET: u64> Ring<T, SHIFT, OFFSET> {
 
     #[cold]
     fn compact(&mut self) {
+        self.first += self.head as u64;
         self.slots.drain(..self.head);
         self.head = 0;
     }
@@ -458,6 +515,40 @@ mod tests {
     }
 
     #[test]
+    fn delivery_uses_the_current_window_after_retirement_and_compaction() {
+        let mut ring = h3();
+        let first = 0x4000;
+        ring.extend_streams(first, 0..130);
+        for i in 0..65 {
+            ring.take(first + 4 * i);
+        }
+        ring.take(first + 4 * 67);
+        for pass in 0..2 {
+            if pass == 1 {
+                ring.push(first + 4 * 130, 130);
+                assert_eq!(ring.head, 0);
+            }
+            for id in [first - 4, first + 4 * 64, (1 << 62) - 4] {
+                assert!(ring.get_mut(id).is_none());
+                assert!(ring.slots_from_mut(id).is_none());
+                assert!(ring.position(id).is_none());
+                assert!(ring.remove_with(id, |_| panic!("stale ID")).is_none());
+            }
+            let mut deliver = ring.delivery_slots(|item, data| {
+                *item += u32::from(data[0]);
+                true
+            });
+            assert!(!deliver(first - 4, &[1]));
+            assert!(!deliver(first + 4 * 64, &[1]));
+            assert!(deliver(first + 4 * 65, &[1]));
+            assert!(!deliver(first + 4 * 67, &[1]));
+            assert!(!deliver(first + 4 * 131, &[1]));
+            assert!(!deliver((1 << 62) - 4, &[1]));
+        }
+        assert_eq!(ring.get_mut(first + 4 * 65).copied(), Some(67));
+    }
+
+    #[test]
     fn h3_entries_preserve_ids_across_holes_and_compaction() {
         let mut ring = h3();
         for n in 0..96 {
@@ -475,6 +566,41 @@ mod tests {
             .map(|n| (4 * n, n as u32))
             .collect();
         assert_eq!(entries, expected);
+    }
+
+    #[test]
+    fn released_batch_advances_over_an_existing_hole() {
+        let mut ring = h3();
+        ring.extend_streams(0, 0..6);
+        ring.take(12);
+        ring.remove_range_if(0, 3, |_| true);
+        assert_eq!(ring.base_stream(), 4);
+        assert_eq!(ring.len(), 2);
+        ring.remove_range_if(16, 2, |_| true);
+        assert!(ring.is_empty());
+        assert_eq!(ring.footprint(), 0);
+    }
+
+    #[test]
+    fn range_updates_skip_retired_prefix_and_holes() {
+        let mut ring = h3();
+        ring.extend_streams(0, 0..7);
+        ring.take(0);
+        ring.take(8);
+        ring.remove_range_if(0, 5, |v| {
+            *v += 10;
+            *v != 13
+        });
+        assert_eq!(ring.len(), 3);
+        assert_eq!(ring.base_stream(), 3);
+        assert_eq!(ring.get_mut(12).copied(), Some(13));
+        assert_eq!(ring.get_mut(20).copied(), Some(5));
+        ring.remove_range_if(0, 3, |_| panic!("stale batch"));
+        ring.remove_range_if(20, 3, |_| true);
+        assert_eq!(ring.len(), 1);
+        ring.remove_range_if(12, 1, |_| true);
+        assert!(ring.is_empty());
+        ring.remove_range_if(0, 7, |_| panic!("empty ring"));
     }
 
     #[test]

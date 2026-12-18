@@ -112,12 +112,11 @@ pub(super) fn complete(
         // contributes no QUIC input, just as with the previous RecvMulti path.
         stats.bytes_received += received.payload.len() as u64;
         if let Some(quic) = conn.quic.as_mut() {
+            let mut deliver = conn
+                .streams
+                .delivery_slots(|stream, data| stream.reader.try_direct(data));
             for datagram in received.payload.chunks_mut(received.segment_size) {
-                if let Err(e) = quic.handle_datagram_with(now, datagram, &mut |id, data| {
-                    conn.streams
-                        .get_mut(id)
-                        .is_some_and(|s| s.reader.try_direct(data))
-                }) {
+                if let Err(e) = quic.handle_datagram_with(now, datagram, &mut deliver) {
                     if narrate {
                         eprintln!("[datagram] {e:#}");
                     }
