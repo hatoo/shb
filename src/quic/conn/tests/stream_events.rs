@@ -109,7 +109,8 @@ fn peer_closure_scan_tracks_fin_and_reset_across_batches() {
 #[test]
 fn stream_index_rejects_retired_and_distant_streams() {
     let (mut conn, a, b) = fixture();
-    conn.recycle_stream(0);
+    let pair = conn.streams.take(a).unwrap();
+    conn.recycle_stream(pair);
     assert_eq!(conn.streams.position(a), None);
     assert_eq!(conn.streams.position(b), Some(0));
     assert_eq!(conn.streams.position(b + 4), None);

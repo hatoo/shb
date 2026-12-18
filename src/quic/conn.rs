@@ -1829,13 +1829,17 @@ impl Connection {
     // settlement check here so only a settled stream needs removal.
     // Control streams are never retired.
     fn acknowledge_stream(&mut self, id: u64, acknowledge: impl FnOnce(&mut SendStream)) {
-        if let Some(pair) = self.streams.get_mut(id) {
-            acknowledge(&mut pair.send);
-            if pair.retired && pair.send.is_settled() {
-                self.recycle_stream(id);
+        if stream_dir(id) == Dir::Uni {
+            if let Some(send) = self.send_mut(id) {
+                acknowledge(send);
             }
-        } else if let Some(send) = self.send_mut(id) {
-            acknowledge(send);
+            return;
+        }
+        if let Some(pair) = self.streams.take_if(id, |pair| {
+            acknowledge(&mut pair.send);
+            pair.retired && pair.send.is_settled()
+        }) {
+            self.recycle_stream(pair);
         }
     }
 
@@ -2307,9 +2311,16 @@ impl Connection {
         self.events.push_back(Event::Readable(id));
     }
 
-    /// The worker is done with a stream: its response is complete, or it
-    /// has been given up on
-    ///
+    /// A FIN or RESET_STREAM already accounted for the response.
+    pub fn retire_finished(&mut self, id: u64, cancel: u64) {
+        self.retire_inner::<true>(id, cancel);
+    }
+
+    /// The worker may have given up before the response ended (GOAWAY).
+    pub fn retire(&mut self, id: u64, cancel: u64) {
+        self.retire_inner::<false>(id, cancel);
+    }
+
     /// The send side may not be: a request body the server answered before
     /// it had all arrived, or a request whose acknowledgement has not come
     /// back yet. Dropping the stream then left a STOP_SENDING in the next
@@ -2320,40 +2331,37 @@ impl Connection {
     /// server answered without is not wanted: the stream is reset with
     /// `cancel`, as curl does. Either way the stream stays until the peer
     /// has acknowledged everything, and nothing more is reported about it.
-    pub fn retire(&mut self, id: u64, cancel: u64) {
-        let Some(pair) = self.streams.get_mut(id) else {
-            return;
-        };
-        // Given up on before it was answered, as after a GOAWAY
-        if !pair.finished {
-            pair.finished = true;
-            self.unanswered -= 1;
-        }
-        // A fully acknowledged request needs neither a reset nor a slot
-        // waiting for a later ACK.
-        if pair.send.is_settled() {
-            self.recycle_stream(id);
-            return;
-        }
-        pair.retired = true;
-        if !pair.send.is_reset() && !pair.send.fully_sent() {
-            let final_size = pair.send.reset();
-            self.reset_pending.push((id, cancel, final_size));
-            self.needs_send = true;
+    fn retire_inner<const FINISHED: bool>(&mut self, id: u64, cancel: u64) {
+        if let Some(pair) = self.streams.take_if(id, |pair| {
+            if FINISHED {
+                debug_assert!(pair.finished);
+            } else if !pair.finished {
+                pair.finished = true;
+                self.unanswered -= 1;
+            }
+            if pair.send.is_settled() {
+                return true;
+            }
+            pair.retired = true;
+            if !pair.send.is_reset() && !pair.send.fully_sent() {
+                let final_size = pair.send.reset();
+                self.reset_pending.push((id, cancel, final_size));
+                self.needs_send = true;
+            }
+            false
+        }) {
+            self.recycle_stream(pair);
         }
     }
 
-    fn recycle_stream(&mut self, id: u64) {
-        let pair = self.streams.take(id);
+    fn recycle_stream(&mut self, mut pair: Box<StreamPair>) {
         // One pass of the loop retires everything that finished and then
         // opens that many again, so the pool has to cover a whole pass to save
         // anything. It cannot grow past the streams that were open at once,
         // which is what bounds it: the cap is only there for a peer that
         // allows an unreasonable number.
         const SPARES: usize = 256;
-        if let Some(mut pair) = pair
-            && self.spare_streams.len() < SPARES
-        {
+        if self.spare_streams.len() < SPARES {
             // Initial per-stream limits are fixed for this connection. Reset
             // now so a pooled stream retains neither reassembly gaps nor large
             // buffers while it waits to be reused.
@@ -4179,7 +4187,7 @@ mod tests {
         assert_eq!(conn.unanswered, 0);
         while conn.poll_event().is_some() {}
 
-        conn.retire(id, 0x10c);
+        conn.retire_finished(id, 0x10c);
         assert!(
             conn.stream_mut(id).is_some(),
             "kept until the peer has heard"
@@ -4224,7 +4232,7 @@ mod tests {
         conn.stream_mut(id).unwrap().send.on_sent(0, 7, true);
         conn.on_stream(id, 0, b"answered", true).unwrap();
 
-        conn.retire(id, 0x10c);
+        conn.retire_finished(id, 0x10c);
         assert!(conn.reset_pending.is_empty(), "nothing to cancel");
         assert!(conn.stream_mut(id).is_some());
         let sent = SentFrame::Stream {
@@ -4272,7 +4280,7 @@ mod tests {
             fin: true,
         });
         conn.on_stream(id, 0, b"answered", true).unwrap();
-        conn.retire(id, 0x10c);
+        conn.retire_finished(id, 0x10c);
         assert!(conn.stream_mut(id).is_none());
     }
 
@@ -4326,7 +4334,7 @@ mod tests {
                 });
             }
             conn.on_stream(id, 0, b"response", true).unwrap();
-            conn.retire(id, 0x10c);
+            conn.retire_finished(id, 0x10c);
             assert_eq!(conn.unanswered, 0);
             conn.on_ack(Space::Data, n * 2 + 1, 0, 0, &[], ack_at)
                 .unwrap();

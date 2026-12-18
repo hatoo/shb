@@ -989,7 +989,7 @@ fn drive_paced<P: Pacer, B: RunBudget>(
                 stats.errors += 1;
                 pace.discard(conn_idx, id);
             }
-            quic.retire(id, proto::H3_REQUEST_CANCELLED);
+            quic.retire_finished(id, proto::H3_REQUEST_CANCELLED);
         }
         batch.finish(stats);
         quic.reuse_completions(std::mem::take(&mut fins));
@@ -1029,7 +1029,7 @@ fn drive_paced<P: Pacer, B: RunBudget>(
                 stats.errors += 1;
             }
             pace.discard(conn_idx, id);
-            quic.retire(id, proto::H3_REQUEST_CANCELLED);
+            quic.retire_finished(id, proto::H3_REQUEST_CANCELLED);
         }
 
         if let Some(goaway) = conn.goaway {
