@@ -262,7 +262,7 @@ pub struct Connection {
     next_uni: u64,
 
     /// Shared across request streams, including retransmissions after retirement.
-    request: Option<Arc<Vec<u8>>>,
+    request: Option<Arc<SharedRequest>>,
     /// Client-initiated bidirectional streams, indexed by number from `base`
     streams: H3Ring<StreamPair>,
     /// Streams with something to send, in the order they became ready. A
@@ -311,6 +311,57 @@ struct Close {
     /// An application close (RFC 9000 Section 19.19, type 0x1d) rather than
     /// a transport one; only 1-RTT packets may carry it
     app: bool,
+}
+
+/// One immutable request and, for short requests, a packet of repeated
+/// STREAM frames shared by every connection to the target.
+pub struct SharedRequest {
+    bytes: Vec<u8>,
+    template: Box<[u8]>,
+}
+
+impl SharedRequest {
+    pub fn new(bytes: Vec<u8>) -> Self {
+        let template = if (1..64).contains(&bytes.len()) {
+            frame::stream_template(&bytes, MAX_DATAGRAM)
+        } else {
+            Box::default()
+        };
+        Self { bytes, template }
+    }
+
+    /// Only the four-byte IDs vary. Patch them as we record each frame
+    /// for independent acknowledgement and loss recovery.
+    fn put_batch(&self, out: &mut Vec<u8>, frames: &mut Vec<SentFrame>, first: u64, count: usize) {
+        let len = self.bytes.len();
+        let stride = len + 6;
+        let start = out.len();
+        out.extend_from_slice(&self.template[..count * stride]);
+        let mut pos = start + 1;
+        frames.extend((0..count).map(|i| {
+            let id = first + 4 * i as u64;
+            out[pos..pos + 4].copy_from_slice(&((id as u32) | 0x8000_0000).to_be_bytes());
+            pos += stride;
+            SentFrame::Stream {
+                id,
+                offset: 0,
+                len,
+                fin: true,
+            }
+        }));
+    }
+
+    pub fn as_slice(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+impl std::ops::Deref for SharedRequest {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        self.as_slice()
+    }
 }
 
 /// Initial stream limits are fixed once the handshake completes.
@@ -1258,39 +1309,69 @@ impl Connection {
         let request = self.request.as_ref().map_or(&[][..], |r| r.as_slice());
         // Walk the queue and stream slots for consecutive client bidi IDs
         // until a gap or partial send requires individual handling.
-        if !request.is_empty()
+        if let Some(shared) = &self.request
+            && !request.is_empty()
             && let Some(&first) = self.send_queue.front()
             && let Some(slots) = self.streams.slots_from_mut(first)
         {
+            let len = request.len();
             let mut consumed = 0;
-            for (&id, slot) in self.send_queue.iter().zip(slots) {
-                let Some(pair) = slot else {
-                    break;
-                };
-                let credit = self.max_data_peer.saturating_sub(self.data_sent);
-                if id != first + 4 * consumed as u64
-                    || !pair.try_send_whole(
-                        &mut self.pool,
-                        request.len(),
-                        room(out).saturating_sub(16),
-                        credit,
-                    )
-                {
-                    break;
+            if !shared.template.is_empty()
+                && (0x4000..0x4000_0000).contains(&first)
+                && self.send_queue.len() > 1
+            {
+                let mut available = room(out).min(shared.template.len());
+                let mut credit = self.max_data_peer.saturating_sub(self.data_sent);
+                for (&id, slot) in self.send_queue.iter().zip(slots) {
+                    let Some(pair) = slot else { break };
+                    if id != first + 4 * consumed as u64
+                        || id >= 0x4000_0000
+                        || available < len + 16
+                        || credit < len as u64
+                        || pair.whole != WholeSend::Ready(len as u16)
+                    {
+                        break;
+                    }
+                    pair.whole = WholeSend::Sent(len as u16);
+                    pair.queued = false;
+                    available -= len + 6;
+                    credit -= len as u64;
+                    consumed += 1;
                 }
-                frame::put_stream(out, id, 0, true, request);
-                self.data_sent += request.len() as u64;
-                frames.push(SentFrame::Stream {
-                    id,
-                    offset: 0,
-                    len: request.len(),
-                    fin: true,
-                });
-                ack_eliciting = true;
-                pair.queued = false;
-                consumed += 1;
+                if consumed != 0 {
+                    shared.put_batch(out, frames, first, consumed);
+                }
+            } else {
+                let mut credit = self.max_data_peer.saturating_sub(self.data_sent);
+                for (&id, slot) in self.send_queue.iter().zip(slots) {
+                    let Some(pair) = slot else { break };
+                    if id != first + 4 * consumed as u64
+                        || !pair.try_send_whole(
+                            &mut self.pool,
+                            len,
+                            room(out).saturating_sub(16),
+                            credit,
+                        )
+                    {
+                        break;
+                    }
+                    frame::put_stream(out, id, 0, true, request);
+                    frames.push(SentFrame::Stream {
+                        id,
+                        offset: 0,
+                        len,
+                        fin: true,
+                    });
+                    credit -= len as u64;
+                    pair.queued = false;
+                    consumed += 1;
+                }
             }
-            self.send_queue.drain(..consumed);
+            if consumed > 0 {
+                self.data_sent += (consumed * len) as u64;
+                ack_eliciting = true;
+                self.send_queue.drain(..consumed);
+            }
         }
         let mut turns = self.send_queue.len();
         while turns > 0 {
@@ -2333,7 +2414,7 @@ impl Connection {
         Some(id)
     }
 
-    pub fn with_request(mut self, request: Option<Arc<Vec<u8>>>) -> Self {
+    pub fn with_request(mut self, request: Option<Arc<SharedRequest>>) -> Self {
         assert!(self.next_bidi == 0);
         self.request = request;
         self
@@ -3013,7 +3094,7 @@ mod tests {
 
     #[test]
     fn oneshot_shares_the_configured_request_across_credit_grants() {
-        let request = Arc::new(vec![42; 2048]);
+        let request = Arc::new(SharedRequest::new(vec![42; 2048]));
         let mut conn = client().with_request(Some(request.clone()));
         conn.max_streams_bidi = 4;
         conn.pool.limit = 4096;

@@ -410,6 +410,17 @@ pub fn put_crypto(out: &mut Vec<u8>, offset: u64, data: &[u8]) {
     out.extend_from_slice(data);
 }
 
+/// Repeat the fixed parts of a short STREAM frame for one full datagram.
+pub(super) fn stream_template(data: &[u8], capacity: usize) -> Box<[u8]> {
+    let mut out = vec![0; capacity];
+    for chunk in out.chunks_exact_mut(6 + data.len()) {
+        chunk[0] = (STREAM_BASE | STREAM_LEN | STREAM_FIN) as u8;
+        chunk[5] = data.len() as u8;
+        chunk[6..].copy_from_slice(data);
+    }
+    out.into_boxed_slice()
+}
+
 /// A STREAM frame, always with an explicit length so more frames can follow
 #[inline(always)]
 pub fn put_stream(out: &mut Vec<u8>, id: u64, offset: u64, fin: bool, data: &[u8]) {
