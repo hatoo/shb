@@ -53,6 +53,12 @@ pub enum SentFrame {
         len: usize,
         fin: bool,
     },
+    /// Consecutive client requests sent in full in the same packet.
+    StreamBatch {
+        first: u64,
+        count: usize,
+        len: usize,
+    },
     /// A PING sent purely to make the peer acknowledge something
     Ping,
     /// A connection ID of the peer's we have stopped using; it has to hear

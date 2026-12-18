@@ -330,25 +330,20 @@ impl SharedRequest {
         Self { bytes, template }
     }
 
-    /// Only the four-byte IDs vary. Patch them as we record each frame
-    /// for independent acknowledgement and loss recovery.
+    /// Only the four-byte IDs vary. ACK and loss apply to the entire packet,
+    /// so a single record covers all these consecutive requests.
     fn put_batch(&self, out: &mut Vec<u8>, frames: &mut Vec<SentFrame>, first: u64, count: usize) {
         let len = self.bytes.len();
         let stride = len + 6;
         let start = out.len();
         out.extend_from_slice(&self.template[..count * stride]);
         let mut pos = start + 1;
-        frames.extend((0..count).map(|i| {
+        for i in 0..count {
             let id = first + 4 * i as u64;
             out[pos..pos + 4].copy_from_slice(&((id as u32) | 0x8000_0000).to_be_bytes());
             pos += stride;
-            SentFrame::Stream {
-                id,
-                offset: 0,
-                len,
-                fin: true,
-            }
-        }));
+        }
+        frames.push(SentFrame::StreamBatch { first, count, len });
     }
 
     pub fn as_slice(&self) -> &[u8] {
@@ -2062,6 +2057,13 @@ impl Connection {
             | SentFrame::RetireConnectionId(_)
             | SentFrame::MaxData(_)
             | SentFrame::MaxStreamData { .. } => {}
+            SentFrame::StreamBatch { first, count, len } => {
+                for i in 0..count {
+                    self.acknowledge_stream(first + 4 * i as u64, true, |send| {
+                        send.on_acked(0, len, true)
+                    });
+                }
+            }
             SentFrame::Stream {
                 id,
                 offset,
@@ -2131,18 +2133,25 @@ impl Connection {
                 let start = offset as usize;
                 s.crypto_sent = s.crypto_sent.min(start);
             }
+            SentFrame::StreamBatch { first, count, len } => {
+                for i in 0..count {
+                    self.on_stream_lost(first + 4 * i as u64, 0, len, true);
+                }
+            }
             SentFrame::Stream {
                 id,
                 offset,
                 len,
                 fin,
-            } => {
-                if let Some(send) = self.send_mut(id) {
-                    send.on_lost(offset, len, fin);
-                }
-                self.queue_send(id);
-            }
+            } => self.on_stream_lost(id, offset, len, fin),
         }
+    }
+
+    fn on_stream_lost(&mut self, id: u64, offset: u64, len: usize, fin: bool) {
+        if let Some(send) = self.send_mut(id) {
+            send.on_lost(offset, len, fin);
+        }
+        self.queue_send(id);
     }
 
     fn lose(&mut self, why: &str) {
