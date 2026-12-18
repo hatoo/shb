@@ -7,7 +7,7 @@ fn fixture(limit: u64) -> Connection {
     let mut conn = client();
     conn.params.initial_max_streams_uni = 3;
     conn.params.initial_max_stream_data_uni = limit;
-    conn.params.initial_max_stream_data_bidi_remote = limit;
+    conn.pool.limit = limit;
     conn.max_streams_bidi = 3;
     conn.max_data_peer = 100;
     conn
