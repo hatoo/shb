@@ -652,36 +652,12 @@ impl RecvStream {
         self.push_direct(offset, data, fin, connection_credit, |_| false)
     }
 
-    /// A nonempty first frame with offset zero and FIN covers the whole
-    /// stream. No previous bytes means there are no gaps or overlaps.
-    /// Return whether delivery was direct, or None to use reassembly.
-    #[inline]
-    pub(super) fn try_complete(
-        &mut self,
-        data: &[u8],
-        connection_credit: u64,
-        deliver: impl FnOnce(&[u8]) -> bool,
-    ) -> Result<Option<bool>, RecvError> {
-        if self.received != 0 || self.size_known || data.is_empty() {
-            return Ok(None);
-        }
-        let end = data.len() as u64;
-        if end >= 1 << 62 {
-            return Err(RecvError::FrameEncoding);
-        }
-        self.check_end(end, true, connection_credit)?;
-        self.received = end;
+    /// Reconstruct a previously validated direct delivery for a late
+    /// duplicate, RESET_STREAM or read. Its bytes were already charged.
+    pub(super) fn restore_delivered(&mut self, len: u16) {
+        self.received = u64::from(len);
+        self.read_offset = self.received;
         self.size_known = true;
-        let delivered = deliver(data);
-        if delivered {
-            self.read_offset = end;
-        } else {
-            self.buffers
-                .get_or_insert_default()
-                .ready
-                .extend_from_slice(data);
-        }
-        Ok(Some(delivered))
     }
 
     /// Only offer new, contiguous bytes after checking both credit limits.

@@ -110,7 +110,7 @@ fn peer_closure_scan_tracks_fin_and_reset_across_batches() {
 fn stream_index_rejects_retired_and_distant_streams() {
     let (mut conn, a, b) = fixture();
     let pair = conn.streams.take(a).unwrap();
-    conn.recycle_stream(pair);
+    assert!(pair.buffers.is_none());
     assert_eq!(conn.streams.position(a), None);
     assert_eq!(conn.streams.position(b), Some(0));
     assert_eq!(conn.streams.position(b + 4), None);
@@ -245,16 +245,19 @@ fn whole_request_acks_and_responses_can_arrive_in_either_order() {
     let (mut conn, frames) = sent_whole_requests();
     conn.on_frame_acked(frames[0]);
     assert!(conn.streams.get_mut(0).unwrap().whole == WholeSend::Acked(4));
+    // Buffer both responses before retirement so both allocations are live.
     for id in [0, 4] {
         conn.on_stream(id, 0, b"ok", true).unwrap();
+    }
+    for id in [0, 4] {
         conn.retire_finished(id, 0x10c);
     }
     assert_eq!(conn.streams.len(), 1);
-    assert_eq!(conn.spare_streams.len(), 1);
+    assert_eq!(conn.pool.spares.len(), 1);
     conn.on_frame_acked(frames[0]);
     conn.on_frame_acked(frames[1]);
     assert!(conn.streams.is_empty());
-    assert_eq!(conn.spare_streams.len(), 2);
+    assert_eq!(conn.pool.spares.len(), 2);
 }
 
 #[test]
@@ -293,7 +296,7 @@ fn whole_requests_cancel_at_the_sent_offset_and_reuse_clean_buffers() {
     assert_eq!(conn.reset_pending, [(4, 0x10c, 2), (8, 0x10c, 0)]);
     conn.on_frame_acked(frames[0]);
     conn.retire(0, 0x10c);
-    assert_eq!(conn.spare_streams.len(), 1);
+    assert!(conn.pool.spares.is_empty());
     let (id, len) = conn.send_oneshot(b"next").unwrap();
     assert_eq!(len, 4);
     assert_eq!(
@@ -315,4 +318,99 @@ fn late_whole_ack_cancels_queued_retransmission_without_spending_credit() {
     assert_eq!(conn.data_sent, 8);
     conn.retire(0, 0x10c);
     assert!(conn.stream_mut(0).is_none());
+}
+
+#[test]
+fn direct_response_preserves_final_size_and_credit_for_late_frames() {
+    let (mut conn, a, b) = fixture();
+    for id in [a, b] {
+        conn.on_stream_with(id, 0, b"abc", true, &mut |_, _| true)
+            .unwrap();
+        assert!(conn.streams.get_mut(id).unwrap().buffers.is_none());
+    }
+    assert_eq!(conn.take_completions(), [a, b]);
+    conn.max_data_local = conn.data_received;
+    conn.on_stream_with(a, 0, b"abc", true, &mut |_, _| panic!())
+        .unwrap();
+    conn.on_reset(b, 0, 3).unwrap();
+    for err in [
+        conn.on_stream(a, 3, b"d", false).unwrap_err(),
+        conn.on_reset(b, 0, 2).unwrap_err(),
+    ] {
+        assert_eq!(err.downcast_ref::<RecvError>(), Some(&RecvError::FinalSize));
+    }
+    assert_eq!(conn.data_received, 6);
+    assert_eq!(conn.unanswered, 0);
+    assert!(events(&mut conn).is_empty());
+}
+
+#[test]
+fn direct_response_checks_both_limits_before_delivery() {
+    for stream_limit in [false, true] {
+        let mut conn = client();
+        conn.max_streams_bidi = 1;
+        if stream_limit {
+            conn.pool.window = 2;
+        } else {
+            conn.max_data_local = 2;
+        }
+        let id = conn.open_bi().unwrap();
+        let error = conn
+            .on_stream_with(id, 0, b"abc", true, &mut |_, _| panic!())
+            .unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<RecvError>(),
+            Some(&RecvError::FlowControl)
+        );
+        assert_eq!(conn.data_received, 0);
+        assert_eq!(conn.unanswered, 1);
+        conn.on_stream_with(id, 0, b"ab", true, &mut |_, _| true)
+            .unwrap();
+        assert_eq!(conn.take_completions(), [id]);
+    }
+}
+
+#[test]
+fn whole_exchange_never_acquires_buffers_even_when_a_spare_is_available() {
+    let (mut conn, frames) = sent_whole_requests();
+    let spare = conn.pool.acquire();
+    conn.pool.spares.push(spare);
+    conn.on_frame_acked(frames[0]);
+    for id in [0, 4] {
+        conn.on_stream_with(id, 0, b"ok", true, &mut |_, _| true)
+            .unwrap();
+        assert!(conn.stream_mut(id).unwrap().buffers.is_none());
+        conn.retire_finished(id, 0x10c);
+    }
+    conn.on_frame_acked(frames[1]);
+    assert!(conn.streams.is_empty());
+    assert_eq!(conn.pool.spares.len(), 1);
+    conn.max_streams_bidi = 3;
+    let request = conn.request.clone().unwrap();
+    let (id, _) = conn.send_oneshot(&request).unwrap();
+    assert!(conn.stream_mut(id).unwrap().buffers.is_none());
+    conn.on_stream(id, 2, b"ok", true).unwrap();
+    assert!(conn.stream_mut(id).unwrap().buffers.is_some());
+    assert!(conn.pool.spares.is_empty());
+}
+
+#[test]
+fn batch_slots_keep_the_shared_request_across_the_datagram_threshold() {
+    for len in [MAX_DATAGRAM, MAX_DATAGRAM + 1] {
+        let request = Arc::new(vec![42; len]);
+        let mut conn = client().with_request(Some(request.clone()));
+        conn.test_send_limits(3, len as u64);
+        assert_eq!(conn.send_batch(&request, 3), Some((0, 3)));
+        for id in [0, 4, 8] {
+            assert_eq!(
+                conn.stream_mut(id).unwrap().buffers.is_none(),
+                len <= MAX_DATAGRAM
+            );
+            assert_eq!(
+                conn.test_buffered_request(id),
+                Some((request.as_slice(), true))
+            );
+        }
+        assert_eq!(conn.send_queue, [0, 4, 8]);
+    }
 }

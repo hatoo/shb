@@ -191,7 +191,7 @@ fn reinitializing_receive_stream_discards_gaps_fin_and_credit() {
 #[test]
 fn direct_delivery_needs_no_reassembly_allocation() {
     let mut recv = RecvStream::new(8);
-    assert_eq!(recv.try_complete(b"direct", 8, |_| true), Ok(Some(true)));
+    assert_eq!(recv.push_direct(0, b"direct", true, 8, |_| true), Ok(6));
     assert!(recv.buffers.is_none());
     recv.reinitialize(8);
     assert_eq!(recv.push_direct(0, b"one", false, 8, |_| true), Ok(3));
@@ -199,7 +199,7 @@ fn direct_delivery_needs_no_reassembly_allocation() {
     assert!(recv.is_finished());
     assert!(recv.buffers.is_none());
     recv.reinitialize(8);
-    assert_eq!(recv.try_complete(b"buffer", 8, |_| false), Ok(Some(false)));
+    assert_eq!(recv.push_direct(0, b"buffer", true, 8, |_| false), Ok(6));
     assert!(recv.has_data());
     assert_eq!(
         recv.consume(|data| {
