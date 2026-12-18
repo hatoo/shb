@@ -3,7 +3,7 @@ use super::*;
 
 fn fixture(count: usize) -> (Connection, Vec<u64>) {
     let mut conn = client();
-    conn.stream_window = 64;
+    conn.pool.window = 64;
     conn.max_streams_bidi = count as u64 + 16;
     conn.max_data_local = 1 << 40;
     conn.max_data_window = 1 << 40;
@@ -141,7 +141,7 @@ fn credit_fin_and_reset_before_emission_discard_grants_after_budget_deferral() {
 #[test]
 fn credit_retirement_and_sparse_send_acks_do_not_poison_reused_buffers() {
     let (mut conn, _) = fixture(0);
-    conn.params.initial_max_stream_data_bidi_remote = 64;
+    conn.pool.limit = 64;
     for n in 0..16 {
         let (id, len) = conn.send_oneshot(b"abcdefgh").unwrap();
         assert_eq!(len, 8);
@@ -168,6 +168,6 @@ fn credit_retirement_and_sparse_send_acks_do_not_poison_reused_buffers() {
         conn.on_frame_lost(Space::Data, SentFrame::MaxStreamData { id, limit: 64 });
         assert!(flush(&mut conn, 1200).is_empty());
         assert!(conn.credit_pending.is_empty());
-        assert_eq!(conn.spare_streams.len(), 1, "cycle {n}");
+        assert_eq!(conn.pool.spares.len(), 1, "cycle {n}");
     }
 }

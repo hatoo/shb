@@ -436,7 +436,7 @@ fn ack_eviction_preserves_delayed_stream_bytes_and_new_packet_retransmissions() 
 #[test]
 fn unauthenticated_receive_limit_violation_cannot_close_the_connection() {
     let mut conn = receiver();
-    conn.stream_window = 8;
+    conn.pool.window = 8;
     let (id, _) = conn.send_oneshot(b"request").unwrap();
     let mut payload = Vec::new();
     frame::put_stream(&mut payload, id, 8, true, b"x");

@@ -172,10 +172,7 @@ pub struct Connection {
     prev_1rtt_remote: Option<Box<dyn rustls::quic::PacketKey>>,
     /// Which generation is in use: the bit the peer flips to update its keys
     key_phase: bool,
-    /// Reuse boxed send and receive buffers. The ring holds the per-ID flags
-    /// and the pool size is bounded in recycle_stream.
-    #[allow(clippy::vec_box)]
-    spare_streams: Vec<Box<StreamBuffers>>,
+    pool: StreamPool,
     /// Somewhere to put the ranges an incoming ACK covers, and the packets it
     /// acknowledged. Reused: one arrives for every batch of requests.
     ack_ranges: Vec<(u64, u64)>,
@@ -222,10 +219,6 @@ pub struct Connection {
     credit_pending: Vec<u64>,
     /// A MAX_DATA is owed, for the same two reasons
     max_data_owed: bool,
-    /// What a stream is promised to begin with, and how far ahead of what
-    /// has been read its limit is kept
-    stream_window: u64,
-
     params: Params,
     /// The max_idle_timeout shb advertised, which binds it as much as the
     /// peer's binds the peer
@@ -320,6 +313,53 @@ struct Close {
     app: bool,
 }
 
+/// Initial stream limits are fixed once the handshake completes.
+struct StreamPool {
+    #[allow(clippy::vec_box)]
+    spares: Vec<Box<StreamBuffers>>,
+    /// Initial receive credit and the window kept ahead of the reader.
+    window: u64,
+    /// Initial send credit for client-initiated bidirectional streams.
+    limit: u64,
+}
+
+impl StreamPool {
+    fn acquire(&mut self) -> Box<StreamBuffers> {
+        self.spares.pop().unwrap_or_else(|| {
+            Box::new(StreamBuffers {
+                send: SendStream::new(self.limit),
+                recv: RecvStream::new(self.window),
+            })
+        })
+    }
+
+    fn recycle(
+        &mut self,
+        mut buffers: Box<StreamBuffers>,
+        whole: WholeSend,
+        receive: ReceiveState,
+    ) {
+        // One pass of the loop retires everything that finished and then
+        // opens that many again, so the pool has to cover a whole pass to save
+        // anything. It cannot grow past the streams that were open at once,
+        // which is what bounds it: the cap is only there for a peer that
+        // allows an unreasonable number.
+        const SPARES: usize = 256;
+        if self.spares.len() < SPARES {
+            // Initial per-stream limits are fixed for this connection. Reset
+            // now so a pooled stream retains neither reassembly gaps nor large
+            // buffers while it waits to be reused.
+            if whole == WholeSend::General {
+                buffers.send.reinitialize(self.limit);
+            }
+            if receive.uses_recv_stream() {
+                buffers.recv.reinitialize(self.window);
+            }
+            self.spares.push(buffers);
+        }
+    }
+}
+
 struct StreamBuffers {
     send: SendStream,
     recv: RecvStream,
@@ -335,13 +375,33 @@ enum WholeSend {
     Acked(u16),
 }
 
+/// Keep the final size of a directly delivered response in the slot until
+/// retirement. Zero denotes a fresh stream. The two largest values mark
+/// streams managed by RecvStream, before and after notifying the worker.
+/// Empty or oversized frames always take that general path.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ReceiveState(u16);
+
+impl ReceiveState {
+    const FRESH: Self = Self(0);
+    const ACTIVE: Self = Self(u16::MAX);
+    const FINISHED: Self = Self(u16::MAX - 1);
+
+    fn finished(self) -> bool {
+        self != Self::FRESH && self != Self::ACTIVE
+    }
+
+    fn uses_recv_stream(self) -> bool {
+        self.0 >= Self::FINISHED.0
+    }
+}
+
 struct StreamPair {
-    buffers: Box<StreamBuffers>,
-    /// While a whole request lives here, buffers.send stays in its initial
-    /// state. Use send_mut before changing flow control or recovery state.
+    buffers: Option<Box<StreamBuffers>>,
+    /// A shared request and a directly delivered response can both finish
+    /// without acquiring buffers. Use send_mut and recv_mut for fallback.
     whole: WholeSend,
-    /// Reported to the worker already
-    finished: bool,
+    receive: ReceiveState,
     /// The worker is done with it; it stays only until the send side has
     /// settled, and nothing more is reported about it
     retired: bool,
@@ -350,38 +410,63 @@ struct StreamPair {
 }
 
 impl StreamPair {
+    fn new() -> Self {
+        Self {
+            buffers: None,
+            whole: WholeSend::General,
+            receive: ReceiveState::FRESH,
+            retired: false,
+            queued: false,
+        }
+    }
+
+    fn recv_mut(&mut self, pool: &mut StreamPool) -> &mut RecvStream {
+        let recv = &mut self.buffers.get_or_insert_with(|| pool.acquire()).recv;
+        if !self.receive.uses_recv_stream() {
+            if self.receive == ReceiveState::FRESH {
+                self.receive = ReceiveState::ACTIVE;
+            } else {
+                recv.restore_delivered(self.receive.0);
+                self.receive = ReceiveState::FINISHED;
+            }
+        }
+        recv
+    }
+
     /// Called on a fresh stream before it can receive MAX_STREAM_DATA.
-    fn queue_shared(&mut self, len: usize, limit: u64) -> usize {
+    fn queue_shared(&mut self, len: usize, pool: &mut StreamPool) -> usize {
+        let limit = pool.limit;
         if (1..=MAX_DATAGRAM).contains(&len) && len as u64 <= limit {
             self.whole = WholeSend::Ready(len as u16);
             return len;
         }
-        let accepted = self.buffers.send.share(len);
+        let send = self.send_mut(pool);
+        let accepted = send.share(len);
         if accepted == len {
-            self.buffers.send.finish();
+            send.finish();
         }
         accepted
     }
 
     /// Reconstruct the regular send state only for partial writes, loss,
     /// or other events that need byte ranges or a final size.
-    fn send_mut(&mut self) -> &mut SendStream {
+    fn send_mut(&mut self, pool: &mut StreamPool) -> &mut SendStream {
+        let send = &mut self.buffers.get_or_insert_with(|| pool.acquire()).send;
         if self.whole != WholeSend::General {
-            self.materialize_send();
+            Self::materialize_send(send, std::mem::replace(&mut self.whole, WholeSend::General));
         }
-        &mut self.buffers.send
+        send
     }
 
     #[cold]
-    fn materialize_send(&mut self) {
-        let state = std::mem::replace(&mut self.whole, WholeSend::General);
+    fn materialize_send(send: &mut SendStream, state: WholeSend) {
         let len = match state {
             WholeSend::Ready(len) | WholeSend::Sent(len) | WholeSend::Acked(len) => {
                 usize::from(len)
             }
             WholeSend::General => return,
         };
-        let send = &mut self.buffers.send;
+
         let accepted = send.share(len);
         debug_assert_eq!(accepted, len);
         send.finish();
@@ -393,7 +478,13 @@ impl StreamPair {
         }
     }
 
-    fn try_send_whole(&mut self, len: usize, room: usize, credit: u64) -> bool {
+    fn try_send_whole(
+        &mut self,
+        pool: &mut StreamPool,
+        len: usize,
+        room: usize,
+        credit: u64,
+    ) -> bool {
         if let WholeSend::Ready(size) = self.whole {
             if len != usize::from(size) || len > room || len as u64 > credit {
                 return false;
@@ -401,7 +492,7 @@ impl StreamPair {
             self.whole = WholeSend::Sent(size);
             return true;
         }
-        self.send_mut().try_send_whole(len, room, credit)
+        self.send_mut(pool).try_send_whole(len, room, credit)
     }
 }
 
@@ -452,7 +543,11 @@ impl Connection {
             next_1rtt: None,
             prev_1rtt_remote: None,
             key_phase: false,
-            spare_streams: Vec::new(),
+            pool: StreamPool {
+                spares: Vec::new(),
+                window: local_params.initial_max_stream_data,
+                limit: 0,
+            },
             ack_ranges: Vec::new(),
             acked: Vec::new(),
             spare_frames: Vec::new(),
@@ -466,7 +561,7 @@ impl Connection {
             reset_pending: Vec::new(),
             credit_pending: Vec::new(),
             max_data_owed: false,
-            stream_window: local_params.initial_max_stream_data,
+
             original_dcid: initial_dcid,
             retry_token: Vec::new(),
             retried: false,
@@ -1090,7 +1185,7 @@ impl Connection {
             }
             self.credit_pending.pop();
             // Retired since, or ended: nothing is owed any more
-            let window = self.stream_window;
+            let window = self.pool.window;
             let Some(recv) = self.recv_mut(id).filter(|r| !r.size_known()) else {
                 continue;
             };
@@ -1174,7 +1269,12 @@ impl Connection {
                 };
                 let credit = self.max_data_peer.saturating_sub(self.data_sent);
                 if id != first + 4 * consumed as u64
-                    || !pair.try_send_whole(request.len(), room(out).saturating_sub(16), credit)
+                    || !pair.try_send_whole(
+                        &mut self.pool,
+                        request.len(),
+                        room(out).saturating_sub(16),
+                        credit,
+                    )
                 {
                     break;
                 }
@@ -1206,13 +1306,12 @@ impl Connection {
                 continue;
             };
             let credit = self.max_data_peer.saturating_sub(self.data_sent);
-            if let Some((offset, data, fin)) =
-                pair.send_mut().next_send_with(avail - 16, credit, request)
-            {
+            let send = pair.send_mut(&mut self.pool);
+            if let Some((offset, data, fin)) = send.next_send_with(avail - 16, credit, request) {
                 let len = data.len();
                 frame::put_stream(out, id, offset, fin, data);
                 // What counts against the window is what is new
-                self.data_sent += pair.buffers.send.on_sent(offset, len, fin) as u64;
+                self.data_sent += send.on_sent(offset, len, fin) as u64;
                 frames.push(SentFrame::Stream {
                     id,
                     offset,
@@ -1222,12 +1321,12 @@ impl Connection {
                 ack_eliciting = true;
                 // next_send_with drains lost ranges before returning FIN.
                 if fin {
-                    debug_assert!(!pair.buffers.send.has_pending());
+                    debug_assert!(!send.has_pending());
                     pair.queued = false;
                     continue;
                 }
             }
-            pair.queued = pair.buffers.send.has_pending();
+            pair.queued = send.has_pending();
             if pair.queued {
                 self.send_queue.push_back(id);
             }
@@ -1730,6 +1829,7 @@ impl Connection {
         };
         self.params = Params::decode(raw)?;
         self.validate_server_params()?;
+        self.pool.limit = self.params.initial_max_stream_data_bidi_remote;
         self.max_data_peer = self.params.initial_max_data;
         self.max_streams_bidi = self.params.initial_max_streams_bidi;
         // The handshake connection ID's reset token travels in the
@@ -1917,10 +2017,13 @@ impl Connection {
                 pair.whole = WholeSend::Acked(len);
                 return pair.retired;
             }
-            acknowledge(pair.send_mut());
-            pair.retired && pair.buffers.send.is_settled()
-        }) {
-            self.recycle_stream(pair);
+            let retired = pair.retired;
+            let send = pair.send_mut(&mut self.pool);
+            acknowledge(send);
+            retired && send.is_settled()
+        }) && let Some(buffers) = pair.buffers
+        {
+            self.pool.recycle(buffers, pair.whole, pair.receive);
         }
     }
 
@@ -2175,7 +2278,7 @@ impl Connection {
     /// acknowledges or resends is indifferent to which it has.
     fn send_mut(&mut self, id: u64) -> Option<&mut SendStream> {
         if let Some(pair) = self.streams.get_mut(id) {
-            return Some(pair.send_mut());
+            return Some(pair.send_mut(&mut self.pool));
         }
         self.local_uni
             .iter_mut()
@@ -2215,29 +2318,7 @@ impl Connection {
         let id = client_stream_id(Dir::Bi, self.next_bidi);
         self.next_bidi += 1;
         self.unanswered += 1;
-        Some((
-            id,
-            Self::acquire_pair(
-                self.spare_streams.pop(),
-                self.params.initial_max_stream_data_bidi_remote,
-                self.stream_window,
-            ),
-        ))
-    }
-
-    fn acquire_pair(spare: Option<Box<StreamBuffers>>, limit: u64, window: u64) -> StreamPair {
-        StreamPair {
-            buffers: spare.unwrap_or_else(|| {
-                Box::new(StreamBuffers {
-                    send: SendStream::new(limit),
-                    recv: RecvStream::new(window),
-                })
-            }),
-            whole: WholeSend::General,
-            finished: false,
-            retired: false,
-            queued: false,
-        }
+        Some((id, StreamPair::new()))
     }
 
     /// Open a unidirectional stream for the HTTP/3 control and QPACK streams
@@ -2266,7 +2347,7 @@ impl Connection {
             .saturating_sub(self.next_bidi)
             .min(limit as u64) as usize;
         if count < 2
-            || data.len() as u64 > self.params.initial_max_stream_data_bidi_remote
+            || data.len() as u64 > self.pool.limit
             || !self
                 .request
                 .as_ref()
@@ -2278,18 +2359,32 @@ impl Connection {
         self.next_bidi += count as u64;
         self.unanswered += count as u64;
         self.needs_send = true;
-        let limit = self.params.initial_max_stream_data_bidi_remote;
-        self.streams.extend_streams(
-            first,
-            (0..count).map(|_| {
-                let mut pair =
-                    Self::acquire_pair(self.spare_streams.pop(), limit, self.stream_window);
-                let accepted = pair.queue_shared(data.len(), limit);
-                debug_assert_eq!(accepted, data.len());
-                pair.queued = true;
-                pair
-            }),
-        );
+        // The request and initial credit are identical for the whole batch.
+        // Construct ready slots directly, without staging a pair per iteration.
+        if (1..=MAX_DATAGRAM).contains(&data.len()) {
+            let len = data.len() as u16;
+            self.streams.extend_streams(
+                first,
+                (0..count).map(|_| StreamPair {
+                    buffers: None,
+                    whole: WholeSend::Ready(len),
+                    receive: ReceiveState::FRESH,
+                    retired: false,
+                    queued: true,
+                }),
+            );
+        } else {
+            self.streams.extend_streams(
+                first,
+                (0..count).map(|_| {
+                    let mut pair = StreamPair::new();
+                    let accepted = pair.queue_shared(data.len(), &mut self.pool);
+                    debug_assert_eq!(accepted, data.len());
+                    pair.queued = true;
+                    pair
+                }),
+            );
+        }
         self.send_queue
             .extend((0..count).map(|i| first + 4 * i as u64));
         Some((first, count))
@@ -2310,11 +2405,12 @@ impl Connection {
             .as_ref()
             .is_some_and(|r| std::ptr::eq(r.as_slice(), data))
         {
-            pair.queue_shared(data.len(), self.params.initial_max_stream_data_bidi_remote)
+            pair.queue_shared(data.len(), &mut self.pool)
         } else {
-            let accepted = pair.buffers.send.write(data);
+            let send = pair.send_mut(&mut self.pool);
+            let accepted = send.write(data);
             if accepted == data.len() {
-                pair.buffers.send.finish();
+                send.finish();
             }
             accepted
         };
@@ -2330,7 +2426,7 @@ impl Connection {
         let n = if let Some(request) = &self.request
             && let Some(pair) = self.streams.get_mut(id)
         {
-            pair.send_mut().resume(request, data)
+            pair.send_mut(&mut self.pool).resume(request, data)
         } else {
             self.send_mut(id).map_or(0, |send| send.write(data))
         };
@@ -2349,7 +2445,7 @@ impl Connection {
     /// The receive half of a stream, wherever it lives
     fn recv_mut(&mut self, id: u64) -> Option<&mut RecvStream> {
         if let Some(pair) = self.streams.get_mut(id) {
-            return Some(&mut pair.buffers.recv);
+            return Some(pair.recv_mut(&mut self.pool));
         }
         self.peer_uni
             .iter_mut()
@@ -2370,7 +2466,7 @@ impl Connection {
     /// Reading is what frees credit, so this is where a stream nearing its
     /// limit is noted for a MAX_STREAM_DATA
     pub fn consume(&mut self, id: u64, f: impl FnOnce(&[u8]) -> Result<()>) -> Result<usize> {
-        let window = self.stream_window;
+        let window = self.pool.window;
         let Some(recv) = self.recv_mut(id) else {
             return Ok(0);
         };
@@ -2418,9 +2514,9 @@ impl Connection {
     fn retire_inner<const FINISHED: bool>(&mut self, id: u64, cancel: u64) {
         if let Some(pair) = self.streams.take_if(id, |pair| {
             if FINISHED {
-                debug_assert!(pair.finished);
-            } else if !pair.finished {
-                pair.finished = true;
+                debug_assert!(pair.receive.finished());
+            } else if !pair.receive.finished() {
+                pair.receive = ReceiveState::FINISHED;
                 self.unanswered -= 1;
             }
             match pair.whole {
@@ -2429,43 +2525,22 @@ impl Connection {
                     pair.retired = true;
                     return false;
                 }
-                WholeSend::Ready(_) => pair.materialize_send(),
-                WholeSend::General => {}
+                WholeSend::Ready(_) | WholeSend::General => {}
             }
-            if pair.buffers.send.is_settled() {
+            let send = pair.send_mut(&mut self.pool);
+            if send.is_settled() {
                 return true;
             }
-            pair.retired = true;
-            if !pair.buffers.send.is_reset() && !pair.buffers.send.fully_sent() {
-                let final_size = pair.buffers.send.reset();
+            if !send.is_reset() && !send.fully_sent() {
+                let final_size = send.reset();
                 self.reset_pending.push((id, cancel, final_size));
                 self.needs_send = true;
             }
+            pair.retired = true;
             false
-        }) {
-            self.recycle_stream(pair);
-        }
-    }
-
-    fn recycle_stream(&mut self, pair: StreamPair) {
-        // One pass of the loop retires everything that finished and then
-        // opens that many again, so the pool has to cover a whole pass to save
-        // anything. It cannot grow past the streams that were open at once,
-        // which is what bounds it: the cap is only there for a peer that
-        // allows an unreasonable number.
-        const SPARES: usize = 256;
-        if self.spare_streams.len() < SPARES {
-            // Initial per-stream limits are fixed for this connection. Reset
-            // now so a pooled stream retains neither reassembly gaps nor large
-            // buffers while it waits to be reused.
-            let mut buffers = pair.buffers;
-            if pair.whole == WholeSend::General {
-                buffers
-                    .send
-                    .reinitialize(self.params.initial_max_stream_data_bidi_remote);
-            }
-            buffers.recv.reinitialize(self.stream_window);
-            self.spare_streams.push(buffers);
+        }) && let Some(buffers) = pair.buffers
+        {
+            self.pool.recycle(buffers, pair.whole, pair.receive);
         }
     }
 
@@ -2503,13 +2578,19 @@ impl Connection {
             // readable event to upgrade and consumes its full length in credit.
             if fin
                 && offset == 0
-                && !pair.finished
-                && let Some(delivered) = pair
-                    .buffers
-                    .recv
-                    .try_complete(data, credit, |bytes| deliver(id, bytes))?
+                && pair.receive == ReceiveState::FRESH
+                && (1..ReceiveState::FINISHED.0 as usize).contains(&data.len())
             {
-                pair.finished = true;
+                if data.len() as u64 > self.pool.window || data.len() as u64 > credit {
+                    return Err(RecvError::FlowControl.into());
+                }
+                let delivered = deliver(id, data);
+                if delivered {
+                    pair.receive = ReceiveState(data.len() as u16);
+                } else {
+                    pair.recv_mut(&mut self.pool).push(0, data, true)?;
+                    pair.receive = ReceiveState::FINISHED;
+                }
                 self.unanswered -= 1;
                 self.data_received += data.len() as u64;
                 // A later event can fail the connection. Never move a FIN
@@ -2524,17 +2605,15 @@ impl Connection {
                 return Ok(());
             }
             let mut delivered = false;
-            let new = pair
-                .buffers
-                .recv
-                .push_direct(offset, data, fin, credit, |bytes| {
-                    delivered = deliver(id, bytes);
-                    delivered
-                })?;
-            let readable = delivered || pair.buffers.recv.has_data();
-            let done = pair.buffers.recv.is_finished() && !pair.finished;
+            let recv = pair.recv_mut(&mut self.pool);
+            let new = recv.push_direct(offset, data, fin, credit, |bytes| {
+                delivered = deliver(id, bytes);
+                delivered
+            })?;
+            let readable = delivered || recv.has_data();
+            let done = recv.is_finished() && !pair.receive.finished();
             if done {
-                pair.finished = true;
+                pair.receive = ReceiveState::FINISHED;
                 self.unanswered -= 1;
             }
             if readable && done {
@@ -2582,7 +2661,7 @@ impl Connection {
                     (pos, new)
                 }
                 None => {
-                    let mut recv = RecvStream::new(self.stream_window);
+                    let mut recv = RecvStream::new(self.pool.window);
                     let new = recv.push_with_credit(offset, data, fin, credit)?;
                     self.peer_uni.push(PeerUni {
                         id,
@@ -2616,9 +2695,9 @@ impl Connection {
     fn on_reset(&mut self, id: u64, error: u64, final_size: u64) -> Result<()> {
         let credit = self.max_data_local - self.data_received;
         if let Some(pair) = self.streams.get_mut(id) {
-            self.data_received += pair.buffers.recv.reset(final_size, credit)?;
-            if !pair.finished {
-                pair.finished = true;
+            self.data_received += pair.recv_mut(&mut self.pool).reset(final_size, credit)?;
+            if !pair.receive.finished() {
+                pair.receive = ReceiveState::FINISHED;
                 self.unanswered -= 1;
                 self.events.push_back(Event::Finished {
                     id,
@@ -2637,7 +2716,7 @@ impl Connection {
                 pos
             } else {
                 // RESET_STREAM can be the first frame received on a peer stream.
-                let mut recv = RecvStream::new(self.stream_window);
+                let mut recv = RecvStream::new(self.pool.window);
                 let new = recv.reset(final_size, credit)?;
                 self.peer_uni.push(PeerUni {
                     id,
@@ -2834,7 +2913,7 @@ impl Connection {
 
     pub(crate) fn test_send_limits(&mut self, streams: u64, window: u64) {
         self.max_streams_bidi = streams;
-        self.params.initial_max_stream_data_bidi_remote = window;
+        self.pool.limit = window;
     }
 
     pub(crate) fn test_h3_connected(&mut self, uni_window: u64) {
@@ -2885,6 +2964,7 @@ impl Connection {
             WholeSend::General => {}
         }
         pair.buffers
+            .as_ref()?
             .send
             .next_send_with(
                 usize::MAX,
@@ -2936,7 +3016,7 @@ mod tests {
         let request = Arc::new(vec![42; 2048]);
         let mut conn = client().with_request(Some(request.clone()));
         conn.max_streams_bidi = 4;
-        conn.params.initial_max_stream_data_bidi_remote = 4096;
+        conn.pool.limit = 4096;
         for _ in 0..2 {
             let (id, n) = conn.send_oneshot(&request).unwrap();
             assert_eq!(n, request.len());
@@ -2949,7 +3029,7 @@ mod tests {
             conn.test_buffered_request(id),
             Some((other.as_slice(), true))
         );
-        conn.params.initial_max_stream_data_bidi_remote = 17;
+        conn.pool.limit = 17;
         let (id, n) = conn.send_oneshot(&request).unwrap();
         assert_eq!(n, 17);
         assert_eq!(
@@ -2987,7 +3067,7 @@ mod tests {
             2
         } else {
             conn.max_streams_bidi = 1;
-            conn.params.initial_max_stream_data_bidi_remote = 100;
+            conn.pool.limit = 100;
             let (id, n) = conn.send_oneshot(b"abcdefNEW").unwrap();
             assert_eq!(n, 9);
             id
@@ -3147,7 +3227,7 @@ mod tests {
     fn a_credit_blocked_stream_does_not_hide_a_later_retransmission() {
         let mut conn = client();
         conn.max_streams_bidi = 2;
-        conn.params.initial_max_stream_data_bidi_remote = 100;
+        conn.pool.limit = 100;
         conn.max_data_peer = 6;
         let (lost, _) = conn.send_oneshot(b"abcdef").unwrap();
         let mut out = Vec::new();
@@ -3910,7 +3990,7 @@ mod tests {
         let mut conn = client();
         let now = Instant::now();
         conn.max_streams_bidi = 1;
-        conn.params.initial_max_stream_data_bidi_remote = 1000;
+        conn.pool.limit = 1000;
         conn.max_data_peer = 1000;
         let (id, n) = conn.send_oneshot(&[b'r'; 40]).unwrap();
         assert_eq!(n, 40);
@@ -4184,7 +4264,7 @@ mod tests {
     fn stream_credit_is_raised_at_half_the_window_and_sent_again_if_lost() {
         let mut conn = client();
         conn.max_streams_bidi = 1;
-        conn.params.initial_max_stream_data_bidi_remote = 1000;
+        conn.pool.limit = 1000;
         conn.max_data_peer = 1000;
         let window = 1 << 20;
         let (id, _) = conn.send_oneshot(b"request").unwrap();
@@ -4280,7 +4360,7 @@ mod tests {
     fn a_stream_retired_before_its_body_was_sent_is_cancelled_and_kept_until_acked() {
         let mut conn = client();
         conn.max_streams_bidi = 1;
-        conn.params.initial_max_stream_data_bidi_remote = 1 << 20;
+        conn.pool.limit = 1 << 20;
         conn.max_data_peer = 1 << 20;
         let body = vec![b'x'; 4000];
         let (id, n) = conn.send_oneshot(&body).unwrap();
@@ -4330,7 +4410,7 @@ mod tests {
     fn a_stream_retired_after_its_request_was_sent_stays_until_acknowledged() {
         let mut conn = client();
         conn.max_streams_bidi = 1;
-        conn.params.initial_max_stream_data_bidi_remote = 1 << 20;
+        conn.pool.limit = 1 << 20;
         conn.max_data_peer = 1 << 20;
         let (id, _) = conn.send_oneshot(b"request").unwrap();
         conn.send_mut(id).unwrap().on_sent(0, 7, true);
@@ -4394,7 +4474,7 @@ mod tests {
     fn sparse_packet_acks_release_retired_streams_and_reuse_their_buffers() {
         let mut conn = client();
         conn.max_streams_bidi = 256;
-        conn.params.initial_max_stream_data_bidi_remote = 8192;
+        conn.pool.limit = 8192;
         let body: Vec<_> = (0..8192).map(|i| (i ^ (i >> 8)) as u8).collect();
         let now = Instant::now();
         let ack_at = now + Duration::from_millis(10);
@@ -4402,7 +4482,8 @@ mod tests {
         for n in 0..256 {
             let (id, written) = conn.send_oneshot(&body).unwrap();
             assert_eq!(written, body.len());
-            let pointer = std::ptr::from_mut(conn.stream_mut(id).unwrap().buffers.as_mut());
+            let pointer =
+                std::ptr::from_mut(conn.stream_mut(id).unwrap().buffers.as_deref_mut().unwrap());
             if let Some(previous) = allocation {
                 assert_eq!(pointer, previous, "the stream allocation is reused");
                 // A late ACK for the old stream must not settle its replacement.
@@ -4451,7 +4532,7 @@ mod tests {
                 conn.streams.is_empty(),
                 "all request bytes and FIN were acknowledged"
             );
-            assert_eq!(conn.spare_streams.len(), 1, "the same buffers are reused");
+            assert_eq!(conn.pool.spares.len(), 1, "the same buffers are reused");
             assert!(conn.reset_pending.is_empty());
             conn.send_queue.clear();
             while conn.poll_event().is_some() {}
@@ -4463,7 +4544,7 @@ mod tests {
     fn sparse_stream_acks_release_slots_behind_an_unacknowledged_stream() {
         let mut conn = client();
         conn.max_streams_bidi = 65;
-        conn.params.initial_max_stream_data_bidi_remote = 8;
+        conn.pool.limit = 8;
         for n in 0..65 {
             let (id, _) = conn.send_oneshot(b"request!").unwrap();
             conn.send_mut(id).unwrap().on_sent(0, 8, true);
@@ -4483,7 +4564,7 @@ mod tests {
             assert_eq!(conn.streams.iter().count(), 1);
             assert_eq!(conn.streams.base_stream(), 0);
         }
-        assert_eq!(conn.spare_streams.len(), 1);
+        assert_eq!(conn.pool.spares.len(), 1);
         conn.on_frame_acked(SentFrame::Stream {
             id: 0,
             offset: 0,
@@ -4492,7 +4573,7 @@ mod tests {
         });
         assert!(conn.streams.is_empty());
         assert_eq!(conn.streams.base_stream(), 65);
-        assert_eq!(conn.spare_streams.len(), 2);
+        assert_eq!(conn.pool.spares.len(), 2);
         assert_eq!(conn.unanswered, 0);
     }
 
@@ -4601,7 +4682,7 @@ mod tests {
         conn.connected = true;
         conn.params.max_idle_timeout_ms = 3_000;
         conn.max_streams_bidi = 1;
-        conn.params.initial_max_stream_data_bidi_remote = 1000;
+        conn.pool.limit = 1000;
         conn.max_data_peer = 1000;
         let now = Instant::now();
         conn.note_received(now);

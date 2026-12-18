@@ -3,7 +3,7 @@ use super::*;
 
 fn fixture(stream_window: u64, connection_window: u64) -> (Connection, u64) {
     let mut conn = client();
-    conn.stream_window = stream_window;
+    conn.pool.window = stream_window;
     conn.max_data_local = connection_window;
     conn.max_data_window = connection_window;
     conn.max_streams_bidi = 16;
