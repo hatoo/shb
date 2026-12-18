@@ -431,50 +431,72 @@ fn consecutive_requests_match_individual_stream_frames_across_width_changes() {
             conn.fill_data_payload(&mut out, 1200, 3, &mut frames, false)
                 .unwrap();
             for i in 0..4 {
-                let id = first + 4 * i;
-                frame::put_stream(&mut expected, id, 0, true, &request);
-                assert_eq!(
-                    frames[i as usize],
-                    SentFrame::Stream {
-                        id,
-                        offset: 0,
-                        len,
-                        fin: true
-                    }
-                );
+                frame::put_stream(&mut expected, first + 4 * i, 0, true, &request);
             }
             assert_eq!(out, expected);
             assert!(conn.send_queue.is_empty());
             assert_eq!(conn.data_sent, conn.max_data_peer);
 
-            // Losing one of the batched frames requeues only that stream,
-            // even after all connection credit has been consumed.
-            conn.on_frame_lost(Space::Data, frames[1]);
-            // Recovery sends the lost range and then a separate FIN.
-            let id = first + 4;
-            for (offset, fin, data) in [(0, false, request.as_slice()), (len as u64, true, &[][..])]
-            {
-                frames.clear();
-                out.clear();
-                expected.clear();
-                conn.fill_data_payload(&mut out, 1200, 0, &mut frames, false)
-                    .unwrap();
-                frame::put_stream(&mut expected, id, offset, fin, data);
-                assert_eq!(out, expected);
-                assert_eq!(
-                    frames,
-                    [SentFrame::Stream {
-                        id,
-                        offset,
-                        len: data.len(),
-                        fin
-                    }]
-                );
+            // ACK all records, including any tail outside the four-byte ID range.
+            for f in frames {
+                conn.on_frame_acked(f);
             }
-            assert!(conn.send_queue.is_empty());
-            assert_eq!(conn.data_sent, conn.max_data_peer);
+            for i in 0..4 {
+                let pair = conn.streams.get_mut(first + 4 * i).unwrap();
+                assert!(pair.send_mut(&mut conn.pool).is_settled());
+            }
         }
     }
+}
+
+#[test]
+fn lost_batch_requeues_each_request_without_spending_credit_again() {
+    let first = 0x4000;
+    let len = 4;
+    let request = Arc::new(SharedRequest::new(vec![0xaa; len]));
+    let mut conn = client().with_request(Some(request.clone()));
+    conn.next_bidi = first / 4;
+    conn.test_send_limits(conn.next_bidi + 4, len as u64);
+    conn.max_data_peer = (4 * len) as u64;
+    assert_eq!(conn.send_batch(&request, 4), Some((first, 4)));
+    let mut out = Vec::new();
+    let mut frames = Vec::new();
+    conn.fill_data_payload(&mut out, 1200, 0, &mut frames, false)
+        .unwrap();
+    assert_eq!(
+        frames,
+        [SentFrame::StreamBatch {
+            first,
+            count: 4,
+            len
+        }]
+    );
+    conn.on_frame_lost(Space::Data, frames[0]);
+    assert_eq!(conn.send_queue, [first, first + 4, first + 8, first + 12]);
+    // Recovery sends the lost ranges first, followed by separate FINs.
+    for (offset, fin, data) in [(0, false, request.as_slice()), (len as u64, true, &[][..])] {
+        out.clear();
+        frames.clear();
+        conn.fill_data_payload(&mut out, 1200, 0, &mut frames, false)
+            .unwrap();
+        let mut expected = Vec::new();
+        for i in 0..4 {
+            let id = first + 4 * i;
+            frame::put_stream(&mut expected, id, offset, fin, data);
+            assert_eq!(
+                frames[i as usize],
+                SentFrame::Stream {
+                    id,
+                    offset,
+                    len: data.len(),
+                    fin
+                }
+            );
+        }
+        assert_eq!(out, expected);
+    }
+    assert!(conn.send_queue.is_empty());
+    assert_eq!(conn.data_sent, conn.max_data_peer);
 }
 
 #[test]
@@ -498,7 +520,22 @@ fn short_stream_batch_respects_packet_room_credit_and_queue_order() {
         frame::put_stream(&mut expected, 16396, 0, false, b"te");
         assert_eq!(out, expected);
         assert_eq!(conn.data_sent, 10);
-        assert_eq!(frames.len(), 3);
+        assert_eq!(
+            frames,
+            [
+                SentFrame::StreamBatch {
+                    first: 16384,
+                    count: 2,
+                    len: 4
+                },
+                SentFrame::Stream {
+                    id: 16396,
+                    offset: 0,
+                    len: 2,
+                    fin: false
+                },
+            ]
+        );
         // The last stream gets a turn only if the packet has room left.
         if budget == 38 {
             assert_eq!(conn.send_queue, [16392, 16396]);
