@@ -88,26 +88,17 @@ fn single_data_len(tail: &[u8]) -> Option<u64> {
     (len == (rest.len() - width) as u64).then_some(len)
 }
 
-/// Reader for one response stream
-///
-/// Frames may be split across QUIC reads, so whatever is left of a partial
-/// frame is carried over. Response bodies are skipped by length; only the
-/// HEADERS field section is looked at.
+/// Direct responses keep only the result needed at FIN. If more frames
+/// arrive, resume parsing with the status and body length already seen.
 #[derive(Default)]
 pub struct ResponseReader {
-    /// A partial frame header or field section carried over
-    pending: Vec<u8>,
-    /// Bytes still to skip from the frame being read
-    skip: u64,
-    /// Status from the final response HEADERS (0 = not seen yet)
+    streaming: Option<Box<FrameReader>>,
     decoded_status: u16,
-    // Direct parsing can run ahead of a fatal error on a control stream.
-    // Publish the final status only when its readable event is processed.
+    // Only publish the status once earlier events have been processed.
     status: u16,
-    /// Sum of declared DATA lengths; `skip == 0` proves they all arrived.
-    body: u64,
+    body: u16,
     no_body: bool,
-    trailers: bool,
+    complete: bool,
 }
 
 impl ResponseReader {
@@ -118,54 +109,106 @@ impl ResponseReader {
         }
     }
 
+    pub fn complete(&self) -> bool {
+        self.complete
+    }
+    pub fn final_status(&self) -> u16 {
+        self.decoded_status
+    }
+    pub fn status(&self) -> u16 {
+        self.status
+    }
+    pub fn on_readable(&mut self) {
+        self.status = self.decoded_status;
+    }
+
+    pub fn try_direct(&mut self, data: &[u8]) -> bool {
+        if self.streaming.is_none()
+            && self.decoded_status == 0
+            && let [kind, len @ 0..=63, rest @ ..] = data
+            && u64::from(*kind) == FRAME_HEADERS
+            && let Some((section, tail)) = rest.split_at_checked(*len as usize)
+            && let Some(body) = single_data_len(tail)
+            && let Ok(body) = u16::try_from(body)
+            && let Ok(Some(status @ 200..=599)) = qpack::decode_status(section)
+        {
+            self.decoded_status = status;
+            self.no_body |= matches!(status, 204 | 304);
+            self.body = body;
+            self.complete = !self.no_body || body == 0;
+            return true;
+        }
+        self.parse(data, true).unwrap_or(false)
+    }
+
+    pub fn feed(&mut self, data: &[u8]) -> Result<()> {
+        self.parse(data, false)?;
+        self.on_readable();
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn parse(&mut self, data: &[u8], direct: bool) -> Result<bool> {
+        let reader = self.streaming.get_or_insert_with(|| {
+            Box::new(FrameReader {
+                decoded_status: self.decoded_status,
+                no_body: self.no_body,
+                body: u64::from(self.body),
+                ..FrameReader::default()
+            })
+        });
+        if direct {
+            if !reader.try_direct(data) {
+                return Ok(false);
+            }
+        } else {
+            reader.feed(data)?;
+        }
+        self.decoded_status = reader.decoded_status;
+        self.complete = reader.complete();
+        Ok(true)
+    }
+}
+
+/// Reader for one response stream
+///
+/// Frames may be split across QUIC reads, so whatever is left of a partial
+/// frame is carried over. Response bodies are skipped by length; only the
+/// HEADERS field section is looked at.
+#[derive(Default)]
+struct FrameReader {
+    /// A partial frame header or field section carried over
+    pending: Vec<u8>,
+    /// Bytes still to skip from the frame being read
+    skip: u64,
+    /// Status from the final response HEADERS (0 = not seen yet)
+    decoded_status: u16,
+    /// Sum of declared DATA lengths; `skip == 0` proves they all arrived.
+    body: u64,
+    no_body: bool,
+    trailers: bool,
+}
+
+impl FrameReader {
     /// Called only after QUIC FIN and after consuming all readable bytes.
     /// Completion follows QUIC FIN and frame boundaries, not Content-Length.
-    pub fn complete(&self) -> bool {
+    fn complete(&self) -> bool {
         (200..600).contains(&self.decoded_status)
             && self.skip == 0
             && self.pending.is_empty()
             && (!self.no_body || self.body == 0)
     }
 
-    /// Direct delivery can reach FIN without a separate readable event.
-    pub fn final_status(&self) -> u16 {
-        self.decoded_status
-    }
-
-    pub fn status(&self) -> u16 {
-        self.status
-    }
-
-    pub fn on_readable(&mut self) {
-        self.status = self.decoded_status;
-    }
-
     /// Parse directly from a decrypted STREAM frame. Commit only if the
     /// entire slice was consumed. Partial headers and errors go through
     /// the usual buffered path, in event order.
-    pub fn try_direct(&mut self, data: &[u8]) -> bool {
+    fn try_direct(&mut self, data: &[u8]) -> bool {
         if self.skip >= data.len() as u64 {
             self.skip -= data.len() as u64;
             return true;
         }
         if !self.pending.is_empty() {
             return false;
-        }
-        // A complete HEADERS frame, optionally followed by one DATA frame,
-        // can be committed without copying the reader. Let run handle any
-        // other layout, including informational responses and trailers.
-        if self.decoded_status == 0
-            && self.skip == 0
-            && let [kind, len @ 0..=63, rest @ ..] = data
-            && u64::from(*kind) == FRAME_HEADERS
-            && let Some((section, tail)) = rest.split_at_checked(*len as usize)
-            && let Some(body) = single_data_len(tail)
-            && let Ok(Some(status @ 200..=599)) = qpack::decode_status(section)
-        {
-            self.decoded_status = status;
-            self.no_body |= matches!(status, 204 | 304);
-            self.body = body;
-            return true;
         }
         let mut next = Self {
             pending: Vec::new(),
@@ -179,7 +222,7 @@ impl ResponseReader {
     }
 
     /// Consume stream data
-    pub fn feed(&mut self, mut data: &[u8]) -> Result<()> {
+    fn feed(&mut self, mut data: &[u8]) -> Result<()> {
         if !self.pending.is_empty() {
             let mut buf = std::mem::take(&mut self.pending);
             loop {
@@ -210,7 +253,6 @@ impl ResponseReader {
             self.pending = buf;
         }
         let used = self.run(data)?;
-        self.on_readable();
         self.pending.extend_from_slice(&data[used..]);
         Ok(())
     }
@@ -439,14 +481,26 @@ mod tests {
             }
             r.on_readable();
             assert!(r.complete(), "split {split}");
-            assert_eq!((r.status(), r.body), (200, 4));
+            assert_eq!(
+                (
+                    r.status(),
+                    r.streaming.as_ref().map_or(u64::from(r.body), |p| p.body)
+                ),
+                (200, 4)
+            );
         }
         let mut r = ResponseReader::default();
         let mut invalid = bytes;
         invalid.extend(frame(4, b""));
         assert!(!r.try_direct(&invalid));
         r.on_readable();
-        assert_eq!((r.status(), r.body), (0, 0));
+        assert_eq!(
+            (
+                r.status(),
+                r.streaming.as_ref().map_or(u64::from(r.body), |p| p.body)
+            ),
+            (0, 0)
+        );
         assert!(r.feed(&invalid).is_err());
     }
 
@@ -466,10 +520,44 @@ mod tests {
                     direct.on_readable();
                     assert_eq!(direct.status(), buffered.status());
                     assert_eq!(direct.complete(), buffered.complete());
-                    assert_eq!(direct.body, buffered.body);
+                    assert!(direct.streaming.is_none());
+                    assert_eq!(
+                        u64::from(direct.body),
+                        buffered.streaming.as_ref().unwrap().body
+                    );
                 }
             }
         }
+    }
+
+    #[test]
+    fn direct_response_can_continue_with_a_split_frame_before_fin() {
+        let mut reader = ResponseReader::default();
+        assert!(reader.try_direct(&response(25, None, b"abc")));
+        assert!(reader.streaming.is_none());
+        assert!(reader.complete());
+        assert_eq!(reader.status(), 0);
+        let data = frame(FRAME_DATA, b"xyz");
+        assert!(reader.try_direct(&data[..3]));
+        assert!(!reader.complete());
+        assert_eq!(reader.status(), 0);
+        reader.on_readable();
+        assert_eq!(reader.status(), 200);
+        assert!(reader.try_direct(&data[3..]));
+        assert!(reader.complete());
+        assert_eq!(reader.streaming.as_ref().unwrap().body, 6);
+        assert!(!reader.try_direct(&frame(4, b"")));
+        assert_eq!(reader.status(), 200);
+    }
+
+    #[test]
+    fn direct_head_response_still_rejects_a_later_body() {
+        let mut reader = ResponseReader::new(true);
+        assert!(reader.try_direct(&response(25, None, b"")));
+        assert!(reader.complete());
+        reader.feed(&frame(FRAME_DATA, b"x")).unwrap();
+        assert_eq!(reader.status(), 200);
+        assert!(!reader.complete());
     }
 
     fn check_splits(bytes: &[u8], head: bool, expected: bool) {
@@ -625,15 +713,15 @@ mod tests {
         for byte in header {
             reader.feed(&[byte]).unwrap();
         }
-        assert!(reader.pending.is_empty());
+        assert!(reader.streaming.as_ref().unwrap().pending.is_empty());
         assert!(!reader.complete());
         for _ in 0..63 {
             reader.feed(&[0xff; 1024]).unwrap();
-            assert!(reader.pending.is_empty());
+            assert!(reader.streaming.as_ref().unwrap().pending.is_empty());
             assert!(!reader.complete());
         }
         reader.feed(&[0xff; 1024]).unwrap();
-        assert!(reader.pending.is_empty());
+        assert!(reader.streaming.as_ref().unwrap().pending.is_empty());
         assert!(reader.complete());
     }
 
@@ -652,13 +740,13 @@ mod tests {
         bytes.extend(varint((1 << 20) + 1));
         let mut reader = ResponseReader::default();
         assert!(reader.feed(&bytes).is_err());
-        assert!(reader.pending.is_empty());
+        assert!(reader.streaming.as_ref().unwrap().pending.is_empty());
         for kind in [2, 3, 4, 5, 6, 7, 8, 9, 13] {
             let mut bytes = response(25, None, b"");
             bytes.extend(frame(kind, b""));
             check_splits(&bytes, false, false);
         }
-        let mut reader = ResponseReader {
+        let mut reader = FrameReader {
             body: u64::MAX,
             decoded_status: 200,
             ..Default::default()
@@ -713,7 +801,7 @@ mod tests {
             r.feed(&stream[..split]).unwrap();
             r.feed(&stream[split..]).unwrap();
             assert!(r.complete());
-            assert!(r.pending.capacity() < 1024);
+            assert!(r.streaming.as_ref().unwrap().pending.capacity() < 1024);
         }
     }
 
@@ -815,7 +903,7 @@ mod tests {
             );
             r.feed(&stream[split..]).unwrap();
             assert_eq!(r.status(), 503, "split {split}");
-            assert!(r.pending.is_empty());
+            assert!(r.streaming.as_ref().unwrap().pending.is_empty());
         }
         let mut r = ResponseReader::default();
         for (pos, byte) in stream.iter().enumerate() {

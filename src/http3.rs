@@ -230,8 +230,8 @@ impl GiveBacks {
     }
 }
 
-// Keep each request in a single 64-byte cache line on 64-bit targets.
-#[cfg_attr(target_pointer_width = "64", repr(align(64)))]
+// Keep two requests per 64-byte cache line on 64-bit targets.
+#[cfg_attr(target_pointer_width = "64", repr(align(32)))]
 struct InFlight {
     start: Instant,
     /// Response frame reader for this stream
