@@ -793,6 +793,7 @@ fn pump_transmits(
                 split: oversize,
             });
         }
+        quic.finish_receive_batch();
     }
     if !conn.sending {
         push_front_send(submitter, sq, conn_idx, conn)?;

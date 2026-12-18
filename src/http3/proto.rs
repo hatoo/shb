@@ -84,6 +84,9 @@ fn single_data_len(tail: &[u8]) -> Option<u64> {
     if u64::from(kind) != FRAME_DATA {
         return None;
     }
+    if let [len @ 0..=63, body @ ..] = rest {
+        return (body.len() == usize::from(*len)).then_some(u64::from(*len));
+    }
     let (len, width) = get_varint(rest)?;
     (len == (rest.len() - width) as u64).then_some(len)
 }
@@ -502,6 +505,19 @@ mod tests {
             (0, 0)
         );
         assert!(r.feed(&invalid).is_err());
+    }
+
+    #[test]
+    fn direct_data_requires_an_exact_length_at_the_varint_boundary() {
+        for len in [0, 1, 63, 64] {
+            let mut data = frame(FRAME_DATA, &vec![0; len]);
+            assert_eq!(single_data_len(&data), Some(len as u64));
+            assert_eq!(single_data_len(&data[..data.len() - 1]), None);
+            data.push(0);
+            assert_eq!(single_data_len(&data), None);
+        }
+        // The peer can encode a short length using a wider varint.
+        assert_eq!(single_data_len(&[0, 0x40, 1, 42]), Some(1));
     }
 
     #[test]

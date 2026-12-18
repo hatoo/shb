@@ -294,6 +294,8 @@ pub struct Connection {
     /// acknowledgement that says nothing about the packets waited on
     pto_space: Space,
     idle_deadline: Option<Instant>,
+    /// Last authenticated receive awaiting the end of the worker batch.
+    pending_idle: Option<Instant>,
     /// Direct FINs preceding every other event, in wire order.
     completions: Vec<u64>,
     events: VecDeque<Event>,
@@ -663,6 +665,7 @@ impl Connection {
             pto_probes: 0,
             pto_space: Space::Initial,
             idle_deadline: None,
+            pending_idle: None,
             completions: Vec::new(),
             events: VecDeque::new(),
             pending_peer_closure: false,
@@ -1435,12 +1438,15 @@ impl Connection {
     /// Take one datagram, which may hold several coalesced packets
     #[allow(dead_code)] // Used by the standalone QUIC timer peer.
     pub fn handle_datagram(&mut self, now: Instant, datagram: &mut [u8]) -> Result<()> {
-        self.handle_datagram_with(now, datagram, &mut |_, _| false)
+        self.handle_datagram_with(now, datagram, &mut |_, _| false)?;
+        self.finish_receive_batch();
+        Ok(())
     }
 
     /// Offer contiguous response bytes to the application before buffering.
     /// Returning true consumes the full slice. Readable events still drive
     /// flow control, tracing and request completion in their original order.
+    /// Call [`Self::finish_receive_batch`] after sending and before polling timers.
     pub fn handle_datagram_with(
         &mut self,
         now: Instant,
@@ -2270,10 +2276,21 @@ impl Connection {
         self.next_keepalive = timeout.map(|t| now + t / 2);
     }
 
-    /// A packet from the peer was processed, which restarts the idle timer
+    /// A batch shares a receive timestamp. Only the final RTT estimate
+    /// matters, and the first ack-eliciting send may already have superseded it.
+    pub fn finish_receive_batch(&mut self) {
+        if let Some(now) = self.pending_idle.take() {
+            self.arm_idle(now);
+        }
+    }
+
     fn note_received(&mut self, now: Instant) {
         self.sent_since_recv = false;
-        self.arm_idle(now);
+        if self.connected {
+            self.pending_idle = Some(now);
+        } else {
+            self.arm_idle(now);
+        }
     }
 
     /// An ack-eliciting packet went out. RFC 9000 Section 10.1 restarts
@@ -2287,6 +2304,7 @@ impl Connection {
         }
         self.sent_since_recv = true;
         if self.connected {
+            self.pending_idle = None;
             self.arm_idle(now);
         }
     }
@@ -4339,6 +4357,7 @@ mod tests {
         conn.connected = true;
         let now = Instant::now();
         conn.note_received(now);
+        conn.finish_receive_batch();
         let idle = Duration::from_secs(5);
         assert_eq!(conn.idle_deadline, Some(now + idle));
 
@@ -4350,6 +4369,7 @@ mod tests {
 
         let received = later + Duration::from_secs(2);
         conn.note_received(received);
+        conn.finish_receive_batch();
         assert_eq!(conn.idle_deadline, Some(received + idle));
         conn.note_sent(received + Duration::from_secs(1));
         assert_eq!(
@@ -4789,6 +4809,7 @@ mod tests {
         conn.max_data_peer = 1000;
         let now = Instant::now();
         conn.note_received(now);
+        conn.finish_receive_batch();
         assert_eq!(
             conn.poll_timeout(),
             Some(now + Duration::from_secs(3)),
