@@ -35,6 +35,15 @@ pub type H2Ring<T> = Ring<T, 1, 1>;
 pub type H3Ring<T> = Ring<T, 2, 0>;
 
 impl<T> H3Ring<T> {
+    /// Update a live stream and take it only if the update permits recycling.
+    #[inline]
+    pub fn take_if(&mut self, id: u64, release: impl FnOnce(&mut T) -> bool) -> Option<T> {
+        let i = self.index(id)?;
+        let item = self.slots[i].take_if(release)?;
+        self.removed(i);
+        Some(item)
+    }
+
     /// Consecutive stream slots starting at `id`, including any holes.
     pub fn slots_from_mut(&mut self, id: u64) -> Option<&mut [Option<T>]> {
         let start = self.index(id)?;
@@ -466,6 +475,28 @@ mod tests {
             .map(|n| (4 * n, n as u32))
             .collect();
         assert_eq!(entries, expected);
+    }
+
+    #[test]
+    fn conditional_take_keeps_updates_and_settles_holes_once() {
+        let mut ring = h3();
+        ring.extend_streams(0, 0..3);
+        assert_eq!(
+            ring.take_if(0, |v| {
+                *v += 10;
+                false
+            }),
+            None
+        );
+        assert_eq!(ring.len(), 3);
+        assert_eq!(ring.take_if(4, |_| true), Some(1));
+        for id in [3, 4, 12] {
+            assert_eq!(ring.take_if(id, |_| panic!("no live stream")), None);
+        }
+        assert_eq!(ring.take_if(0, |v| *v == 10), Some(10));
+        assert_eq!(ring.slot_count(), 1);
+        assert_eq!(ring.take_if(8, |_| true), Some(2));
+        assert!(ring.is_empty());
     }
 
     #[test]
