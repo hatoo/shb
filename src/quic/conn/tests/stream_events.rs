@@ -226,3 +226,93 @@ fn polling_one_event_at_a_time_preserves_the_direct_fin_prefix() {
     );
     assert_eq!(conn.poll_event(), Some(Event::Opened(3)));
 }
+
+fn sent_whole_requests() -> (Connection, Vec<SentFrame>) {
+    let request = Arc::new(b"test".to_vec());
+    let mut conn = client().with_request(Some(request.clone()));
+    conn.max_data_peer = 8;
+    conn.test_send_limits(2, 4);
+    assert_eq!(conn.send_batch(&request, 2), Some((0, 2)));
+    let mut frames = Vec::new();
+    conn.fill_data_payload(&mut Vec::new(), 1200, 0, &mut frames, false)
+        .unwrap();
+    assert_eq!(frames.len(), 2);
+    (conn, frames)
+}
+
+#[test]
+fn whole_request_acks_and_responses_can_arrive_in_either_order() {
+    let (mut conn, frames) = sent_whole_requests();
+    conn.on_frame_acked(frames[0]);
+    assert!(conn.streams.get_mut(0).unwrap().whole == WholeSend::Acked(4));
+    for id in [0, 4] {
+        conn.on_stream(id, 0, b"ok", true).unwrap();
+        conn.retire_finished(id, 0x10c);
+    }
+    assert_eq!(conn.streams.len(), 1);
+    assert_eq!(conn.spare_streams.len(), 1);
+    conn.on_frame_acked(frames[0]);
+    conn.on_frame_acked(frames[1]);
+    assert!(conn.streams.is_empty());
+    assert_eq!(conn.spare_streams.len(), 2);
+}
+
+#[test]
+fn whole_request_acks_survive_fallback_and_never_settle_a_reset() {
+    let (mut conn, frames) = sent_whole_requests();
+    conn.on_frame_acked(frames[0]);
+    conn.on_frame_lost(Space::Data, frames[0]);
+    assert!(conn.send_mut(0).unwrap().is_settled());
+    assert!(!conn.send_mut(0).unwrap().has_pending());
+    conn.on_stop_sending(4, 42);
+    conn.retire(4, 0x10c);
+    conn.on_frame_acked(frames[1]);
+    assert!(conn.stream_mut(4).is_some());
+    assert_eq!(conn.reset_pending, [(4, 42, 4)]);
+    conn.on_frame_acked(SentFrame::ResetStream {
+        id: 4,
+        error: 42,
+        final_size: 4,
+    });
+    assert!(conn.stream_mut(4).is_none());
+}
+
+#[test]
+fn whole_requests_cancel_at_the_sent_offset_and_reuse_clean_buffers() {
+    let request = Arc::new(b"test".to_vec());
+    let mut conn = client().with_request(Some(request.clone()));
+    conn.max_data_peer = 6;
+    conn.test_send_limits(6, 4);
+    assert_eq!(conn.send_batch(&request, 4), Some((0, 4)));
+    let mut frames = Vec::new();
+    conn.fill_data_payload(&mut Vec::new(), 1200, 0, &mut frames, false)
+        .unwrap();
+    assert_eq!(conn.data_sent, 6);
+    conn.retire(4, 0x10c);
+    conn.retire(8, 0x10c);
+    assert_eq!(conn.reset_pending, [(4, 0x10c, 2), (8, 0x10c, 0)]);
+    conn.on_frame_acked(frames[0]);
+    conn.retire(0, 0x10c);
+    assert_eq!(conn.spare_streams.len(), 1);
+    let (id, len) = conn.send_oneshot(b"next").unwrap();
+    assert_eq!(len, 4);
+    assert_eq!(
+        conn.test_buffered_request(id),
+        Some((b"next".as_slice(), true))
+    );
+}
+
+#[test]
+fn late_whole_ack_cancels_queued_retransmission_without_spending_credit() {
+    let (mut conn, frames) = sent_whole_requests();
+    conn.on_frame_lost(Space::Data, frames[0]);
+    assert!(conn.send_mut(0).unwrap().has_pending());
+    conn.on_frame_acked(frames[0]);
+    let mut retry = Vec::new();
+    conn.fill_data_payload(&mut Vec::new(), 1200, 0, &mut retry, false)
+        .unwrap();
+    assert!(retry.is_empty());
+    assert_eq!(conn.data_sent, 8);
+    conn.retire(0, 0x10c);
+    assert!(conn.stream_mut(0).is_none());
+}

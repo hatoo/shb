@@ -172,10 +172,10 @@ pub struct Connection {
     prev_1rtt_remote: Option<Box<dyn rustls::quic::PacketKey>>,
     /// Which generation is in use: the bit the peer flips to update its keys
     key_phase: bool,
-    /// Reuse entire stream allocations; moving a box between the active ring
-    /// and pool does not copy the stream's state. The pool is bounded in settle.
+    /// Reuse boxed send and receive buffers. The ring holds the per-ID flags
+    /// and the pool size is bounded in recycle_stream.
     #[allow(clippy::vec_box)]
-    spare_streams: Vec<Box<StreamPair>>,
+    spare_streams: Vec<Box<StreamBuffers>>,
     /// Somewhere to put the ranges an incoming ACK covers, and the packets it
     /// acknowledged. Reused: one arrives for every batch of requests.
     ack_ranges: Vec<(u64, u64)>,
@@ -271,7 +271,7 @@ pub struct Connection {
     /// Shared across request streams, including retransmissions after retirement.
     request: Option<Arc<Vec<u8>>>,
     /// Client-initiated bidirectional streams, indexed by number from `base`
-    streams: H3Ring<Box<StreamPair>>,
+    streams: H3Ring<StreamPair>,
     /// Streams with something to send, in the order they became ready. A
     /// request is written once and then only waits, so walking every open
     /// stream to build each packet is work proportional to the streams in
@@ -320,9 +320,26 @@ struct Close {
     app: bool,
 }
 
-struct StreamPair {
+struct StreamBuffers {
     send: SendStream,
     recv: RecvStream,
+}
+
+/// A shared request sent in one STREAM frame can be acknowledged entirely
+/// in its ring slot. Loss or any other send-side update ends this shortcut.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WholeSend {
+    General,
+    Ready(u16),
+    Sent(u16),
+    Acked(u16),
+}
+
+struct StreamPair {
+    buffers: Box<StreamBuffers>,
+    /// While a whole request lives here, buffers.send stays in its initial
+    /// state. Use send_mut before changing flow control or recovery state.
+    whole: WholeSend,
     /// Reported to the worker already
     finished: bool,
     /// The worker is done with it; it stays only until the send side has
@@ -330,6 +347,62 @@ struct StreamPair {
     retired: bool,
     /// Already in `send_queue`, so it is not queued twice
     queued: bool,
+}
+
+impl StreamPair {
+    /// Called on a fresh stream before it can receive MAX_STREAM_DATA.
+    fn queue_shared(&mut self, len: usize, limit: u64) -> usize {
+        if (1..=MAX_DATAGRAM).contains(&len) && len as u64 <= limit {
+            self.whole = WholeSend::Ready(len as u16);
+            return len;
+        }
+        let accepted = self.buffers.send.share(len);
+        if accepted == len {
+            self.buffers.send.finish();
+        }
+        accepted
+    }
+
+    /// Reconstruct the regular send state only for partial writes, loss,
+    /// or other events that need byte ranges or a final size.
+    fn send_mut(&mut self) -> &mut SendStream {
+        if self.whole != WholeSend::General {
+            self.materialize_send();
+        }
+        &mut self.buffers.send
+    }
+
+    #[cold]
+    fn materialize_send(&mut self) {
+        let state = std::mem::replace(&mut self.whole, WholeSend::General);
+        let len = match state {
+            WholeSend::Ready(len) | WholeSend::Sent(len) | WholeSend::Acked(len) => {
+                usize::from(len)
+            }
+            WholeSend::General => return,
+        };
+        let send = &mut self.buffers.send;
+        let accepted = send.share(len);
+        debug_assert_eq!(accepted, len);
+        send.finish();
+        if !matches!(state, WholeSend::Ready(_)) {
+            send.on_sent(0, len, true);
+        }
+        if matches!(state, WholeSend::Acked(_)) {
+            send.on_acked(0, len, true);
+        }
+    }
+
+    fn try_send_whole(&mut self, len: usize, room: usize, credit: u64) -> bool {
+        if let WholeSend::Ready(size) = self.whole {
+            if len != usize::from(size) || len > room || len as u64 > credit {
+                return false;
+            }
+            self.whole = WholeSend::Sent(size);
+            return true;
+        }
+        self.send_mut().try_send_whole(len, room, credit)
+    }
 }
 
 /// A connection ID the peer issued, and the token it would end a stateless
@@ -1101,11 +1174,7 @@ impl Connection {
                 };
                 let credit = self.max_data_peer.saturating_sub(self.data_sent);
                 if id != first + 4 * consumed as u64
-                    || !pair.send.try_send_whole(
-                        request.len(),
-                        room(out).saturating_sub(16),
-                        credit,
-                    )
+                    || !pair.try_send_whole(request.len(), room(out).saturating_sub(16), credit)
                 {
                     break;
                 }
@@ -1137,12 +1206,13 @@ impl Connection {
                 continue;
             };
             let credit = self.max_data_peer.saturating_sub(self.data_sent);
-            if let Some((offset, data, fin)) = pair.send.next_send_with(avail - 16, credit, request)
+            if let Some((offset, data, fin)) =
+                pair.send_mut().next_send_with(avail - 16, credit, request)
             {
                 let len = data.len();
                 frame::put_stream(out, id, offset, fin, data);
                 // What counts against the window is what is new
-                self.data_sent += pair.send.on_sent(offset, len, fin) as u64;
+                self.data_sent += pair.buffers.send.on_sent(offset, len, fin) as u64;
                 frames.push(SentFrame::Stream {
                     id,
                     offset,
@@ -1152,12 +1222,12 @@ impl Connection {
                 ack_eliciting = true;
                 // next_send_with drains lost ranges before returning FIN.
                 if fin {
-                    debug_assert!(!pair.send.has_pending());
+                    debug_assert!(!pair.buffers.send.has_pending());
                     pair.queued = false;
                     continue;
                 }
             }
-            pair.queued = pair.send.has_pending();
+            pair.queued = pair.buffers.send.has_pending();
             if pair.queued {
                 self.send_queue.push_back(id);
             }
@@ -1817,10 +1887,12 @@ impl Connection {
                 len,
                 fin,
             } => {
-                self.acknowledge_stream(id, |send| send.on_acked(offset, len, fin));
+                self.acknowledge_stream(id, offset == 0 && fin, |send| {
+                    send.on_acked(offset, len, fin)
+                });
             }
             SentFrame::ResetStream { id, .. } => {
-                self.acknowledge_stream(id, SendStream::on_reset_acked);
+                self.acknowledge_stream(id, false, SendStream::on_reset_acked);
             }
         }
     }
@@ -1828,7 +1900,12 @@ impl Connection {
     // ACKs update the send side and may release a retired request. Keep the
     // settlement check here so only a settled stream needs removal.
     // Control streams are never retired.
-    fn acknowledge_stream(&mut self, id: u64, acknowledge: impl FnOnce(&mut SendStream)) {
+    fn acknowledge_stream(
+        &mut self,
+        id: u64,
+        whole: bool,
+        acknowledge: impl FnOnce(&mut SendStream),
+    ) {
         if stream_dir(id) == Dir::Uni {
             if let Some(send) = self.send_mut(id) {
                 acknowledge(send);
@@ -1836,8 +1913,12 @@ impl Connection {
             return;
         }
         if let Some(pair) = self.streams.take_if(id, |pair| {
-            acknowledge(&mut pair.send);
-            pair.retired && pair.send.is_settled()
+            if whole && let WholeSend::Sent(len) = pair.whole {
+                pair.whole = WholeSend::Acked(len);
+                return pair.retired;
+            }
+            acknowledge(pair.send_mut());
+            pair.retired && pair.buffers.send.is_settled()
         }) {
             self.recycle_stream(pair);
         }
@@ -2083,7 +2164,7 @@ fn stateless_reset_tail(datagram: &[u8]) -> Option<[u8; 16]> {
 impl Connection {
     #[cfg(test)]
     fn stream_mut(&mut self, id: u64) -> Option<&mut StreamPair> {
-        self.streams.get_mut(id).map(Box::as_mut)
+        self.streams.get_mut(id)
     }
 
     /// The send half of a stream, wherever it lives
@@ -2094,7 +2175,7 @@ impl Connection {
     /// acknowledges or resends is indifferent to which it has.
     fn send_mut(&mut self, id: u64) -> Option<&mut SendStream> {
         if let Some(pair) = self.streams.get_mut(id) {
-            return Some(&mut pair.send);
+            return Some(pair.send_mut());
         }
         self.local_uni
             .iter_mut()
@@ -2127,7 +2208,7 @@ impl Connection {
         Some(id)
     }
 
-    fn new_bidi_stream(&mut self) -> Option<(u64, Box<StreamPair>)> {
+    fn new_bidi_stream(&mut self) -> Option<(u64, StreamPair)> {
         if self.next_bidi >= self.max_streams_bidi {
             return None;
         }
@@ -2144,16 +2225,19 @@ impl Connection {
         ))
     }
 
-    fn acquire_pair(spare: Option<Box<StreamPair>>, limit: u64, window: u64) -> Box<StreamPair> {
-        spare.unwrap_or_else(|| {
-            Box::new(StreamPair {
-                send: SendStream::new(limit),
-                recv: RecvStream::new(window),
-                finished: false,
-                retired: false,
-                queued: false,
-            })
-        })
+    fn acquire_pair(spare: Option<Box<StreamBuffers>>, limit: u64, window: u64) -> StreamPair {
+        StreamPair {
+            buffers: spare.unwrap_or_else(|| {
+                Box::new(StreamBuffers {
+                    send: SendStream::new(limit),
+                    recv: RecvStream::new(window),
+                })
+            }),
+            whole: WholeSend::General,
+            finished: false,
+            retired: false,
+            queued: false,
+        }
     }
 
     /// Open a unidirectional stream for the HTTP/3 control and QPACK streams
@@ -2200,9 +2284,8 @@ impl Connection {
             (0..count).map(|_| {
                 let mut pair =
                     Self::acquire_pair(self.spare_streams.pop(), limit, self.stream_window);
-                let n = pair.send.share(data.len());
-                debug_assert_eq!(n, data.len());
-                pair.send.finish();
+                let accepted = pair.queue_shared(data.len(), limit);
+                debug_assert_eq!(accepted, data.len());
                 pair.queued = true;
                 pair
             }),
@@ -2227,13 +2310,14 @@ impl Connection {
             .as_ref()
             .is_some_and(|r| std::ptr::eq(r.as_slice(), data))
         {
-            pair.send.share(data.len())
+            pair.queue_shared(data.len(), self.params.initial_max_stream_data_bidi_remote)
         } else {
-            pair.send.write(data)
+            let accepted = pair.buffers.send.write(data);
+            if accepted == data.len() {
+                pair.buffers.send.finish();
+            }
+            accepted
         };
-        if n == data.len() {
-            pair.send.finish();
-        }
         // A stream this new cannot already be queued
         pair.queued = true;
         self.streams.push(id, pair);
@@ -2246,7 +2330,7 @@ impl Connection {
         let n = if let Some(request) = &self.request
             && let Some(pair) = self.streams.get_mut(id)
         {
-            pair.send.resume(request, data)
+            pair.send_mut().resume(request, data)
         } else {
             self.send_mut(id).map_or(0, |send| send.write(data))
         };
@@ -2265,7 +2349,7 @@ impl Connection {
     /// The receive half of a stream, wherever it lives
     fn recv_mut(&mut self, id: u64) -> Option<&mut RecvStream> {
         if let Some(pair) = self.streams.get_mut(id) {
-            return Some(&mut pair.recv);
+            return Some(&mut pair.buffers.recv);
         }
         self.peer_uni
             .iter_mut()
@@ -2339,12 +2423,21 @@ impl Connection {
                 pair.finished = true;
                 self.unanswered -= 1;
             }
-            if pair.send.is_settled() {
+            match pair.whole {
+                WholeSend::Acked(_) => return true,
+                WholeSend::Sent(_) => {
+                    pair.retired = true;
+                    return false;
+                }
+                WholeSend::Ready(_) => pair.materialize_send(),
+                WholeSend::General => {}
+            }
+            if pair.buffers.send.is_settled() {
                 return true;
             }
             pair.retired = true;
-            if !pair.send.is_reset() && !pair.send.fully_sent() {
-                let final_size = pair.send.reset();
+            if !pair.buffers.send.is_reset() && !pair.buffers.send.fully_sent() {
+                let final_size = pair.buffers.send.reset();
                 self.reset_pending.push((id, cancel, final_size));
                 self.needs_send = true;
             }
@@ -2354,7 +2447,7 @@ impl Connection {
         }
     }
 
-    fn recycle_stream(&mut self, mut pair: Box<StreamPair>) {
+    fn recycle_stream(&mut self, pair: StreamPair) {
         // One pass of the loop retires everything that finished and then
         // opens that many again, so the pool has to cover a whole pass to save
         // anything. It cannot grow past the streams that were open at once,
@@ -2365,13 +2458,14 @@ impl Connection {
             // Initial per-stream limits are fixed for this connection. Reset
             // now so a pooled stream retains neither reassembly gaps nor large
             // buffers while it waits to be reused.
-            pair.send
-                .reinitialize(self.params.initial_max_stream_data_bidi_remote);
-            pair.recv.reinitialize(self.stream_window);
-            pair.finished = false;
-            pair.retired = false;
-            pair.queued = false;
-            self.spare_streams.push(pair);
+            let mut buffers = pair.buffers;
+            if pair.whole == WholeSend::General {
+                buffers
+                    .send
+                    .reinitialize(self.params.initial_max_stream_data_bidi_remote);
+            }
+            buffers.recv.reinitialize(self.stream_window);
+            self.spare_streams.push(buffers);
         }
     }
 
@@ -2411,6 +2505,7 @@ impl Connection {
                 && offset == 0
                 && !pair.finished
                 && let Some(delivered) = pair
+                    .buffers
                     .recv
                     .try_complete(data, credit, |bytes| deliver(id, bytes))?
             {
@@ -2429,12 +2524,15 @@ impl Connection {
                 return Ok(());
             }
             let mut delivered = false;
-            let new = pair.recv.push_direct(offset, data, fin, credit, |bytes| {
-                delivered = deliver(id, bytes);
-                delivered
-            })?;
-            let readable = delivered || pair.recv.has_data();
-            let done = pair.recv.is_finished() && !pair.finished;
+            let new = pair
+                .buffers
+                .recv
+                .push_direct(offset, data, fin, credit, |bytes| {
+                    delivered = deliver(id, bytes);
+                    delivered
+                })?;
+            let readable = delivered || pair.buffers.recv.has_data();
+            let done = pair.buffers.recv.is_finished() && !pair.finished;
             if done {
                 pair.finished = true;
                 self.unanswered -= 1;
@@ -2518,7 +2616,7 @@ impl Connection {
     fn on_reset(&mut self, id: u64, error: u64, final_size: u64) -> Result<()> {
         let credit = self.max_data_local - self.data_received;
         if let Some(pair) = self.streams.get_mut(id) {
-            self.data_received += pair.recv.reset(final_size, credit)?;
+            self.data_received += pair.buffers.recv.reset(final_size, credit)?;
             if !pair.finished {
                 pair.finished = true;
                 self.unanswered -= 1;
@@ -2781,7 +2879,13 @@ impl Connection {
 
     pub(crate) fn test_buffered_request(&self, id: u64) -> Option<(&[u8], bool)> {
         let pair = self.streams.slot(self.streams.position(id)?)?;
-        pair.send
+        match pair.whole {
+            WholeSend::Ready(_) => return Some((self.request.as_deref()?.as_slice(), true)),
+            WholeSend::Sent(_) | WholeSend::Acked(_) => return None,
+            WholeSend::General => {}
+        }
+        pair.buffers
+            .send
             .next_send_with(
                 usize::MAX,
                 u64::MAX,
@@ -4182,7 +4286,7 @@ mod tests {
         let (id, n) = conn.send_oneshot(&body).unwrap();
         assert_eq!(n, 4000);
         // Only the first packet's worth has left when the answer arrives
-        conn.stream_mut(id).unwrap().send.on_sent(0, 1000, false);
+        conn.send_mut(id).unwrap().on_sent(0, 1000, false);
         conn.on_stream(id, 0, b"answered", true).unwrap();
         assert_eq!(conn.unanswered, 0);
         while conn.poll_event().is_some() {}
@@ -4229,7 +4333,7 @@ mod tests {
         conn.params.initial_max_stream_data_bidi_remote = 1 << 20;
         conn.max_data_peer = 1 << 20;
         let (id, _) = conn.send_oneshot(b"request").unwrap();
-        conn.stream_mut(id).unwrap().send.on_sent(0, 7, true);
+        conn.send_mut(id).unwrap().on_sent(0, 7, true);
         conn.on_stream(id, 0, b"answered", true).unwrap();
 
         conn.retire_finished(id, 0x10c);
@@ -4272,7 +4376,7 @@ mod tests {
         // The common case: acknowledged before the answer, gone at once
         conn.max_streams_bidi = 2;
         let (id, _) = conn.send_oneshot(b"request").unwrap();
-        conn.stream_mut(id).unwrap().send.on_sent(0, 7, true);
+        conn.send_mut(id).unwrap().on_sent(0, 7, true);
         conn.on_frame_acked(SentFrame::Stream {
             id,
             offset: 0,
@@ -4298,7 +4402,7 @@ mod tests {
         for n in 0..256 {
             let (id, written) = conn.send_oneshot(&body).unwrap();
             assert_eq!(written, body.len());
-            let pointer = std::ptr::from_mut(conn.stream_mut(id).unwrap());
+            let pointer = std::ptr::from_mut(conn.stream_mut(id).unwrap().buffers.as_mut());
             if let Some(previous) = allocation {
                 assert_eq!(pointer, previous, "the stream allocation is reused");
                 // A late ACK for the old stream must not settle its replacement.
@@ -4524,7 +4628,7 @@ mod tests {
         let mut out = Vec::new();
         let mut frames = Vec::new();
         // The request itself has left already
-        conn.stream_mut(id).unwrap().send.on_sent(0, 7, true);
+        conn.send_mut(id).unwrap().on_sent(0, 7, true);
         let filled = conn
             .fill_payload(Space::Data, half, &mut out, 1200, &mut frames, false)
             .unwrap();
