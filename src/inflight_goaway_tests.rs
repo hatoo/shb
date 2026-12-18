@@ -12,7 +12,7 @@ fn check(ring: &mut H2Ring<u32>, model: &BTreeMap<u32, u32>) {
     assert!(ring.slots[..ring.head].iter().all(Option::is_none));
     if let Some((&first, _)) = model.first_key_value() {
         assert!(ring.slots[ring.head].is_some());
-        assert_eq!((ring.base << 1) | 1, u64::from(first));
+        assert_eq!((ring.base() << 1) | 1, u64::from(first));
     } else {
         assert!(ring.slots.is_empty());
         assert_eq!(ring.head, 0);

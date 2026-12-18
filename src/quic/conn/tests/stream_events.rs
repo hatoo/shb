@@ -450,6 +450,35 @@ fn consecutive_requests_match_individual_stream_frames_across_width_changes() {
 }
 
 #[test]
+fn batch_ack_recycles_only_retired_requests() {
+    let first = 0x4000;
+    let request = Arc::new(SharedRequest::new(b"test".to_vec()));
+    let mut conn = client().with_request(Some(request.clone()));
+    conn.next_bidi = first / 4;
+    conn.test_send_limits(conn.next_bidi + 3, 4);
+    conn.max_data_peer = 12;
+    assert_eq!(conn.send_batch(&request, 3), Some((first, 3)));
+    let mut frames = Vec::new();
+    conn.fill_data_payload(&mut Vec::new(), 1200, 0, &mut frames, false)
+        .unwrap();
+    assert!(matches!(
+        frames.as_slice(),
+        [SentFrame::StreamBatch { count: 3, .. }]
+    ));
+    for id in [first, first + 8] {
+        conn.on_stream(id, 0, b"ok", true).unwrap();
+        conn.retire_finished(id, 0x10c);
+    }
+    conn.on_frame_acked(frames[0]);
+    assert_eq!(conn.pool.spares.len(), 2);
+    assert_eq!(conn.streams.len(), 1);
+    assert!(conn.streams.get_mut(first + 4).unwrap().whole == WholeSend::Acked(4));
+    conn.on_stream(first + 4, 0, b"ok", true).unwrap();
+    conn.retire_finished(first + 4, 0x10c);
+    assert!(conn.streams.is_empty());
+}
+
+#[test]
 fn lost_batch_requeues_each_request_without_spending_credit_again() {
     let first = 0x4000;
     let len = 4;

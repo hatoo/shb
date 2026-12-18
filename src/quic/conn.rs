@@ -456,6 +456,22 @@ struct StreamPair {
 }
 
 impl StreamPair {
+    fn acknowledge(
+        &mut self,
+        pool: &mut StreamPool,
+        whole: bool,
+        acknowledge: impl FnOnce(&mut SendStream),
+    ) -> bool {
+        if whole && let WholeSend::Sent(len) = self.whole {
+            self.whole = WholeSend::Acked(len);
+            return self.retired;
+        }
+        let retired = self.retired;
+        let send = self.send_mut(pool);
+        acknowledge(send);
+        retired && send.is_settled()
+    }
+
     fn new() -> Self {
         Self {
             buffers: None,
@@ -2058,11 +2074,15 @@ impl Connection {
             | SentFrame::MaxData(_)
             | SentFrame::MaxStreamData { .. } => {}
             SentFrame::StreamBatch { first, count, len } => {
-                for i in 0..count {
-                    self.acknowledge_stream(first + 4 * i as u64, true, |send| {
-                        send.on_acked(0, len, true)
-                    });
-                }
+                self.streams.remove_range_if(first, count, |pair| {
+                    if !pair.acknowledge(&mut self.pool, true, |send| send.on_acked(0, len, true)) {
+                        return false;
+                    }
+                    if let Some(buffers) = pair.buffers.take() {
+                        self.pool.recycle(buffers, pair.whole, pair.receive);
+                    }
+                    true
+                });
             }
             SentFrame::Stream {
                 id,
@@ -2096,14 +2116,7 @@ impl Connection {
             return;
         }
         if let Some(pair) = self.streams.take_if(id, |pair| {
-            if whole && let WholeSend::Sent(len) = pair.whole {
-                pair.whole = WholeSend::Acked(len);
-                return pair.retired;
-            }
-            let retired = pair.retired;
-            let send = pair.send_mut(&mut self.pool);
-            acknowledge(send);
-            retired && send.is_settled()
+            pair.acknowledge(&mut self.pool, whole, acknowledge)
         }) && let Some(buffers) = pair.buffers
         {
             self.pool.recycle(buffers, pair.whole, pair.receive);
