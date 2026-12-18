@@ -535,7 +535,9 @@ resend. Rate mode counts these refusals as errors; see
 
 A connection that closes without answering any requests counts its outstanding
 work as errors. This prevents a server that rejects every connection from
-causing endless retries.
+causing endless retries. For HTTP/3, shb counts all successful responses
+in a receive batch before applying the connection's retry limit to refusals
+in that batch, even if a refusal arrived first.
 
 `-j` prints JSON, with every latency in seconds. The top-level `version` field
 records the shb crate version, also printed by `shb --version`. This example
