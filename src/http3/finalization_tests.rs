@@ -275,23 +275,41 @@ fn ignored_metadata_still_waits_for_fin_and_counts_the_first_status() {
 }
 
 #[test]
-fn completion_order_survives_interleaved_resets_and_fins() {
-    let mut batch = Completions::default();
-    batch.fins.extend([8, 0]);
-    batch.push(12, None);
-    assert!(batch.tail.is_empty());
-    batch.push(4, Some(proto::H3_REQUEST_REJECTED));
-    batch.push(20, None);
-    batch.push(16, Some(0));
-    assert_eq!(
-        batch.iter().collect::<Vec<_>>(),
-        [
-            (8, None),
-            (0, None),
-            (12, None),
-            (4, Some(proto::H3_REQUEST_REJECTED)),
-            (20, None),
-            (16, Some(0)),
-        ]
-    );
+fn same_batch_success_raises_the_retry_limit_even_after_a_rejection() {
+    for reset_first in [true, false] {
+        let (mut conn, mut stats, mut started) = fixture();
+        // The previous success has already funded all four retries.
+        conn.give_backs.completed = 1;
+        conn.give_backs.retried = 4;
+        let reject = |conn: &mut Conn| {
+            conn.quic
+                .as_mut()
+                .unwrap()
+                .test_receive_frame(Frame::ResetStream {
+                    id: 4,
+                    error: proto::H3_REQUEST_REJECTED,
+                    final_size: 0,
+                });
+        };
+        if reset_first {
+            reject(&mut conn);
+            stream(&mut conn, 0, VALID, true);
+        } else {
+            stream(&mut conn, 0, VALID, true);
+            reject(&mut conn);
+        }
+        conn.quic
+            .as_mut()
+            .unwrap()
+            .test_receive_frame(Frame::ResetStream {
+                id: 8,
+                error: 0,
+                final_size: 0,
+            });
+        assert!(step(&mut conn, &mut stats, &mut started));
+        assert_eq!((started, stats.completed, stats.errors), (3, 1, 1));
+        assert_eq!(conn.give_backs.retried, 5);
+        assert_eq!(conn.streams.len(), 1);
+        assert!(conn.streams.get_mut(12).is_some());
+    }
 }
