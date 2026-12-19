@@ -8,7 +8,6 @@ struct Fixture {
     msg: Box<libc::msghdr>,
     buffers: BufRing,
     conn: Conn,
-    retired: Vec<Retired>,
     peer: UdpSocket,
     target: Target,
     tls: Arc<rustls::ClientConfig>,
@@ -56,7 +55,6 @@ impl Fixture {
             msg,
             buffers,
             conn,
-            retired: Vec::new(),
             peer,
             target,
             tls: crate::tls::client_config(b"h3").unwrap(),
@@ -97,31 +95,6 @@ impl Fixture {
             stop,
             &mut Vec::new(),
             false,
-            Instant::now(),
-            &mut self.retired,
-            &self.msg,
-            false,
-        )
-        .unwrap();
-    }
-
-    fn finish(&mut self, stop: bool) {
-        let (submitter, mut sq, _) = self.ring.split();
-        finish_close(
-            &submitter,
-            &mut sq,
-            0,
-            &mut self.conn,
-            &self.tls,
-            Duration::from_secs(5),
-            None,
-            &self.target,
-            &mut self.started,
-            Budget::Requests(1000),
-            stop,
-            &mut Vec::new(),
-            false,
-            &mut self.retired,
             &self.msg,
             false,
         )
@@ -162,9 +135,7 @@ impl Fixture {
                 self.buffers.recycle(bid);
                 self.returned += 1;
             }
-            if op == OP_SEND {
-                self.retired.retain(|r| r.user_data != cqe.user_data());
-            }
+            assert_ne!(op, OP_SEND);
             return;
         }
         let (submitter, mut sq, _) = self.ring.split();
@@ -214,7 +185,7 @@ impl Fixture {
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        self.conn.close(0, &mut self.retired);
+        self.conn.close_socket();
     }
 }
 
@@ -292,7 +263,6 @@ fn reconnect_churn_releases_each_old_socket_and_receive() {
             Some(&(generation - 1, -libc::ECANCELED))
         );
         assert_eq!(f.selected, f.returned);
-        assert!(f.retired.is_empty());
         // Closing only the userspace descriptor is insufficient: a forgotten
         // multishot receive or fixed-file reference would keep this port bound.
         let _rebound = UdpSocket::bind(old_address).expect("retired socket was released");
@@ -379,24 +349,37 @@ fn close_handles_exhausted_and_successful_terminal_receives_with_or_without_queu
 }
 
 #[test]
-fn grace_expiry_binds_queued_plain_and_gso_sends_to_the_retired_socket() {
+fn reconnect_waits_for_plain_and_gso_send_completions() {
     for segment_size in [0, 4] {
         let mut f = Fixture::new();
         let old_address = f.address();
         f.arm(false);
-        let payload = b"old!old!old!";
-        f.conn.out_queue.push_back(Datagram {
-            buf: payload.to_vec(),
-            segment_size,
-            ..Datagram::default()
-        });
+        let payload = b"old!old!old!last";
+        for buf in [&payload[..12], &payload[12..]] {
+            f.conn.out_queue.push_back(Datagram {
+                buf: buf.to_vec(),
+                segment_size: if buf.len() > 4 { segment_size } else { 0 },
+                ..Datagram::default()
+            });
+        }
         let (submitter, mut sq, _) = f.ring.split();
         push_front_send(&submitter, &mut sq, 0, &mut f.conn).unwrap();
         drop(sq);
         f.close(false);
         assert_eq!(f.conn.generation, 0, "wait for the queued send");
-        f.finish(false); // The worker's CLOSE_GRACE deadline takes this path.
-        assert_eq!(f.retired.len(), 1, "retain the send buffers until its CQE");
+        assert!(f.conn.closing);
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        for expected in [12, payload.len()] {
+            while f.stats.bytes_sent < expected as u64 {
+                assert!(std::time::Instant::now() < deadline);
+                f.step();
+            }
+            assert_eq!(f.conn.sending, expected < payload.len());
+            assert_eq!(f.conn.generation, 0);
+            f.close(false);
+        }
+        assert_eq!(f.conn.generation, 1);
+        assert_eq!(f.stats.bytes_sent, payload.len() as u64);
         f.peer
             .set_read_timeout(Some(Duration::from_secs(3)))
             .unwrap();
@@ -412,7 +395,7 @@ fn grace_expiry_binds_queued_plain_and_gso_sends_to_the_retired_socket() {
         }
         assert_eq!(got, payload);
         let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while !f.retired.is_empty() || f.conn.sending {
+        while f.terminals.is_empty() || f.conn.sending {
             assert!(
                 std::time::Instant::now() < deadline,
                 "send retirement deadline"
@@ -563,7 +546,6 @@ fn replacement_recovers_current_receive_buffer_exhaustion() {
         );
         assert!(f.stats.latencies_ns.is_empty());
         assert!(f.conn.recv_armed);
-        assert!(f.retired.is_empty());
         assert_eq!(f.terminals[0], (0, -libc::ECANCELED));
         if entries == 8 {
             assert!(f.terminals.len() > 1);

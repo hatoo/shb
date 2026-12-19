@@ -95,7 +95,7 @@ fn closing_a_sparse_connection_charges_live_requests_once_and_restarts_ids() {
         (5, 0, 0)
     );
     assert!(stats.latencies_ns.is_empty());
-    conn.close(0, &mut Vec::new());
+    conn.close();
     assert!(!timed_out(&conn, at(200), Duration::ZERO));
     push(&mut conn, 0, at(200));
     assert!(!timed_out(&conn, at(200), Duration::from_nanos(1)));
@@ -160,7 +160,7 @@ fn timeout_eligibility_matches_a_full_scan_through_seeded_lifecycles() {
         );
         if expected || random % 16 == 14 {
             expirations += expected as usize;
-            conn.close(0, &mut Vec::new());
+            conn.close();
             live.clear();
             next_id = 0;
         }

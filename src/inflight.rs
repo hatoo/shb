@@ -8,8 +8,8 @@
 
 /// `SHIFT` is the gap between consecutive ids, as a power of two, and `OFFSET`
 /// is what ours leave in the bits below it. Both belong to the protocol rather
-/// than to the run, so they are constants: the mask and the shift below fold
-/// into immediates, and what is left of a lookup is an `and` and a subtract.
+/// than to the run, so they are constants: the compiler specializes the stream
+/// type check and index calculation for each protocol.
 pub struct Ring<T, const SHIFT: u32, const OFFSET: u64> {
     /// In stream order, oldest first. A `VecDeque` is the obvious shape for
     /// this and was what it used to be, but wrapping a logical index onto a
@@ -293,13 +293,20 @@ impl<T, const SHIFT: u32, const OFFSET: u64> Ring<T, SHIFT, OFFSET> {
 
     #[inline(always)]
     fn index(&self, stream_id: u64) -> Option<usize> {
-        if stream_id & Self::MASK != OFFSET {
-            return None;
-        }
+        let number = if SHIFT == 2 && OFFSET == 0 {
+            // Rotate the stream type into the high bits. A QUIC request
+            // number is below 2^60, so other types (at least 2^62 after
+            // rotation) cannot land in the request window.
+            stream_id.rotate_right(SHIFT)
+        } else {
+            if stream_id & Self::MASK != OFFSET {
+                return None;
+            }
+            stream_id >> SHIFT
+        };
         // The prefix stays empty until compaction. A single bounds check
         // against the physical vector also rejects IDs before slot zero.
-        let first = self.first;
-        let i = (stream_id >> SHIFT).wrapping_sub(first);
+        let i = number.wrapping_sub(self.first);
         (i < self.slots.len() as u64).then_some(i as usize)
     }
 
@@ -720,6 +727,20 @@ mod tests {
         assert_eq!(r.get_mut(0), None, "the connection itself");
         assert_eq!(r.get_mut(2), None, "a stream the server opened");
         assert_eq!(r.get_mut(1).copied(), Some(7));
+    }
+
+    #[test]
+    fn h3_stream_types_stay_distinct_at_the_end_of_the_id_space() {
+        let last = (1u64 << 62) - 4;
+        let mut ring = h3();
+        ring.extend_streams(last - 4, [1, 2].into_iter());
+        for id in [0, last - 8, last - 4, last] {
+            for kind in 1..=3 {
+                assert_eq!(ring.take(id | kind), None);
+            }
+        }
+        assert_eq!(ring.take(last), Some(2));
+        assert_eq!(ring.take(last - 4), Some(1));
     }
 
     #[test]

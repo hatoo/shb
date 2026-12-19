@@ -90,27 +90,8 @@ struct MsgState {
     cmsg: [u8; 64],
 }
 
-/// A send whose connection was closed from under it
-///
-/// The SQE was pushed, and may not even have been submitted yet, so the
-/// kernel is still going to read the datagram - and the msghdr and iovec
-/// that point at it, when it is a GSO batch. Freeing them with the
-/// connection is what made nginx log "quic fixed bit is not set" once per
-/// reconnect: the old connection's CONNECTION_CLOSE was read from freed
-/// memory and sent through the socket that had since taken its slot. They
-/// stay here until the completion that carries their user_data is reaped,
-/// whatever generation it belongs to.
-struct Retired {
-    user_data: u64,
-    _datagram: Datagram,
-    _msg_state: Box<MsgState>,
-}
-
-/// How long a connection that has decided to close keeps its socket, waiting
-/// for the send of its CONNECTION_CLOSE to complete. A UDP send completes as
-/// soon as the kernel has copied it, so this is only for a socket that has
-/// stopped taking anything at all.
-const CLOSE_GRACE: Duration = Duration::from_secs(1);
+/// Bound synchronous cancellation and the final shutdown drain.
+const CANCEL_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Whether the kernel supports UDP GSO (UDP_SEGMENT)
 fn probe_gso(addr: &std::net::SocketAddr) -> bool {
@@ -306,8 +287,7 @@ struct Conn {
     sending: bool,
     /// Whether a multishot recv is active (cleared by a CQE without the MORE flag)
     recv_armed: bool,
-    /// Distinguishes late CQEs from work on the current socket. Retired sends
-    /// still need completion accounting and receives can own selected buffers.
+    /// Late receive CQEs can still own selected buffers after socket replacement.
     generation: u64,
     /// In-flight requests, up to the configured parallelism
     streams: H3Ring<InFlight>,
@@ -315,11 +295,9 @@ struct Conn {
     /// leave this true until the next flush, but false means there are none.
     has_unsent: bool,
     give_backs: GiveBacks,
-    /// The connection is over and its requests are accounted for, but the
-    /// socket stays until the send of its CONNECTION_CLOSE completes, or
-    /// until this deadline. Closing the socket earlier would hand the
-    /// datagram to whichever socket next took the slot.
-    closing: Option<Instant>,
+    /// Requests have been accounted for. Keep the socket and send buffers
+    /// until the last queued send completes.
+    closing: bool,
 }
 
 impl Conn {
@@ -342,7 +320,7 @@ impl Conn {
             streams: H3Ring::new(),
             has_unsent: false,
             give_backs: GiveBacks::default(),
-            closing: None,
+            closing: false,
         }
     }
 
@@ -360,39 +338,31 @@ impl Conn {
         Ok(())
     }
 
-    /// Close the socket and forget the connection
-    ///
-    /// A send still in flight keeps what it points at: the datagram and the
-    /// sendmsg bookkeeping move to `retired` until its completion arrives.
-    fn close(&mut self, conn_idx: usize, retired: &mut Vec<Retired>) {
-        if self.sending
-            && let Some(datagram) = self.out_queue.pop_front()
-        {
-            let msg_state =
-                std::mem::replace(&mut self.msg_state, Box::new(unsafe { std::mem::zeroed() }));
-            retired.push(Retired {
-                user_data: uring::user_data(conn_idx, self.generation, OP_SEND),
-                _datagram: datagram,
-                _msg_state: msg_state,
-            });
-        }
+    fn close_socket(&mut self) {
         if self.fd >= 0 {
             // Close by turning the fd back into a UdpSocket and dropping it
             drop(unsafe { UdpSocket::from_raw_fd(self.fd) });
             self.fd = -1;
         }
+    }
+
+    fn close(&mut self) {
+        // The kernel may still reference the front datagram and msg_state
+        // until the last send CQE has been reaped.
+        assert!(!self.sending);
+        self.close_socket();
         self.quic = None;
         self.uni.clear();
         self.h3_ready = false;
         self.h3_init = None;
         self.goaway = None;
         self.out_queue.clear();
-        self.sending = false;
         self.recv_armed = false;
         self.streams.clear();
         self.has_unsent = false;
         self.give_backs = GiveBacks::default();
-        self.closing = None;
+        self.closing = false;
+        self.pending = false;
         // Keep late CQEs from changing the new socket's state.
         self.generation = (self.generation + 1) & uring::GENERATION_MASK;
     }
@@ -609,25 +579,12 @@ fn recycle(conn: &mut Conn) {
     }
 }
 
-/// A successful send still contributed bytes even if its socket generation
-/// closed before the CQE arrived. Only the retained operation owns those bytes;
-/// it must not change the replacement connection's queue or sending state.
-fn complete_retired_send(ud: u64, res: i32, retired: &mut Vec<Retired>, stats: &mut Stats) {
-    if let Some(index) = retired.iter().position(|r| r.user_data == ud) {
-        retired.swap_remove(index);
-        if res > 0 {
-            stats.bytes_sent += res as u64;
-        }
-    }
-}
-
 /// Reap shutdown completions without driving QUIC, starting more sends, or
 /// changing request results and clocks. The later raw CONNECTION_CLOSE is
 /// best-effort teardown and remains outside benchmark byte accounting.
 fn drain_final_completions(
     cq: &mut io_uring::cqueue::CompletionQueue<'_>,
     conns: &mut [Conn],
-    retired: &mut Vec<Retired>,
     buf_ring: &mut BufRing,
     stats: &mut Stats,
 ) {
@@ -645,9 +602,7 @@ fn drain_final_completions(
             continue;
         }
         let conn = &mut conns[conn_idx];
-        if generation != conn.generation {
-            complete_retired_send(ud, res, retired, stats);
-        } else if conn.sending {
+        if generation == conn.generation && conn.sending {
             if res > 0 {
                 stats.bytes_sent += res as u64;
             }
@@ -663,13 +618,11 @@ fn drain_final_completions(
 /// capacity after the run has ended. The same cancellation stops receives and
 /// the deadline. Reap every outstanding send, including a cancellation whose
 /// linked completion is published after the cancellation itself returns.
-#[allow(clippy::too_many_arguments)]
 fn finish_io(
     submitter: &io_uring::Submitter<'_>,
     sq: &mut io_uring::squeue::SubmissionQueue<'_>,
     cq: &mut io_uring::cqueue::CompletionQueue<'_>,
     conns: &mut [Conn],
-    retired: &mut Vec<Retired>,
     buf_ring: &mut BufRing,
     stats: &mut Stats,
 ) -> Result<()> {
@@ -684,20 +637,20 @@ fn finish_io(
         sq.sync();
     }
     match submitter.register_sync_cancel(
-        Some(CLOSE_GRACE.into()),
+        Some(CANCEL_TIMEOUT.into()),
         io_uring::types::CancelBuilder::any(),
     ) {
         Ok(()) => {}
         Err(e) if e.raw_os_error() == Some(libc::ENOENT) => {}
         Err(e) => return Err(e).context("cancel final UDP I/O failed"),
     }
-    let deadline = Instant::now() + CLOSE_GRACE;
+    let deadline = Instant::now() + CANCEL_TIMEOUT;
     let mut wait = Duration::ZERO;
     loop {
         // DEFER_TASKRUN needs an enter with GETEVENTS to publish deferred CQEs.
         uring::submit_and_wait_timeout(submitter, wait, crate::uring::Batch::SINGLE)?;
-        drain_final_completions(cq, conns, retired, buf_ring, stats);
-        if !conns.iter().any(|conn| conn.sending) && retired.is_empty() {
+        drain_final_completions(cq, conns, buf_ring, stats);
+        if !conns.iter().any(|conn| conn.sending) {
             break;
         }
         let now = Instant::now();
@@ -1237,9 +1190,6 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
             ..Conn::new()
         });
     }
-    // Sends outliving their connection; before the ring for the same reason
-    let mut retired: Vec<Retired> = Vec::new();
-
     let mut wait_timer = P::ENABLED.then(uring::wait::Wait::default);
     let mut ring = uring::build_worker_ring(connections)?;
     let batch = batch_config.for_connections(connections, ring.params().is_feature_min_timeout());
@@ -1326,8 +1276,8 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
 
         // Service expired QUIC timers and bound the wait by the nearest one
         let now = Instant::now();
-        if narrate && last_dump.elapsed() > Duration::from_secs(2) {
-            last_dump = Instant::now();
+        if narrate && now.saturating_duration_since(last_dump) > Duration::from_secs(2) {
+            last_dump = now;
             for (i, conn) in conns.iter().enumerate().take(3) {
                 match conn.quic.as_ref() {
                     Some(q) => eprintln!("[{i}] ready={} {}", conn.h3_ready, q.debug_state()),
@@ -1356,30 +1306,6 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
             cursor = conn_idx + 1;
             due.set(conn_idx, false);
             let conn = &mut conns[conn_idx];
-            if let Some(deadline) = conn.closing {
-                if deadline <= now {
-                    finish_close(
-                        &submitter,
-                        &mut sq,
-                        conn_idx,
-                        conn,
-                        &tls_config,
-                        connect_timeout,
-                        timeout,
-                        target,
-                        &mut started,
-                        budget,
-                        control.issuing_ended() || (P::ENABLED && !pace.ready()),
-                        &mut transmit_buf,
-                        gso,
-                        &mut retired,
-                        &recv_msg,
-                        narrate,
-                    )?;
-                }
-                schedule.update(conn_idx, conn);
-                continue;
-            }
             if P::ENABLED && conn.fd < 0 && pace.ready() && control.may_start(started) {
                 finish_close(
                     &submitter,
@@ -1395,7 +1321,6 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                     control.issuing_ended(),
                     &mut transmit_buf,
                     gso,
-                    &mut retired,
                     &recv_msg,
                     narrate,
                 )?;
@@ -1449,16 +1374,13 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                         control.issuing_ended() || (P::ENABLED && !pace.ready()),
                         &mut transmit_buf,
                         gso,
-                        now,
-                        &mut retired,
                         &recv_msg,
                         &mut pace,
                         narrate,
                     )?;
                 }
             }
-            // Both input and sending can move recovery deadlines. Closing may
-            // replace the connection even if no later CQE wakes the worker.
+            // Both input and sending can move recovery deadlines.
             schedule.update(conn_idx, conn);
         }
 
@@ -1484,9 +1406,14 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
             sq.sync();
             let bound = control.wait_timeout();
             let wait = schedule.next().map_or(bound, |deadline| {
-                deadline
-                    .saturating_duration_since(Instant::now())
-                    .min(bound)
+                // Reuse the timer check unless we serviced connections or
+                // diagnostics could have blocked before this relative wait.
+                let wait_start = if cursor == 0 && !narrate {
+                    now
+                } else {
+                    Instant::now()
+                };
+                deadline.saturating_duration_since(wait_start).min(bound)
             });
             uring::submit_and_wait_timeout(&submitter, wait, batch)?;
         }
@@ -1499,6 +1426,8 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
             break;
         }
 
+        // Timestamp incoming packets and the QUIC sends they trigger
+        // together. Request latency samples use their own clock reads.
         let now = Instant::now();
         for cqe in &mut cq {
             let (ud, res, flags) = (cqe.user_data(), cqe.result(), cqe.flags());
@@ -1517,10 +1446,6 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
             if generation != conns[conn_idx].generation {
                 if let Some(bid) = io_uring::cqueue::buffer_select(flags) {
                     buf_ring.recycle(bid);
-                }
-                // The kernel is done with what the send pointed at
-                if op == OP_SEND {
-                    complete_retired_send(ud, res, &mut retired, &mut stats);
                 }
                 continue;
             }
@@ -1546,8 +1471,8 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                         recycle(conn);
                         push_front_send(&submitter, &mut sq, conn_idx, conn)?;
                     }
-                    // The CONNECTION_CLOSE has left, so the socket can go
-                    if conn.closing.is_some() && !conn.sending {
+                    // No more queued sends for this closing socket.
+                    if conn.closing && !conn.sending {
                         conn_broken = true;
                     }
                 }
@@ -1594,8 +1519,6 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                     control.issuing_ended(),
                     &mut transmit_buf,
                     gso,
-                    now,
-                    &mut retired,
                     &recv_msg,
                     &mut pace,
                     narrate,
@@ -1604,17 +1527,14 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
         }
 
         // Turn the state machines once for the whole batch of datagrams
-        let now = Instant::now();
         let mut cursor = 0;
         while let Some(conn_idx) = pending.next(cursor) {
             cursor = conn_idx + 1;
             pending.set(conn_idx, false);
             let conn = &mut conns[conn_idx];
-            if !conn.pending || conn.closing.is_some() {
-                conn.pending = false;
+            if !std::mem::take(&mut conn.pending) || conn.closing {
                 continue;
             }
-            conn.pending = false;
             let alive = drive_paced(
                 conn,
                 &mut stats,
@@ -1652,8 +1572,6 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                     control.issuing_ended(),
                     &mut transmit_buf,
                     gso,
-                    now,
-                    &mut retired,
                     &recv_msg,
                     &mut pace,
                     narrate,
@@ -1671,6 +1589,10 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
             schedule.update(index, &conns[index]);
         }
 
+        // Only --timeout needs a fresh timestamp after processing the batch.
+        if schedule.requests.is_none() {
+            continue;
+        }
         let now = Instant::now();
         // A response that never comes would otherwise hold the run open for
         // ever: a wedged server is a result to report, not a reason to wait.
@@ -1718,8 +1640,6 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                 control.issuing_ended(),
                 &mut transmit_buf,
                 gso,
-                now,
-                &mut retired,
                 &recv_msg,
                 &mut pace,
                 narrate,
@@ -1741,14 +1661,13 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
         &mut sq,
         &mut cq,
         &mut conns,
-        &mut retired,
         &mut buf_ring,
         &mut stats,
     )?;
 
     // Best-effort CONNECTION_CLOSE so servers see a clean shutdown
     let now = Instant::now();
-    for (conn_idx, conn) in conns.iter_mut().enumerate() {
+    for conn in &mut conns {
         if let Some(quic) = conn.quic.as_mut() {
             quic.close(proto::H3_NO_ERROR, b"");
             transmit_buf.clear();
@@ -1765,7 +1684,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                 }
             }
         }
-        conn.close(conn_idx, &mut retired);
+        conn.close();
     }
 
     Ok(stats)
@@ -1776,8 +1695,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
 /// Its requests are accounted for now. The socket is not closed yet: the
 /// send in flight - the CONNECTION_CLOSE, on the paths that send one - has
 /// to complete on this socket first, and until it does its buffer is in
-/// use. The close and the reconnect happen when its completion arrives, or
-/// at the deadline set here.
+/// use. The last send CQE triggers the close and possible reconnect.
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn begin_close(
@@ -1795,8 +1713,6 @@ fn begin_close(
     stop: bool,
     transmit_buf: &mut Vec<u8>,
     gso: bool,
-    now: Instant,
-    retired: &mut Vec<Retired>,
     recv_msg: &libc::msghdr,
     narrate: bool,
 ) -> Result<()> {
@@ -1815,8 +1731,6 @@ fn begin_close(
         stop,
         transmit_buf,
         gso,
-        now,
-        retired,
         recv_msg,
         &mut Unlimited,
         narrate,
@@ -1839,13 +1753,12 @@ fn begin_close_paced<P: Pacer, B: RunBudget>(
     stop: bool,
     transmit_buf: &mut Vec<u8>,
     gso: bool,
-    now: Instant,
-    retired: &mut Vec<Retired>,
     recv_msg: &libc::msghdr,
     pace: &mut P,
     narrate: bool,
 ) -> Result<()> {
-    if conn.closing.is_none() {
+    if !conn.closing {
+        conn.closing = true;
         if conn.h3_ready {
             conn.fail_inflight(stats, narrate);
             pace.clear(conn_idx);
@@ -1863,7 +1776,6 @@ fn begin_close_paced<P: Pacer, B: RunBudget>(
             stats.connect_errors += 1;
             *started += 1;
         }
-        conn.closing = Some(now + CLOSE_GRACE);
     }
     if conn.sending {
         return Ok(());
@@ -1882,7 +1794,6 @@ fn begin_close_paced<P: Pacer, B: RunBudget>(
         stop || (P::ENABLED && !pace.ready()),
         transmit_buf,
         gso,
-        retired,
         recv_msg,
         narrate,
     )
@@ -1905,13 +1816,12 @@ fn finish_close<B: RunBudget>(
     stop: bool,
     transmit_buf: &mut Vec<u8>,
     gso: bool,
-    retired: &mut Vec<Retired>,
     recv_msg: &libc::msghdr,
     narrate: bool,
 ) -> Result<()> {
     // Fixed-file SQEs resolve their socket at submission, not when queued.
-    // Bind every pending receive/send to the old slot before replacing it,
-    // including a receive rearmed earlier in this completion batch.
+    // Bind a receive rearmed earlier in this completion batch to the old
+    // slot before replacing it. All sends on this socket have completed.
     sq.sync();
     while !sq.is_empty() {
         match submitter.submit() {
@@ -1932,14 +1842,14 @@ fn finish_close<B: RunBudget>(
             conn.generation,
             OP_RECV,
         ));
-        match submitter.register_sync_cancel(Some(CLOSE_GRACE.into()), cancel) {
+        match submitter.register_sync_cancel(Some(CANCEL_TIMEOUT.into()), cancel) {
             Ok(()) => {}
             // A terminal CQE may already be queued but not yet reaped.
             Err(e) if e.raw_os_error() == Some(libc::ENOENT) => {}
             Err(e) => return Err(e).context("cancel retired UDP receive failed"),
         }
     }
-    conn.close(conn_idx, retired);
+    conn.close();
     if stop || !budget.may_start(*started) {
         submitter
             .register_files_update(conn_idx as u32, &[-1])

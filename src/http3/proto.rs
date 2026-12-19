@@ -76,19 +76,20 @@ pub fn request_bytes(field_section: &[u8], body: &[u8]) -> Vec<u8> {
 
 /// Accept an empty suffix or exactly one complete DATA frame.
 #[inline(always)]
-fn single_data_len(tail: &[u8]) -> Option<u64> {
-    if tail.is_empty() {
-        return Some(0);
+fn single_data_len(tail: &[u8]) -> Option<u16> {
+    const DATA: u8 = FRAME_DATA as u8;
+    match tail {
+        [] => Some(0),
+        [DATA, len @ 0..=63, body @ ..] => {
+            (body.len() == usize::from(*len)).then_some(u16::from(*len))
+        }
+        [DATA, rest @ ..] => {
+            let (len, width) = get_varint(rest)?;
+            let len = u16::try_from(len).ok()?;
+            (usize::from(len) == rest.len() - width).then_some(len)
+        }
+        _ => None,
     }
-    let (&kind, rest) = tail.split_first()?;
-    if u64::from(kind) != FRAME_DATA {
-        return None;
-    }
-    if let [len @ 0..=63, body @ ..] = rest {
-        return (body.len() == usize::from(*len)).then_some(u64::from(*len));
-    }
-    let (len, width) = get_varint(rest)?;
-    (len == (rest.len() - width) as u64).then_some(len)
 }
 
 /// Direct responses keep only the result needed at FIN. If more frames
@@ -126,7 +127,7 @@ impl ResponseReader {
     }
 
     #[inline(always)]
-    fn single_response(data: &[u8]) -> Option<(u16, u16)> {
+    fn single_frames(data: &[u8]) -> Option<(&[u8], u16)> {
         let [kind, len @ 0..=63, rest @ ..] = data else {
             return None;
         };
@@ -134,25 +135,32 @@ impl ResponseReader {
             return None;
         }
         let (section, tail) = rest.split_at_checked(*len as usize)?;
-        let body = u16::try_from(single_data_len(tail)?).ok()?;
-        let status @ 200..=599 = qpack::decode_status(section).ok()?? else {
-            return None;
-        };
-        Some((status, body))
+        let body = single_data_len(tail)?;
+        Some((section, body))
     }
 
     /// Only a complete, standalone response can bypass the per-stream reader.
     #[inline(always)]
     pub(super) fn single_status(data: &[u8], head: bool) -> Option<u16> {
-        let (status, body) = Self::single_response(data)?;
-        (body == 0 || !(head || matches!(status, 204 | 304))).then_some(status)
+        let (section, body) = Self::single_frames(data)?;
+        if head && body != 0 {
+            return None;
+        }
+        if qpack::is_static_ok(section) {
+            return Some(200);
+        }
+        let status @ 200..=599 = qpack::scan_status(section).ok()?? else {
+            return None;
+        };
+        (body == 0 || !matches!(status, 204 | 304)).then_some(status)
     }
 
     #[inline(always)]
     pub fn try_direct(&mut self, data: &[u8]) -> bool {
         if self.streaming.is_none()
             && self.decoded_status == 0
-            && let Some((status, body)) = Self::single_response(data)
+            && let Some((section, body)) = Self::single_frames(data)
+            && let Ok(Some(status @ 200..=599)) = qpack::decode_status(section)
         {
             self.decoded_status = status;
             self.no_body |= matches!(status, 204 | 304);
@@ -530,13 +538,41 @@ mod tests {
     fn direct_data_requires_an_exact_length_at_the_varint_boundary() {
         for len in [0, 1, 63, 64] {
             let mut data = frame(FRAME_DATA, &vec![0; len]);
-            assert_eq!(single_data_len(&data), Some(len as u64));
+            assert_eq!(single_data_len(&data), Some(len as u16));
             assert_eq!(single_data_len(&data[..data.len() - 1]), None);
             data.push(0);
             assert_eq!(single_data_len(&data), None);
         }
         // The peer can encode a short length using a wider varint.
         assert_eq!(single_data_len(&[0, 0x40, 1, 42]), Some(1));
+    }
+
+    #[test]
+    fn standalone_status_requires_valid_boundaries_and_a_final_response() {
+        for (section, expected) in [
+            (&[0, 0, 0xd8][..], None), // 103
+            (&[0, 0, 0xd9], Some(200)),
+            (&[0, 0, 0xff, 1], Some(204)),
+            (&[0, 0, 0xda], Some(304)),
+        ] {
+            let mut bytes = frame(FRAME_HEADERS, section);
+            assert_eq!(ResponseReader::single_status(&bytes, true), expected);
+            bytes.extend(frame(FRAME_DATA, b"x"));
+            assert_eq!(ResponseReader::single_status(&bytes, true), None);
+            assert_eq!(
+                ResponseReader::single_status(&bytes, false),
+                expected.filter(|&code| code == 200)
+            );
+        }
+        let mut bytes = response(25, None, b"x");
+        bytes.pop();
+        assert_eq!(ResponseReader::single_status(&bytes, false), None);
+        let large = response(25, None, &vec![0; 65536]);
+        assert_eq!(ResponseReader::single_status(&large, false), None);
+        let mut reader = ResponseReader::default();
+        reader.feed(&large).unwrap();
+        assert!(reader.complete());
+        assert_eq!(reader.status(), 200);
     }
 
     #[test]

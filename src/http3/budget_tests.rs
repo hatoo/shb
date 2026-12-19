@@ -7,7 +7,6 @@ struct Fixture {
     ring: io_uring::IoUring,
     recv_msg: Box<libc::msghdr>,
     conn: Conn,
-    retired: Vec<Retired>,
     _buffers: BufRing,
     _receiver: UdpSocket,
     tls: Arc<rustls::ClientConfig>,
@@ -47,7 +46,6 @@ impl Fixture {
             ring,
             recv_msg,
             conn,
-            retired: Vec::new(),
             _buffers: buffers,
             _receiver: receiver,
             tls,
@@ -99,8 +97,6 @@ impl Fixture {
             stop,
             &mut Vec::new(),
             false,
-            Instant::now(),
-            &mut self.retired,
             &self.recv_msg,
             false,
         )
@@ -110,7 +106,7 @@ impl Fixture {
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        self.conn.close(0, &mut self.retired);
+        self.conn.close_socket();
     }
 }
 
@@ -144,7 +140,7 @@ fn late_handshake_failure_cannot_consume_another_connections_live_requests() {
     for _ in 0..3 {
         fixture.close(&mut stats, &mut started, budget, false);
         assert_eq!((started, stats.errors, stats.connect_errors), (3, 0, 0));
-        assert!(fixture.conn.closing.is_some());
+        assert!(fixture.conn.closing);
         assert!(fixture.conn.fd >= 0);
     }
     fixture.complete_send();
