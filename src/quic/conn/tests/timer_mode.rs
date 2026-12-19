@@ -85,11 +85,10 @@ fn early_timeout_cannot_probe_in_any_space_while_loss_is_pending() {
             let (chosen, early) = pto(&conn);
             assert_eq!(chosen, probe_space);
             assert!(early < loss);
-            conn.needs_send = false;
             conn.handle_timeout(early);
             assert_eq!(conn.pto_count, 0, "{loss_space:?}/{probe_space:?}");
             assert_eq!(conn.pto_probes, 0);
-            assert!(!conn.needs_send);
+            assert!(!conn.keepalive_pending);
             assert_eq!(
                 conn.spaces[loss_space as usize].sent.bytes_in_flight(),
                 1200
@@ -228,13 +227,13 @@ fn simultaneous_loss_and_pto_recover_without_probes_or_backoff() {
         now + Duration::from_millis(100),
     );
     assert_eq!(pto(&conn).1, loss);
-    conn.handle_timeout(loss);
-    assert_eq!(conn.spaces[1].sent.bytes_in_flight(), 0);
-    assert_eq!((conn.pto_count, conn.pto_probes), (0, 0));
-    assert!(conn.poll_timeout().is_none());
-    conn.needs_send = false;
-    conn.handle_timeout(loss);
-    assert!(!conn.needs_send, "loss is retired once");
+    // Handling the same expiry again must leave recovery idle.
+    for _ in 0..2 {
+        conn.handle_timeout(loss);
+        assert_eq!(conn.spaces[1].sent.bytes_in_flight(), 0);
+        assert_eq!((conn.pto_count, conn.pto_probes), (0, 0));
+        assert!(conn.poll_timeout().is_none());
+    }
 }
 
 #[test]

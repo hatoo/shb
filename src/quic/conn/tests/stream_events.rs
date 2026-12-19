@@ -142,7 +142,7 @@ fn whole_requests_and_a_partial_tail_spend_credit_once() {
             }
         );
     }
-    assert_eq!(conn.send_queue, [8]);
+    assert_eq!(conn.send_queue.ids(), [8]);
     conn.on_frame_lost(Space::Data, frames[0]);
     frames.clear();
     out.clear();
@@ -158,7 +158,7 @@ fn whole_requests_and_a_partial_tail_spend_credit_once() {
         }]
     );
     assert_eq!(conn.data_sent, 10);
-    assert_eq!(conn.send_queue, [8, 0]);
+    assert_eq!(conn.send_queue.ids(), [8, 0]);
 }
 
 #[test]
@@ -168,7 +168,7 @@ fn whole_requests_preserve_queue_order_across_a_gap() {
     conn.max_data_peer = 16;
     conn.test_send_limits(4, 4);
     assert_eq!(conn.send_batch(&request, 4), Some((0, 4)));
-    conn.send_queue.swap(1, 2);
+    swap_queued(&mut conn, 1, 2);
 
     let mut frames = Vec::new();
     conn.fill_data_payload(&mut Vec::new(), 1200, 0, &mut frames, false)
@@ -411,7 +411,7 @@ fn batch_slots_keep_the_shared_request_across_the_datagram_threshold() {
                 Some((request.as_slice(), true))
             );
         }
-        assert_eq!(conn.send_queue, [0, 4, 8]);
+        assert_eq!(conn.send_queue.ids(), [0, 4, 8]);
     }
 }
 
@@ -501,7 +501,10 @@ fn lost_batch_requeues_each_request_without_spending_credit_again() {
         }]
     );
     conn.on_frame_lost(Space::Data, frames[0]);
-    assert_eq!(conn.send_queue, [first, first + 4, first + 8, first + 12]);
+    assert_eq!(
+        conn.send_queue.ids(),
+        [first, first + 4, first + 8, first + 12]
+    );
     // Recovery sends the lost ranges first, followed by separate FINs.
     for (offset, fin, data) in [(0, false, request.as_slice()), (len as u64, true, &[][..])] {
         out.clear();
@@ -537,7 +540,7 @@ fn short_stream_batch_respects_packet_room_credit_and_queue_order() {
         conn.test_send_limits(4100, 4);
         conn.max_data_peer = credit;
         conn.send_batch(&request, 4).unwrap();
-        conn.send_queue.swap(2, 3);
+        swap_queued(&mut conn, 2, 3);
         let mut out = Vec::new();
         let mut frames = Vec::new();
         conn.fill_data_payload(&mut out, budget, 0, &mut frames, false)
@@ -567,9 +570,48 @@ fn short_stream_batch_respects_packet_room_credit_and_queue_order() {
         );
         // The last stream gets a turn only if the packet has room left.
         if budget == 38 {
-            assert_eq!(conn.send_queue, [16392, 16396]);
+            assert_eq!(conn.send_queue.ids(), [16392, 16396]);
         } else {
-            assert_eq!(conn.send_queue, [16396, 16392]);
+            assert_eq!(conn.send_queue.ids(), [16396, 16392]);
         }
+    }
+}
+
+#[test]
+fn short_batch_matches_individual_sends_at_room_and_credit_boundaries() {
+    let first = 0x4000;
+    for len in [1, 27, 63] {
+        let room = 2 * (len + 6) + 10;
+        let credit = (2 * len) as u64;
+        for budget in [room - 1, room, room + 1, MAX_DATAGRAM] {
+            for window in [credit - 1, credit, credit + 1, u64::MAX] {
+                let send = |batched: bool| {
+                    let mut request = SharedRequest::new(vec![42; len]);
+                    if !batched {
+                        request.template = Box::default();
+                    }
+                    let request = Arc::new(request);
+                    let mut conn = client().with_request(Some(request.clone()));
+                    conn.next_bidi = first / 4;
+                    conn.test_send_limits(conn.next_bidi + 4, len as u64);
+                    conn.max_data_peer = window;
+                    conn.send_batch(&request, 4).unwrap();
+                    let mut out = Vec::new();
+                    conn.fill_data_payload(&mut out, budget, 0, &mut Vec::new(), false)
+                        .unwrap();
+                    (out, conn.send_queue.ids(), conn.data_sent)
+                };
+                assert_eq!(send(true), send(false), "{len}/{budget}/{window}");
+            }
+        }
+    }
+}
+
+fn swap_queued(conn: &mut Connection, a: usize, b: usize) {
+    let mut ids = conn.send_queue.ids();
+    ids.swap(a, b);
+    conn.send_queue = SendQueue::default();
+    for id in ids {
+        conn.send_queue.push_batch(id, 1);
     }
 }

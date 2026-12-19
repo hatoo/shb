@@ -76,6 +76,9 @@ fn generation_for(phase: bool, key_phase: bool, pn: u64, rotate_at: u64) -> Gene
     }
 }
 
+mod send_queue;
+use send_queue::SendQueue;
+
 use super::ack::AckState;
 use super::crypto::initial_keys;
 use super::frame::{self, AckRanges, Frame};
@@ -269,7 +272,7 @@ pub struct Connection {
     /// request is written once and then only waits, so walking every open
     /// stream to build each packet is work proportional to the streams in
     /// flight; this keeps it proportional to the streams that have data.
-    send_queue: VecDeque<u64>,
+    send_queue: SendQueue,
     /// Cumulative peer uni limit advertised in our transport parameters. We
     /// never send MAX_STREAMS, and advertise no peer bidirectional streams.
     max_peer_uni: u64,
@@ -300,8 +303,6 @@ pub struct Connection {
     completions: Vec<u64>,
     events: VecDeque<Event>,
     pending_peer_closure: bool,
-    /// Set when something needs sending that is not stream data
-    needs_send: bool,
     /// A PATH_CHALLENGE the peer sent that we owe an answer to
     path_response: Option<[u8; 8]>,
 }
@@ -339,11 +340,10 @@ impl SharedRequest {
         let stride = len + 6;
         let start = out.len();
         out.extend_from_slice(&self.template[..count * stride]);
-        let mut pos = start + 1;
-        for i in 0..count {
-            let id = first + 4 * i as u64;
-            out[pos..pos + 4].copy_from_slice(&((id as u32) | 0x8000_0000).to_be_bytes());
-            pos += stride;
+        let mut encoded = first as u32 | 0x8000_0000;
+        for frame in out[start..].chunks_exact_mut(stride) {
+            frame[1..5].copy_from_slice(&encoded.to_be_bytes());
+            encoded += 4;
         }
         frames.push(SentFrame::StreamBatch { first, count, len });
     }
@@ -653,7 +653,7 @@ impl Connection {
             next_uni: 0,
             request: None,
             streams: H3Ring::new(),
-            send_queue: VecDeque::new(),
+            send_queue: SendQueue::default(),
             max_peer_uni: local_params.initial_max_streams_uni,
             peer_uni: Vec::new(),
             local_uni: Vec::new(),
@@ -669,7 +669,6 @@ impl Connection {
             completions: Vec::new(),
             events: VecDeque::new(),
             pending_peer_closure: false,
-            needs_send: true,
             path_response: None,
         })
     }
@@ -821,7 +820,6 @@ impl Connection {
                 None if !produced => return Ok(()),
                 None => {}
             }
-            self.needs_send = true;
         }
     }
 
@@ -878,6 +876,28 @@ impl Connection {
         }
     }
 
+    /// Avoid building and discarding an empty packet at the end of a GSO
+    /// batch. While handshake keys remain, other spaces may still need output.
+    fn batch_drained(&self) -> bool {
+        let data = &self.spaces[Space::Data as usize];
+        self.send_queue.is_empty()
+            && self.handshake_done
+            && self.connected
+            && self.spaces[Space::Initial as usize].keys.is_none()
+            && !self.local_uni_pending
+            && self.credit_pending.is_empty()
+            && self.retire_pending.is_empty()
+            && self.reset_pending.is_empty()
+            && !self.max_data_owed
+            && !self.should_extend_window()
+            && self.pto_probes == 0
+            && !self.keepalive_pending
+            && data.crypto_sent == data.crypto_out.len()
+            && !data.ack.ack_eliciting_pending
+            && self.path_response.is_none()
+            && self.close_pending.is_none()
+    }
+
     /// Build one datagram's worth of packets into `out`
     ///
     /// Returns how many bytes were written. Packets from different spaces are
@@ -899,6 +919,9 @@ impl Connection {
         // input arrives. Sending application data cannot produce more.
         if !self.connected {
             self.pump_tls()?;
+        }
+        if pad_to.is_some() && self.batch_drained() {
+            return Ok(0);
         }
         let start = out.len();
         let in_flight: usize = Space::ALL
@@ -1210,6 +1233,10 @@ impl Connection {
         })
     }
 
+    fn should_extend_window(&self) -> bool {
+        self.data_received + self.max_data_window / 2 >= self.max_data_local
+    }
+
     /// The 1-RTT half: flow control, then stream data
     fn fill_data_payload(
         &mut self,
@@ -1225,7 +1252,7 @@ impl Connection {
         // Hand the peer more connection-level credit once it has used enough
         // of what it has that another window would not arrive in time
         let window = self.max_data_window;
-        let extend_window = self.data_received + window / 2 >= self.max_data_local;
+        let extend_window = self.should_extend_window();
         if extend_window {
             self.max_data_owed = true;
         }
@@ -1325,7 +1352,7 @@ impl Connection {
         // until a gap or partial send requires individual handling.
         if let Some(shared) = &self.request
             && !request.is_empty()
-            && let Some(&first) = self.send_queue.front()
+            && let Some((first, run)) = self.send_queue.front()
             && let Some(slots) = self.streams.slots_from_mut(first)
         {
             let len = request.len();
@@ -1334,22 +1361,22 @@ impl Connection {
                 && (0x4000..0x4000_0000).contains(&first)
                 && self.send_queue.len() > 1
             {
-                let mut available = room(out).min(shared.template.len());
-                let mut credit = self.max_data_peer.saturating_sub(self.data_sent);
-                for (&id, slot) in self.send_queue.iter().zip(slots) {
+                // Match the individual sender's 16-byte header allowance.
+                // Each complete template frame actually uses six header bytes.
+                let available = room(out).min(shared.template.len());
+                let mut limit = available.saturating_sub(10) / (len + 6);
+                limit = limit.min(((0x4000_0000 - first) / 4) as usize);
+                let credit = self.max_data_peer.saturating_sub(self.data_sent);
+                if credit < (limit * len) as u64 {
+                    limit = (credit / len as u64) as usize;
+                }
+                for slot in slots.iter_mut().take(limit.min(run)) {
                     let Some(pair) = slot else { break };
-                    if id != first + 4 * consumed as u64
-                        || id >= 0x4000_0000
-                        || available < len + 16
-                        || credit < len as u64
-                        || pair.whole != WholeSend::Ready(len as u16)
-                    {
+                    if pair.whole != WholeSend::Ready(len as u16) {
                         break;
                     }
                     pair.whole = WholeSend::Sent(len as u16);
                     pair.queued = false;
-                    available -= len + 6;
-                    credit -= len as u64;
                     consumed += 1;
                 }
                 if consumed != 0 {
@@ -1357,16 +1384,15 @@ impl Connection {
                 }
             } else {
                 let mut credit = self.max_data_peer.saturating_sub(self.data_sent);
-                for (&id, slot) in self.send_queue.iter().zip(slots) {
+                for slot in slots.iter_mut().take(run) {
+                    let id = first + 4 * consumed as u64;
                     let Some(pair) = slot else { break };
-                    if id != first + 4 * consumed as u64
-                        || !pair.try_send_whole(
-                            &mut self.pool,
-                            len,
-                            room(out).saturating_sub(16),
-                            credit,
-                        )
-                    {
+                    if !pair.try_send_whole(
+                        &mut self.pool,
+                        len,
+                        room(out).saturating_sub(16),
+                        credit,
+                    ) {
                         break;
                     }
                     frame::put_stream(out, id, 0, true, request);
@@ -1384,7 +1410,7 @@ impl Connection {
             if consumed > 0 {
                 self.data_sent += (consumed * len) as u64;
                 ack_eliciting = true;
-                self.send_queue.drain(..consumed);
+                self.send_queue.consume(consumed);
             }
         }
         let mut turns = self.send_queue.len();
@@ -1423,7 +1449,7 @@ impl Connection {
             }
             pair.queued = send.has_pending();
             if pair.queued {
-                self.send_queue.push_back(id);
+                self.send_queue.push_batch(id, 1);
             }
         }
         Ok(ack_eliciting)
@@ -1652,9 +1678,6 @@ impl Connection {
         self.spaces[space as usize]
             .ack
             .record(pn, ack_eliciting, now);
-        if ack_eliciting {
-            self.needs_send = true;
-        }
         self.pto_count = 0;
         self.pto_probes = 0;
         Ok((end, true))
@@ -1763,7 +1786,6 @@ impl Connection {
             // Issued and withdrawn by frames that crossed on the wire; the
             // peer still needs to hear it was retired
             self.retire_pending.push(seq);
-            self.needs_send = true;
             return Ok(());
         }
         if let Some(known) = self.peer_cids.iter().find(|c| c.seq == seq) {
@@ -1785,7 +1807,6 @@ impl Connection {
                     i += 1;
                 }
             }
-            self.needs_send = true;
         }
         // The peer may only issue as many as shb said it would hold. One that
         // issues more is not worth closing over: the extra ID is simply not
@@ -1823,7 +1844,6 @@ impl Connection {
         let final_size = send.reset();
         self.reset_pending.push((id, error, final_size));
         self.events.push_back(Event::Stopped(id));
-        self.needs_send = true;
     }
 
     #[cold]
@@ -1844,7 +1864,6 @@ impl Connection {
     #[inline(never)]
     fn on_path_challenge(&mut self, data: &[u8]) -> Result<()> {
         self.path_response = Some(<[u8; 8]>::try_from(data)?);
-        self.needs_send = true;
         Ok(())
     }
 
@@ -2003,9 +2022,6 @@ impl Connection {
             .detect_lost(now, loss_delay);
         self.on_lost_packets(space, &lost, now);
         self.spaces[space as usize].loss_deadline = deadline;
-        if !lost.is_empty() {
-            self.needs_send = true;
-        }
         self.recycle(&mut lost);
         self.recycle(&mut acked);
         self.acked = acked;
@@ -2230,7 +2246,6 @@ impl Connection {
         self.spaces[Space::Initial as usize].loss_deadline = None;
         self.pto_count = 0;
         self.pto_probes = 0;
-        self.needs_send = true;
         Ok(())
     }
 
@@ -2421,7 +2436,7 @@ impl Connection {
             return;
         }
         pair.queued = true;
-        self.send_queue.push_back(id);
+        self.send_queue.push_batch(id, 1);
     }
 
     /// Open a bidirectional stream, if the peer's limit allows another
@@ -2479,7 +2494,6 @@ impl Connection {
         let first = client_stream_id(Dir::Bi, self.next_bidi);
         self.next_bidi += count as u64;
         self.unanswered += count as u64;
-        self.needs_send = true;
         // The request and initial credit are identical for the whole batch.
         // Construct ready slots directly, without staging a pair per iteration.
         if (1..=MAX_DATAGRAM).contains(&data.len()) {
@@ -2506,8 +2520,7 @@ impl Connection {
                 }),
             );
         }
-        self.send_queue
-            .extend((0..count).map(|i| first + 4 * i as u64));
+        self.send_queue.push_batch(first, count);
         Some((first, count))
     }
 
@@ -2520,7 +2533,6 @@ impl Connection {
     /// `initial_max_stream_data` leaves a remainder for `write` later.
     pub fn send_oneshot(&mut self, data: &[u8]) -> Option<(u64, usize)> {
         let (id, mut pair) = self.new_bidi_stream()?;
-        self.needs_send = true;
         let n = if self
             .request
             .as_ref()
@@ -2538,12 +2550,11 @@ impl Connection {
         // A stream this new cannot already be queued
         pair.queued = true;
         self.streams.push(id, pair);
-        self.send_queue.push_back(id);
+        self.send_queue.push_batch(id, 1);
         Some((id, n))
     }
 
     pub fn write(&mut self, id: u64, data: &[u8]) -> usize {
-        self.needs_send = true;
         let n = if let Some(request) = &self.request
             && let Some(pair) = self.streams.get_mut(id)
         {
@@ -2556,7 +2567,6 @@ impl Connection {
     }
 
     pub fn finish(&mut self, id: u64) {
-        self.needs_send = true;
         if let Some(send) = self.send_mut(id) {
             send.finish();
         }
@@ -2594,7 +2604,6 @@ impl Connection {
         let n = recv.consume(f)?;
         if recv.wants_credit(window) {
             self.queue_credit(id);
-            self.needs_send = true;
         }
         Ok(n)
     }
@@ -2655,7 +2664,6 @@ impl Connection {
             if !send.is_reset() && !send.fully_sent() {
                 let final_size = send.reset();
                 self.reset_pending.push((id, cancel, final_size));
-                self.needs_send = true;
             }
             pair.retired = true;
             false
@@ -2934,7 +2942,6 @@ impl Connection {
             // a peer that has gone quiet is gone
             self.keepalive_pending = true;
             self.next_keepalive = self.idle_timeout().map(|t| now + t / 2);
-            self.needs_send = true;
             return;
         }
         if let Some(at) = self.loss_deadline() {
@@ -2952,7 +2959,6 @@ impl Connection {
                 self.spaces[space as usize].loss_deadline = deadline;
                 self.recycle(&mut lost);
             }
-            self.needs_send = true;
             return;
         }
         // A probe timeout: send something the peer has to acknowledge, so a
@@ -2986,7 +2992,6 @@ impl Connection {
             // without another timeout
             self.pto_probes = 2;
             self.pto_space = space;
-            self.needs_send = true;
         }
     }
 
@@ -3130,6 +3135,39 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    #[test]
+    fn padded_segments_drain_control_frames_without_stream_data() {
+        let mut conn = client();
+        conn.test_data_sender(4096, true);
+        conn.connected = true;
+        let now = Instant::now();
+        let mut out = Vec::new();
+        let mut segment = |conn: &mut Connection| {
+            let before = out.len();
+            let n = conn.poll_transmit(now, &mut out, Some(1200)).unwrap();
+            assert_eq!(out.len() - before, n);
+            n
+        };
+
+        // Both probes are owed even when the send queue is empty.
+        assert_eq!(segment(&mut conn), 1200);
+        assert_eq!(segment(&mut conn), 1200);
+        assert!(conn.batch_drained());
+        assert_eq!(segment(&mut conn), 0);
+
+        conn.spaces[Space::Data as usize].ack.record(1, true, now);
+        assert_eq!(segment(&mut conn), 1200);
+        assert!(conn.batch_drained());
+
+        conn.data_received = conn.max_data_window / 2;
+        assert_eq!(segment(&mut conn), 1200);
+        assert_eq!(
+            conn.max_data_local,
+            conn.data_received + conn.max_data_window
+        );
+        assert!(conn.batch_drained());
     }
 
     #[test]
@@ -3373,7 +3411,7 @@ mod tests {
             }]
         );
         // Blocked data and the lost stream's FIN each need one more turn.
-        assert_eq!(conn.send_queue, [blocked, lost]);
+        assert_eq!(conn.send_queue.ids(), [blocked, lost]);
         for id in [blocked, lost] {
             assert!(conn.stream_mut(id).unwrap().queued);
         }
@@ -4657,7 +4695,7 @@ mod tests {
             );
             assert_eq!(conn.pool.spares.len(), 1, "the same buffers are reused");
             assert!(conn.reset_pending.is_empty());
-            conn.send_queue.clear();
+            conn.send_queue = SendQueue::default();
             while conn.poll_event().is_some() {}
         }
         assert_eq!(conn.streams.base_stream(), 256);
