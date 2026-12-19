@@ -593,7 +593,7 @@ fn successful_terminal_completions_rearm_after_cq_pressure_without_losing_bytes(
                 );
                 terminal_successes += usize::from(!io_uring::cqueue::more(cqe.flags()));
             }
-            assert!(!complete(
+            assert!(!complete::<crate::rate::Unlimited>(
                 &mut conn,
                 &mut stats,
                 minstant::Instant::now(),
@@ -654,7 +654,7 @@ fn truncated_kernel_completion_returns_its_buffer_without_counting_partial_bytes
         .unwrap();
         cq.sync();
         for cqe in &mut cq {
-            let broken = complete(
+            let broken = complete::<crate::rate::Unlimited>(
                 &mut conn,
                 &mut stats,
                 minstant::Instant::now(),
@@ -690,7 +690,7 @@ fn success_without_a_selected_buffer_is_not_silently_counted() {
     let mut conn = Conn::new();
     conn.recv_armed = true;
     let mut stats = crate::stats::Stats::default();
-    assert!(complete(
+    assert!(complete::<crate::rate::Unlimited>(
         &mut conn,
         &mut stats,
         minstant::Instant::now(),

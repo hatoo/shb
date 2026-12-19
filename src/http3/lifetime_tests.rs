@@ -170,7 +170,7 @@ impl Fixture {
         let (submitter, mut sq, _) = self.ring.split();
         match op {
             OP_RECV => {
-                assert!(!recv::complete(
+                assert!(!recv::complete::<crate::rate::Unlimited>(
                     &mut self.conn,
                     &mut self.stats,
                     Instant::now(),

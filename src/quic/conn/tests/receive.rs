@@ -73,7 +73,7 @@ fn receive_batch_uses_last_authenticated_receive_or_first_send() {
     let mut conn = receiver();
     let start = Instant::now();
     let idle = conn.idle_timeout().unwrap();
-    let mut deliver = |_: u64, _: &[u8]| false;
+    let mut deliver = |_: u64, _: &[u8], _: Option<&mut u16>| false;
     for pn in 0..2 {
         let mut packet = protected(&conn, Space::Data, pn, &[frame::PING as u8]);
         conn.handle_datagram_with(start + Duration::from_millis(pn), &mut packet, &mut deliver)
@@ -548,7 +548,7 @@ fn short_fins_share_credit_across_duplicates_resets_and_errors() {
         frame::put_reset_stream(&mut payload, c, 0, 2);
         frame::put_stream(&mut payload, d, 0, true, b"ok");
         let mut packet = protected(&conn, Space::Data, 0, &payload);
-        let result = conn.handle_packet(Instant::now(), &mut packet, &mut |_, _| true);
+        let result = conn.handle_packet(Instant::now(), &mut packet, &mut |_, _, _| true);
         if limit == 8 {
             result.unwrap();
         } else {

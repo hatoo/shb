@@ -126,15 +126,33 @@ impl ResponseReader {
     }
 
     #[inline(always)]
+    fn single_response(data: &[u8]) -> Option<(u16, u16)> {
+        let [kind, len @ 0..=63, rest @ ..] = data else {
+            return None;
+        };
+        if u64::from(*kind) != FRAME_HEADERS {
+            return None;
+        }
+        let (section, tail) = rest.split_at_checked(*len as usize)?;
+        let body = u16::try_from(single_data_len(tail)?).ok()?;
+        let status @ 200..=599 = qpack::decode_status(section).ok()?? else {
+            return None;
+        };
+        Some((status, body))
+    }
+
+    /// Only a complete, standalone response can bypass the per-stream reader.
+    #[inline(always)]
+    pub(super) fn single_status(data: &[u8], head: bool) -> Option<u16> {
+        let (status, body) = Self::single_response(data)?;
+        (body == 0 || !(head || matches!(status, 204 | 304))).then_some(status)
+    }
+
+    #[inline(always)]
     pub fn try_direct(&mut self, data: &[u8]) -> bool {
         if self.streaming.is_none()
             && self.decoded_status == 0
-            && let [kind, len @ 0..=63, rest @ ..] = data
-            && u64::from(*kind) == FRAME_HEADERS
-            && let Some((section, tail)) = rest.split_at_checked(*len as usize)
-            && let Some(body) = single_data_len(tail)
-            && let Ok(body) = u16::try_from(body)
-            && let Ok(Some(status @ 200..=599)) = qpack::decode_status(section)
+            && let Some((status, body)) = Self::single_response(data)
         {
             self.decoded_status = status;
             self.no_body |= matches!(status, 204 | 304);
@@ -529,6 +547,10 @@ mod tests {
                     let bytes = response(code, None, &vec![0; len]);
                     let mut buffered = ResponseReader::new(head);
                     buffered.feed(&bytes).unwrap();
+                    assert_eq!(
+                        ResponseReader::single_status(&bytes, head),
+                        buffered.complete().then_some(buffered.status())
+                    );
                     let mut direct = ResponseReader::new(head);
                     assert!(direct.try_direct(&bytes));
                     assert_eq!(direct.status(), 0);

@@ -71,13 +71,13 @@ fn filling_a_gap_completes_once_but_empty_fin_after_consumption_stays_separate()
 #[test]
 fn direct_fin_replaces_adjacent_readable_and_leaves_no_buffered_bytes() {
     let (mut conn, a, b) = fixture();
-    conn.on_stream_with(a, 0, b"headers", false, &mut |_, _| true)
+    conn.on_stream_with(a, 0, b"headers", false, &mut |_, _, _| true)
         .unwrap();
-    conn.on_stream_with(a, 7, b"body", true, &mut |_, _| true)
+    conn.on_stream_with(a, 7, b"body", true, &mut |_, _, _| true)
         .unwrap();
-    conn.on_stream_with(a, 7, b"body", true, &mut |_, _| panic!())
+    conn.on_stream_with(a, 7, b"body", true, &mut |_, _, _| panic!())
         .unwrap();
-    conn.on_stream_with(b, 0, b"all", true, &mut |_, _| true)
+    conn.on_stream_with(b, 0, b"all", true, &mut |_, _, _| true)
         .unwrap();
     assert_eq!(
         events(&mut conn),
@@ -192,7 +192,7 @@ fn direct_fins_stop_batching_at_the_first_buffered_event() {
     conn.max_streams_bidi = 4;
     let [a, b, c, d] = std::array::from_fn(|_| conn.open_bi().unwrap());
     for id in [b, a, c, d] {
-        conn.on_stream_with(id, 0, b"x", true, &mut |_, _| id != c)
+        conn.on_stream_with(id, 0, b"x", true, &mut |_, _, _| id != c)
             .unwrap();
     }
     let batch = conn.take_completions();
@@ -212,7 +212,7 @@ fn direct_fins_stop_batching_at_the_first_buffered_event() {
 fn polling_one_event_at_a_time_preserves_the_direct_fin_prefix() {
     let (mut conn, a, b) = fixture();
     for id in [b, a] {
-        conn.on_stream_with(id, 0, b"x", true, &mut |_, _| true)
+        conn.on_stream_with(id, 0, b"x", true, &mut |_, _, _| true)
             .unwrap();
     }
     conn.on_stream(3, 0, b"control", false).unwrap();
@@ -244,7 +244,7 @@ fn sent_whole_requests() -> (Connection, Vec<SentFrame>) {
 fn whole_request_acks_and_responses_can_arrive_in_either_order() {
     let (mut conn, frames) = sent_whole_requests();
     conn.on_frame_acked(frames[0]);
-    assert!(conn.streams.get_mut(0).unwrap().whole == WholeSend::Acked(4));
+    assert!(conn.streams.get_mut(0).unwrap().whole == WholeSend::Acked);
     // Buffer both responses before retirement so both allocations are live.
     for id in [0, 4] {
         conn.on_stream(id, 0, b"ok", true).unwrap();
@@ -324,13 +324,13 @@ fn late_whole_ack_cancels_queued_retransmission_without_spending_credit() {
 fn direct_response_preserves_final_size_and_credit_for_late_frames() {
     let (mut conn, a, b) = fixture();
     for id in [a, b] {
-        conn.on_stream_with(id, 0, b"abc", true, &mut |_, _| true)
+        conn.on_stream_with(id, 0, b"abc", true, &mut |_, _, _| true)
             .unwrap();
         assert!(conn.streams.get_mut(id).unwrap().buffers.is_none());
     }
     assert_eq!(conn.take_completions(), [a, b]);
     conn.max_data_local = conn.data_received;
-    conn.on_stream_with(a, 0, b"abc", true, &mut |_, _| panic!())
+    conn.on_stream_with(a, 0, b"abc", true, &mut |_, _, _| panic!())
         .unwrap();
     conn.on_reset(b, 0, 3).unwrap();
     for err in [
@@ -356,7 +356,7 @@ fn direct_response_checks_both_limits_before_delivery() {
         }
         let id = conn.open_bi().unwrap();
         let error = conn
-            .on_stream_with(id, 0, b"abc", true, &mut |_, _| panic!())
+            .on_stream_with(id, 0, b"abc", true, &mut |_, _, _| panic!())
             .unwrap_err();
         assert_eq!(
             error.downcast_ref::<RecvError>(),
@@ -364,7 +364,7 @@ fn direct_response_checks_both_limits_before_delivery() {
         );
         assert_eq!(conn.data_received, 0);
         assert_eq!(conn.unanswered, 1);
-        conn.on_stream_with(id, 0, b"ab", true, &mut |_, _| true)
+        conn.on_stream_with(id, 0, b"ab", true, &mut |_, _, _| true)
             .unwrap();
         assert_eq!(conn.take_completions(), [id]);
     }
@@ -377,10 +377,13 @@ fn whole_exchange_never_acquires_buffers_even_when_a_spare_is_available() {
     conn.pool.spares.push(spare);
     conn.on_frame_acked(frames[0]);
     for id in [0, 4] {
-        conn.on_stream_with(id, 0, b"ok", true, &mut |_, _| true)
-            .unwrap();
+        conn.on_stream_with(id, 0, b"ok", true, &mut |_, _, result| {
+            *result.unwrap() = 200;
+            true
+        })
+        .unwrap();
         assert!(conn.stream_mut(id).unwrap().buffers.is_none());
-        conn.retire_finished(id, 0x10c);
+        assert_eq!(conn.retire_finished(id, 0x10c), 200);
     }
     conn.on_frame_acked(frames[1]);
     assert!(conn.streams.is_empty());
@@ -472,7 +475,7 @@ fn batch_ack_recycles_only_retired_requests() {
     conn.on_frame_acked(frames[0]);
     assert_eq!(conn.pool.spares.len(), 2);
     assert_eq!(conn.streams.len(), 1);
-    assert!(conn.streams.get_mut(first + 4).unwrap().whole == WholeSend::Acked(4));
+    assert!(conn.streams.get_mut(first + 4).unwrap().whole == WholeSend::Acked);
     conn.on_stream(first + 4, 0, b"ok", true).unwrap();
     conn.retire_finished(first + 4, 0x10c);
     assert!(conn.streams.is_empty());
@@ -614,4 +617,10 @@ fn swap_queued(conn: &mut Connection, a: usize, b: usize) {
     for id in ids {
         conn.send_queue.push_batch(id, 1);
     }
+}
+
+#[test]
+#[cfg(target_pointer_width = "64")]
+fn direct_result_fits_in_pair() {
+    assert_eq!(std::mem::size_of::<Option<StreamPair>>(), 16);
 }

@@ -973,8 +973,10 @@ fn drive_paced<P: Pacer, B: RunBudget>(
             }) else {
                 continue;
             };
+            let direct = quic.retire_finished(id, proto::H3_REQUEST_CANCELLED);
+            let status = if direct != 0 { direct } else { status };
             pace.trace_status(conn_idx, id, status);
-            if complete {
+            if direct != 0 || complete {
                 if P::ENABLED || P::TRACE {
                     pace.record(stats, status, start, conn_idx, id);
                 } else {
@@ -990,7 +992,6 @@ fn drive_paced<P: Pacer, B: RunBudget>(
                 stats.errors += 1;
                 pace.discard(conn_idx, id);
             }
-            quic.retire_finished(id, proto::H3_REQUEST_CANCELLED);
         }
         batch.finish(stats);
         quic.reuse_completions(std::mem::take(&mut fins));
@@ -1555,7 +1556,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                     changed.set(conn_idx, true);
                     let conn = &mut conns[conn_idx];
                     let was_pending = conn.pending;
-                    conn_broken = recv::complete(
+                    conn_broken = recv::complete::<P>(
                         conn,
                         &mut stats,
                         now,
