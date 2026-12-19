@@ -34,7 +34,33 @@ pub type H2Ring<T> = Ring<T, 1, 1>;
 /// HTTP/3 client bidirectional streams are 0, 4, 8 (RFC 9000 Section 2.1)
 pub type H3Ring<T> = Ring<T, 2, 0>;
 
+/// Defer trimming until every removal in a batch has been applied.
+/// The exclusive borrow keeps the ring's stale front private until then.
+pub(crate) struct Removals<'a, T>(&'a mut H3Ring<T>);
+
+impl<T> Drop for Removals<'_, T> {
+    fn drop(&mut self) {
+        if matches!(self.0.slots.get(self.0.head), Some(None)) {
+            self.0.settle();
+        }
+    }
+}
+
+impl<T> Removals<'_, T> {
+    #[inline(always)]
+    pub fn take_if(&mut self, id: u64, release: impl FnOnce(&mut T) -> bool) -> Option<T> {
+        let i = self.0.index(id)?;
+        let item = self.0.slots[i].take_if(release)?;
+        self.0.open -= 1;
+        Some(item)
+    }
+}
+
 impl<T> H3Ring<T> {
+    pub fn removals(&mut self) -> Removals<'_, T> {
+        Removals(self)
+    }
+
     /// Update a live stream and take it only if the update permits recycling.
     #[inline(always)]
     pub fn take_if(&mut self, id: u64, release: impl FnOnce(&mut T) -> bool) -> Option<T> {
@@ -48,17 +74,7 @@ impl<T> H3Ring<T> {
     /// A stale or duplicate FIN cannot retire another request.
     #[inline]
     pub fn remove_batch(&mut self, ids: &[u64], mut visit: impl FnMut(u64, &T)) {
-        // Keep the front valid even if the visitor unwinds.
-        struct Trim<'a, T>(&'a mut H3Ring<T>);
-        impl<T> Drop for Trim<'_, T> {
-            fn drop(&mut self) {
-                if matches!(self.0.slots.get(self.0.head), Some(None)) {
-                    self.0.settle();
-                }
-            }
-        }
-
-        let ring = Trim(self);
+        let ring = self.removals();
         for &id in ids {
             let Some(i) = ring.0.index(id) else { continue };
             let slot = &mut ring.0.slots[i];
