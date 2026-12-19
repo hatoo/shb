@@ -337,13 +337,16 @@ impl<T, const SHIFT: u32, const OFFSET: u64> Ring<T, SHIFT, OFFSET> {
     /// Advance past completed requests and clear the slots if drained.
     #[cold]
     fn settle(&mut self) {
-        while matches!(self.slots.get(self.head), Some(None)) {
-            self.head += 1;
-        }
-        if self.head == self.slots.len() {
-            self.first += self.head as u64;
+        // Out-of-order completions can leave a long run of empty slots.
+        // When the last request finishes there is no live slot to find.
+        if self.open == 0 {
+            self.first += self.slots.len() as u64;
             self.slots.clear();
             self.head = 0;
+            return;
+        }
+        while matches!(self.slots.get(self.head), Some(None)) {
+            self.head += 1;
         }
     }
 
@@ -512,6 +515,19 @@ mod tests {
     /// HTTP/2: client streams are 1, 3, 5
     fn h2() -> H2Ring<u32> {
         H2Ring::new()
+    }
+
+    #[test]
+    fn last_completion_skips_a_retired_suffix_and_preserves_the_next_id() {
+        let mut ring = h3();
+        ring.extend_streams(16, 0..128);
+        for n in (0..128).rev() {
+            assert_eq!(ring.take(16 + 4 * n), Some(n as u32));
+        }
+        assert_eq!(ring.footprint(), 0);
+        assert_eq!(ring.base_stream(), 132);
+        ring.push(528, 128);
+        assert_eq!(ring.take(528), Some(128));
     }
 
     #[test]

@@ -1670,7 +1670,14 @@ impl Connection {
         let payload_range = payload_start..payload_start + plain;
         // The caller owns buf independently of self. Frame handlers consume
         // borrowed data synchronously, so read the decrypted packet in place.
-        for f in frame::Iter::new(&buf[payload_range]) {
+        let mut frames = frame::Iter::new(&buf[payload_range]);
+        loop {
+            if let Some((id, data)) = frames.short_fin() {
+                ack_eliciting = true;
+                self.on_stream_with(id, 0, data, true, deliver)?;
+                continue;
+            }
+            let Some(f) = frames.next() else { break };
             let f = f?;
             ack_eliciting |= f.ack_eliciting();
             self.handle_frame_with(space, f, now, deliver)?;
@@ -2688,6 +2695,7 @@ impl Connection {
         self.on_stream_with(id, offset, data, fin, &mut |_, _| false)
     }
 
+    #[inline(always)]
     fn on_stream_with(
         &mut self,
         id: u64,
