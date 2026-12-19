@@ -606,6 +606,61 @@ fn short_stream_batch_respects_packet_room_credit_and_queue_order() {
 }
 
 #[test]
+fn short_batch_keeps_only_the_ready_prefix() {
+    let first = 0x4000;
+    let request = SharedRequest::new(b"test".to_vec());
+    for stop in [0, 1, 3] {
+        for hole in [false, true] {
+            let mut slots = std::array::from_fn::<_, 4, _>(|_| {
+                let mut pair = StreamPair::new();
+                pair.whole = WholeSend::Ready;
+                pair.queued = true;
+                Some(pair)
+            });
+            if hole {
+                slots[stop] = None;
+            } else {
+                slots[stop].as_mut().unwrap().whole = WholeSend::General;
+            }
+            let mut out = vec![0xaa, 0xbb];
+            let mut expected = out.clone();
+            let mut frames = Vec::new();
+            assert_eq!(
+                request.put_batch(&mut out, &mut frames, first, &mut slots),
+                stop
+            );
+            for (i, slot) in slots.iter().enumerate() {
+                if i < stop {
+                    frame::put_stream(&mut expected, first + 4 * i as u64, 0, true, &request);
+                    assert!(
+                        slot.as_ref()
+                            .is_some_and(|pair| !pair.queued && pair.whole == WholeSend::Sent)
+                    );
+                } else if i > stop {
+                    assert!(
+                        slot.as_ref()
+                            .is_some_and(|pair| pair.queued && pair.whole == WholeSend::Ready)
+                    );
+                }
+            }
+            assert_eq!(out, expected);
+            if stop == 0 {
+                assert!(frames.is_empty());
+            } else {
+                assert_eq!(
+                    frames,
+                    [SentFrame::StreamBatch {
+                        first,
+                        count: stop,
+                        len: request.len()
+                    }]
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn short_batch_matches_individual_sends_at_room_and_credit_boundaries() {
     let first = 0x4000;
     for len in [1, 27, 63] {
