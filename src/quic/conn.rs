@@ -461,6 +461,59 @@ struct StreamPair {
     queued: bool,
 }
 
+pub struct Retirements<'a> {
+    streams: crate::inflight::Removals<'a, StreamPair>,
+    pool: &'a mut StreamPool,
+    resets: &'a mut Vec<(u64, u64, u64)>,
+    unanswered: &'a mut u64,
+}
+
+impl Retirements<'_> {
+    /// A FIN or RESET_STREAM already accounted for the response.
+    /// Return the saved application result even if send ACKs are pending.
+    #[inline(always)]
+    pub fn finished(&mut self, id: u64, cancel: u64) -> u16 {
+        self.retire_inner::<true>(id, cancel)
+    }
+
+    /// The send side may not be: a request body the server answered before
+    /// it had all arrived, or a request whose acknowledgement has not come
+    /// back yet. Dropping the stream then left a STOP_SENDING in the next
+    /// datagram, or the loss of a body packet, with no stream to act on -
+    /// no RESET_STREAM, no resend - so the server never saw the stream end
+    /// and its stream credit leaked. Against Caddy, POST -d @1MiB -p 100
+    /// -n 1000 ended with 500 errors in 45 seconds. The rest of a body the
+    /// server answered without is not wanted: the stream is reset with
+    /// `cancel`, as curl does. Either way the stream stays until the peer
+    /// has acknowledged everything, and nothing more is reported about it.
+    #[inline(always)]
+    fn retire_inner<const FINISHED: bool>(&mut self, id: u64, cancel: u64) -> u16 {
+        let mut result = 0;
+        if let Some(pair) = self.streams.take_if(id, |pair| {
+            if FINISHED {
+                result = pair.result;
+                debug_assert!(pair.receive.finished());
+            } else if !pair.receive.finished() {
+                pair.receive = ReceiveState::FINISHED;
+                *self.unanswered -= 1;
+            }
+            match pair.whole {
+                WholeSend::Acked => return true,
+                WholeSend::Sent => {
+                    pair.retired = true;
+                    return false;
+                }
+                WholeSend::Ready | WholeSend::General => {}
+            }
+            pair.retire_send(self.pool, self.resets, id, cancel)
+        }) && let Some(buffers) = pair.buffers
+        {
+            self.pool.recycle(buffers, pair.whole, pair.receive);
+        }
+        result
+    }
+}
+
 impl StreamPair {
     /// Requests outside the whole-send path may need a RESET_STREAM
     /// if the peer answered before we sent the entire body.
@@ -2665,53 +2718,23 @@ impl Connection {
         self.events.push_back(Event::Readable(id));
     }
 
-    /// A FIN or RESET_STREAM already accounted for the response.
-    /// Return the saved application result even if send ACKs are pending.
-    #[inline(always)]
+    /// Retire a group of responses with one trim of the QUIC stream ring.
+    pub fn retirements(&mut self) -> Retirements<'_> {
+        Retirements {
+            streams: self.streams.removals(),
+            pool: &mut self.pool,
+            resets: &mut self.reset_pending,
+            unanswered: &mut self.unanswered,
+        }
+    }
+
     pub fn retire_finished(&mut self, id: u64, cancel: u64) -> u16 {
-        self.retire_inner::<true>(id, cancel)
+        self.retirements().finished(id, cancel)
     }
 
     /// The worker may have given up before the response ended (GOAWAY).
     pub fn retire(&mut self, id: u64, cancel: u64) {
-        self.retire_inner::<false>(id, cancel);
-    }
-
-    /// The send side may not be: a request body the server answered before
-    /// it had all arrived, or a request whose acknowledgement has not come
-    /// back yet. Dropping the stream then left a STOP_SENDING in the next
-    /// datagram, or the loss of a body packet, with no stream to act on -
-    /// no RESET_STREAM, no resend - so the server never saw the stream end
-    /// and its stream credit leaked. Against Caddy, POST -d @1MiB -p 100
-    /// -n 1000 ended with 500 errors in 45 seconds. The rest of a body the
-    /// server answered without is not wanted: the stream is reset with
-    /// `cancel`, as curl does. Either way the stream stays until the peer
-    /// has acknowledged everything, and nothing more is reported about it.
-    #[inline(always)]
-    fn retire_inner<const FINISHED: bool>(&mut self, id: u64, cancel: u64) -> u16 {
-        let mut result = 0;
-        if let Some(pair) = self.streams.take_if(id, |pair| {
-            if FINISHED {
-                result = pair.result;
-                debug_assert!(pair.receive.finished());
-            } else if !pair.receive.finished() {
-                pair.receive = ReceiveState::FINISHED;
-                self.unanswered -= 1;
-            }
-            match pair.whole {
-                WholeSend::Acked => return true,
-                WholeSend::Sent => {
-                    pair.retired = true;
-                    return false;
-                }
-                WholeSend::Ready | WholeSend::General => {}
-            }
-            pair.retire_send(&mut self.pool, &mut self.reset_pending, id, cancel)
-        }) && let Some(buffers) = pair.buffers
-        {
-            self.pool.recycle(buffers, pair.whole, pair.receive);
-        }
-        result
+        self.retirements().retire_inner::<false>(id, cancel);
     }
 
     /// Called only for server-initiated streams, before lookup or allocation.

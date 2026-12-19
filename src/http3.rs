@@ -963,32 +963,35 @@ fn drive_paced<P: Pacer, B: RunBudget>(
         // Count all successes before applying the retry limit to rejected
         // streams, regardless of the order of FINs and resets in this batch.
         let mut batch = ResponseBatch::default();
-        conn.streams.remove_batch(&fins, |id, inflight| {
-            let direct = quic.retire_finished(id, proto::H3_REQUEST_CANCELLED);
-            let (status, complete) = if direct != 0 {
-                (direct, true)
-            } else {
-                (inflight.reader.final_status(), inflight.reader.complete())
-            };
-            let start = inflight.start;
-            pace.trace_status(conn_idx, id, status);
-            if complete {
-                if P::ENABLED || P::TRACE {
-                    pace.record(stats, status, start, conn_idx, id);
+        {
+            let mut retirements = quic.retirements();
+            conn.streams.remove_batch(&fins, |id, inflight| {
+                let direct = retirements.finished(id, proto::H3_REQUEST_CANCELLED);
+                let (status, complete) = if direct != 0 {
+                    (direct, true)
                 } else {
-                    batch.push(stats, status, start);
+                    (inflight.reader.final_status(), inflight.reader.complete())
+                };
+                let start = inflight.start;
+                pace.trace_status(conn_idx, id, status);
+                if complete {
+                    if P::ENABLED || P::TRACE {
+                        pace.record(stats, status, start, conn_idx, id);
+                    } else {
+                        batch.push(stats, status, start);
+                    }
+                    conn.give_backs.completed += 1;
+                } else {
+                    // A partial frame gets no success count or latency sample.
+                    pace.trace_failure(conn_idx, id, crate::trace::Outcome::Error);
+                    if narrate {
+                        eprintln!("[fail] stream {id} reset=None status={status}");
+                    }
+                    stats.errors += 1;
+                    pace.discard(conn_idx, id);
                 }
-                conn.give_backs.completed += 1;
-            } else {
-                // A partial frame gets no success count or latency sample.
-                pace.trace_failure(conn_idx, id, crate::trace::Outcome::Error);
-                if narrate {
-                    eprintln!("[fail] stream {id} reset=None status={status}");
-                }
-                stats.errors += 1;
-                pace.discard(conn_idx, id);
-            }
-        });
+            });
+        }
         batch.finish(stats);
         quic.reuse_completions(std::mem::take(&mut fins));
 

@@ -261,6 +261,31 @@ fn whole_request_acks_and_responses_can_arrive_in_either_order() {
 }
 
 #[test]
+fn retirement_batch_retains_only_streams_waiting_for_an_ack() {
+    for acked in [0, 1] {
+        let (mut conn, frames) = sent_whole_requests();
+        conn.on_frame_acked(frames[acked]);
+        for id in [0, 4] {
+            conn.on_stream_with(id, 0, b"ok", true, &mut |_, _, result| {
+                *result.unwrap() = 200 + id as u16;
+                true
+            })
+            .unwrap();
+        }
+        {
+            let mut batch = conn.retirements();
+            assert_eq!(batch.finished(4, 0x10c), 204);
+            assert_eq!(batch.finished(0, 0x10c), 200);
+        }
+        assert_eq!(conn.streams.len(), 1);
+        assert_eq!(conn.streams.base_stream(), (1 - acked) as u64);
+        conn.on_frame_acked(frames[1 - acked]);
+        assert!(conn.streams.is_empty());
+        assert_eq!(conn.streams.slot_count(), 0);
+    }
+}
+
+#[test]
 fn whole_request_acks_survive_fallback_and_never_settle_a_reset() {
     let (mut conn, frames) = sent_whole_requests();
     conn.on_frame_acked(frames[0]);
