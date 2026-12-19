@@ -162,7 +162,7 @@ fn whole_response_checks_credit_before_delivery_and_charges_duplicates_once() {
     for (stream, connection) in [(4, 8), (8, 4)] {
         let (mut conn, id) = fixture(stream, connection);
         let err = conn
-            .on_stream_with(id, 0, b"extra", true, &mut |_, _| panic!())
+            .on_stream_with(id, 0, b"extra", true, &mut |_, _, _| panic!())
             .unwrap_err();
         assert_eq!(
             err.downcast_ref::<RecvError>(),
@@ -172,12 +172,12 @@ fn whole_response_checks_credit_before_delivery_and_charges_duplicates_once() {
         assert_eq!(conn.unanswered, 1);
         assert!(conn.events.is_empty());
 
-        conn.on_stream_with(id, 0, b"data", true, &mut |_, bytes| {
+        conn.on_stream_with(id, 0, b"data", true, &mut |_, bytes, _| {
             assert_eq!(bytes, b"data");
             true
         })
         .unwrap();
-        conn.on_stream_with(id, 0, b"data", true, &mut |_, _| panic!())
+        conn.on_stream_with(id, 0, b"data", true, &mut |_, _, _| panic!())
             .unwrap();
         assert_eq!(conn.data_received, 4);
         assert_eq!(conn.unanswered, 0);
@@ -191,7 +191,7 @@ fn whole_response_checks_credit_before_delivery_and_charges_duplicates_once() {
 fn whole_response_declined_by_reader_is_buffered_once() {
     let (mut conn, id) = fixture(4, 4);
     let mut calls = 0;
-    conn.on_stream_with(id, 0, b"data", true, &mut |_, _| {
+    conn.on_stream_with(id, 0, b"data", true, &mut |_, _, _| {
         calls += 1;
         false
     })

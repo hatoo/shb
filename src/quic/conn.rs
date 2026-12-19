@@ -363,6 +363,8 @@ impl std::ops::Deref for SharedRequest {
 
 /// Initial stream limits are fixed once the handshake completes.
 struct StreamPool {
+    /// Every whole send references the same immutable request.
+    request_len: usize,
     #[allow(clippy::vec_box)]
     spares: Vec<Box<StreamBuffers>>,
     /// Initial receive credit and the window kept ahead of the reader.
@@ -418,9 +420,9 @@ struct StreamBuffers {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WholeSend {
     General,
-    Ready(u16),
-    Sent(u16),
-    Acked(u16),
+    Ready,
+    Sent,
+    Acked,
 }
 
 /// Keep the final size of a directly delivered response in the slot until
@@ -445,6 +447,8 @@ impl ReceiveState {
 }
 
 struct StreamPair {
+    /// Application result for a complete first STREAM frame, read at retirement.
+    result: u16,
     buffers: Option<Box<StreamBuffers>>,
     /// A shared request and a directly delivered response can both finish
     /// without acquiring buffers. Use send_mut and recv_mut for fallback.
@@ -464,8 +468,8 @@ impl StreamPair {
         whole: bool,
         acknowledge: impl FnOnce(&mut SendStream),
     ) -> bool {
-        if whole && let WholeSend::Sent(len) = self.whole {
-            self.whole = WholeSend::Acked(len);
+        if whole && let WholeSend::Sent = self.whole {
+            self.whole = WholeSend::Acked;
             return self.retired;
         }
         let retired = self.retired;
@@ -477,6 +481,7 @@ impl StreamPair {
     fn new() -> Self {
         Self {
             buffers: None,
+            result: 0,
             whole: WholeSend::General,
             receive: ReceiveState::FRESH,
             retired: false,
@@ -501,7 +506,7 @@ impl StreamPair {
     fn queue_shared(&mut self, len: usize, pool: &mut StreamPool) -> usize {
         let limit = pool.limit;
         if (1..=MAX_DATAGRAM).contains(&len) && len as u64 <= limit {
-            self.whole = WholeSend::Ready(len as u16);
+            self.whole = WholeSend::Ready;
             return len;
         }
         let send = self.send_mut(pool);
@@ -517,27 +522,24 @@ impl StreamPair {
     fn send_mut(&mut self, pool: &mut StreamPool) -> &mut SendStream {
         let send = &mut self.buffers.get_or_insert_with(|| pool.acquire()).send;
         if self.whole != WholeSend::General {
-            Self::materialize_send(send, std::mem::replace(&mut self.whole, WholeSend::General));
+            Self::materialize_send(
+                send,
+                std::mem::replace(&mut self.whole, WholeSend::General),
+                pool.request_len,
+            );
         }
         send
     }
 
     #[cold]
-    fn materialize_send(send: &mut SendStream, state: WholeSend) {
-        let len = match state {
-            WholeSend::Ready(len) | WholeSend::Sent(len) | WholeSend::Acked(len) => {
-                usize::from(len)
-            }
-            WholeSend::General => return,
-        };
-
+    fn materialize_send(send: &mut SendStream, state: WholeSend, len: usize) {
         let accepted = send.share(len);
         debug_assert_eq!(accepted, len);
         send.finish();
-        if !matches!(state, WholeSend::Ready(_)) {
+        if !matches!(state, WholeSend::Ready) {
             send.on_sent(0, len, true);
         }
-        if matches!(state, WholeSend::Acked(_)) {
+        if matches!(state, WholeSend::Acked) {
             send.on_acked(0, len, true);
         }
     }
@@ -549,11 +551,11 @@ impl StreamPair {
         room: usize,
         credit: u64,
     ) -> bool {
-        if let WholeSend::Ready(size) = self.whole {
-            if len != usize::from(size) || len > room || len as u64 > credit {
+        if let WholeSend::Ready = self.whole {
+            if len > room || len as u64 > credit {
                 return false;
             }
-            self.whole = WholeSend::Sent(size);
+            self.whole = WholeSend::Sent;
             return true;
         }
         self.send_mut(pool).try_send_whole(len, room, credit)
@@ -608,6 +610,7 @@ impl Connection {
             prev_1rtt_remote: None,
             key_phase: false,
             pool: StreamPool {
+                request_len: 0,
                 spares: Vec::new(),
                 window: local_params.initial_max_stream_data,
                 limit: 0,
@@ -1372,10 +1375,10 @@ impl Connection {
                 }
                 for slot in slots.iter_mut().take(limit.min(run)) {
                     let Some(pair) = slot else { break };
-                    if pair.whole != WholeSend::Ready(len as u16) {
+                    if pair.whole != WholeSend::Ready {
                         break;
                     }
-                    pair.whole = WholeSend::Sent(len as u16);
+                    pair.whole = WholeSend::Sent;
                     pair.queued = false;
                     consumed += 1;
                 }
@@ -1464,12 +1467,14 @@ impl Connection {
     /// Take one datagram, which may hold several coalesced packets
     #[allow(dead_code)] // Used by the standalone QUIC timer peer.
     pub fn handle_datagram(&mut self, now: Instant, datagram: &mut [u8]) -> Result<()> {
-        self.handle_datagram_with(now, datagram, &mut |_, _| false)?;
+        self.handle_datagram_with(now, datagram, &mut |_, _, _| false)?;
         self.finish_receive_batch();
         Ok(())
     }
 
     /// Offer contiguous response bytes to the application before buffering.
+    /// For a first frame with FIN, the application may store a nonzero
+    /// result in the slot for retire_finished. Zero means no result.
     /// Returning true consumes the full slice. Readable events still drive
     /// flow control, tracing and request completion in their original order.
     /// Call [`Self::finish_receive_batch`] after sending and before polling timers.
@@ -1477,7 +1482,7 @@ impl Connection {
         &mut self,
         now: Instant,
         datagram: &mut [u8],
-        deliver: &mut impl FnMut(u64, &[u8]) -> bool,
+        deliver: &mut impl FnMut(u64, &[u8], Option<&mut u16>) -> bool,
     ) -> Result<()> {
         if self.closed.is_some() {
             return Ok(());
@@ -1543,7 +1548,7 @@ impl Connection {
         &mut self,
         now: Instant,
         buf: &mut [u8],
-        deliver: &mut impl FnMut(u64, &[u8]) -> bool,
+        deliver: &mut impl FnMut(u64, &[u8], Option<&mut u16>) -> bool,
     ) -> Result<(usize, bool)> {
         // Nothing in a header has been authenticated, so a packet whose
         // header cannot be read - a version we do not speak, a connection
@@ -1702,7 +1707,7 @@ impl Connection {
 
     #[cfg(test)]
     fn handle_frame(&mut self, space: Space, f: Frame<'_>, now: Instant) -> Result<()> {
-        self.handle_frame_with(space, f, now, &mut |_, _| false)
+        self.handle_frame_with(space, f, now, &mut |_, _, _| false)
     }
 
     fn handle_frame_with(
@@ -1710,7 +1715,7 @@ impl Connection {
         space: Space,
         f: Frame<'_>,
         now: Instant,
-        deliver: &mut impl FnMut(u64, &[u8]) -> bool,
+        deliver: &mut impl FnMut(u64, &[u8], Option<&mut u16>) -> bool,
     ) -> Result<()> {
         match f {
             Frame::Padding | Frame::Ping | Frame::NewToken => {}
@@ -2488,6 +2493,7 @@ impl Connection {
 
     pub fn with_request(mut self, request: Option<Arc<SharedRequest>>) -> Self {
         assert!(self.next_bidi == 0);
+        self.pool.request_len = request.as_ref().map_or(0, |r| r.len());
         self.request = request;
         self
     }
@@ -2514,12 +2520,12 @@ impl Connection {
         // The request and initial credit are identical for the whole batch.
         // Construct ready slots directly, without staging a pair per iteration.
         if (1..=MAX_DATAGRAM).contains(&data.len()) {
-            let len = data.len() as u16;
             self.streams.extend_streams(
                 first,
                 (0..count).map(|_| StreamPair {
                     buffers: None,
-                    whole: WholeSend::Ready(len),
+                    result: 0,
+                    whole: WholeSend::Ready,
                     receive: ReceiveState::FRESH,
                     retired: false,
                     queued: true,
@@ -2639,8 +2645,9 @@ impl Connection {
     }
 
     /// A FIN or RESET_STREAM already accounted for the response.
-    pub fn retire_finished(&mut self, id: u64, cancel: u64) {
-        self.retire_inner::<true>(id, cancel);
+    /// Return the saved application result even if send ACKs are pending.
+    pub fn retire_finished(&mut self, id: u64, cancel: u64) -> u16 {
+        self.retire_inner::<true>(id, cancel)
     }
 
     /// The worker may have given up before the response ended (GOAWAY).
@@ -2658,21 +2665,23 @@ impl Connection {
     /// server answered without is not wanted: the stream is reset with
     /// `cancel`, as curl does. Either way the stream stays until the peer
     /// has acknowledged everything, and nothing more is reported about it.
-    fn retire_inner<const FINISHED: bool>(&mut self, id: u64, cancel: u64) {
+    fn retire_inner<const FINISHED: bool>(&mut self, id: u64, cancel: u64) -> u16 {
+        let mut result = 0;
         if let Some(pair) = self.streams.take_if(id, |pair| {
             if FINISHED {
+                result = pair.result;
                 debug_assert!(pair.receive.finished());
             } else if !pair.receive.finished() {
                 pair.receive = ReceiveState::FINISHED;
                 self.unanswered -= 1;
             }
             match pair.whole {
-                WholeSend::Acked(_) => return true,
-                WholeSend::Sent(_) => {
+                WholeSend::Acked => return true,
+                WholeSend::Sent => {
                     pair.retired = true;
                     return false;
                 }
-                WholeSend::Ready(_) | WholeSend::General => {}
+                WholeSend::Ready | WholeSend::General => {}
             }
             let send = pair.send_mut(&mut self.pool);
             if send.is_settled() {
@@ -2688,6 +2697,7 @@ impl Connection {
         {
             self.pool.recycle(buffers, pair.whole, pair.receive);
         }
+        result
     }
 
     /// Called only for server-initiated streams, before lookup or allocation.
@@ -2702,7 +2712,7 @@ impl Connection {
 
     #[cfg(test)]
     fn on_stream(&mut self, id: u64, offset: u64, data: &[u8], fin: bool) -> Result<()> {
-        self.on_stream_with(id, offset, data, fin, &mut |_, _| false)
+        self.on_stream_with(id, offset, data, fin, &mut |_, _, _| false)
     }
 
     #[inline(always)]
@@ -2712,7 +2722,7 @@ impl Connection {
         offset: u64,
         data: &[u8],
         fin: bool,
-        deliver: &mut impl FnMut(u64, &[u8]) -> bool,
+        deliver: &mut impl FnMut(u64, &[u8], Option<&mut u16>) -> bool,
     ) -> Result<()> {
         let credit = self.max_data_local - self.data_received;
         let (bytes, done) = self.receive_stream(id, offset, data, fin, credit, deliver)?;
@@ -2730,7 +2740,7 @@ impl Connection {
         data: &[u8],
         fin: bool,
         credit: u64,
-        deliver: &mut impl FnMut(u64, &[u8]) -> bool,
+        deliver: &mut impl FnMut(u64, &[u8], Option<&mut u16>) -> bool,
     ) -> Result<(u64, bool)> {
         let mut completed = false;
         let new = if let Some(pair) = self.streams.get_mut(id) {
@@ -2749,7 +2759,7 @@ impl Connection {
                 if data.len() as u64 > self.pool.window || data.len() as u64 > credit {
                     return Err(RecvError::FlowControl.into());
                 }
-                let delivered = deliver(id, data);
+                let delivered = deliver(id, data, Some(&mut pair.result));
                 if delivered {
                     pair.receive = ReceiveState(data.len() as u16);
                 } else {
@@ -2770,7 +2780,7 @@ impl Connection {
             let mut delivered = false;
             let recv = pair.recv_mut(&mut self.pool);
             let new = recv.push_direct(offset, data, fin, credit, |bytes| {
-                delivered = deliver(id, bytes);
+                delivered = deliver(id, bytes, None);
                 delivered
             })?;
             let readable = delivered || recv.has_data();
@@ -3100,8 +3110,10 @@ impl Connection {
         frame: Frame<'_>,
         mut deliver: impl FnMut(u64, &[u8]) -> bool,
     ) {
-        self.handle_frame_with(Space::Data, frame, Instant::now(), &mut deliver)
-            .unwrap();
+        self.handle_frame_with(Space::Data, frame, Instant::now(), &mut |id, bytes, _| {
+            deliver(id, bytes)
+        })
+        .unwrap();
     }
 
     pub(crate) fn test_receive_frame(&mut self, frame: Frame<'_>) {
@@ -3118,8 +3130,8 @@ impl Connection {
     pub(crate) fn test_buffered_request(&self, id: u64) -> Option<(&[u8], bool)> {
         let pair = self.streams.slot(self.streams.position(id)?)?;
         match pair.whole {
-            WholeSend::Ready(_) => return Some((self.request.as_deref()?.as_slice(), true)),
-            WholeSend::Sent(_) | WholeSend::Acked(_) => return None,
+            WholeSend::Ready => return Some((self.request.as_deref()?.as_slice(), true)),
+            WholeSend::Sent | WholeSend::Acked => return None,
             WholeSend::General => {}
         }
         pair.buffers

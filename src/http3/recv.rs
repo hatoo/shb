@@ -74,7 +74,7 @@ pub(super) fn decode<'a>(buffer: &'a mut [u8], msg: &libc::msghdr) -> Option<Rec
 /// The worker filters stale completions before this call. Every selected buffer
 /// is returned, including on invalid metadata or an unsuccessful receive.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn complete(
+pub(super) fn complete<P: crate::rate::Pacer>(
     conn: &mut super::Conn,
     stats: &mut crate::stats::Stats,
     now: minstant::Instant,
@@ -112,12 +112,20 @@ pub(super) fn complete(
         // contributes no QUIC input, just as with the previous RecvMulti path.
         stats.bytes_received += received.payload.len() as u64;
         if let Some(quic) = conn.quic.as_mut() {
-            // Inline the lookup so QUIC and HTTP/3 can share the stream
-            // number calculation. Each ring still needs its own base and
-            // bounds check because ACKs and responses retire independently.
+            // A complete first frame needs only its status at retirement.
+            // Traces publish status earlier, even if a later event aborts
+            // the batch, so keep those results in the HTTP/3 reader.
             let mut deliver = {
                 #[inline(always)]
-                |id, data: &[u8]| {
+                |id, data: &[u8], result: Option<&mut u16>| {
+                    if !P::TRACE
+                        && let Some(result) = result
+                        && let Some(status) =
+                            super::ResponseReader::single_status(data, conn.is_head)
+                    {
+                        *result = status;
+                        return true;
+                    }
                     let Some(stream) = conn.streams.get_mut(id) else {
                         return false;
                     };
