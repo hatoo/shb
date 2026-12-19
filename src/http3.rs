@@ -963,21 +963,14 @@ fn drive_paced<P: Pacer, B: RunBudget>(
         // Count all successes before applying the retry limit to rejected
         // streams, regardless of the order of FINs and resets in this batch.
         let mut batch = ResponseBatch::default();
-        for &id in &fins {
-            let Some((status, complete, start)) = conn.streams.remove_with(id, |inflight| {
-                let direct = quic.retire_finished(id, proto::H3_REQUEST_CANCELLED);
-                if direct != 0 {
-                    (direct, true, inflight.start)
-                } else {
-                    (
-                        inflight.reader.final_status(),
-                        inflight.reader.complete(),
-                        inflight.start,
-                    )
-                }
-            }) else {
-                continue;
+        conn.streams.remove_batch(&fins, |id, inflight| {
+            let direct = quic.retire_finished(id, proto::H3_REQUEST_CANCELLED);
+            let (status, complete) = if direct != 0 {
+                (direct, true)
+            } else {
+                (inflight.reader.final_status(), inflight.reader.complete())
             };
+            let start = inflight.start;
             pace.trace_status(conn_idx, id, status);
             if complete {
                 if P::ENABLED || P::TRACE {
@@ -995,7 +988,7 @@ fn drive_paced<P: Pacer, B: RunBudget>(
                 stats.errors += 1;
                 pace.discard(conn_idx, id);
             }
-        }
+        });
         batch.finish(stats);
         quic.reuse_completions(std::mem::take(&mut fins));
 
