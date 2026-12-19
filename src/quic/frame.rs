@@ -168,23 +168,20 @@ impl<'a> Iter<'a> {
     /// Other encodings and truncated frames stay with the general decoder.
     #[inline]
     pub(super) fn short_fin(&mut self) -> Option<(u64, &'a [u8])> {
-        let (&[kind, a, b, c, d], rest) = self.buf.split_first_chunk::<5>()?;
-        let kind = u64::from(kind);
-        if kind & !STREAM_OFF != (STREAM_BASE | STREAM_LEN | STREAM_FIN) || a >> 6 != 2 {
-            return None;
-        }
-        let rest = if kind & STREAM_OFF != 0 {
-            rest.strip_prefix(&[0])?
-        } else {
-            rest
+        const FIN: u8 = (STREAM_BASE | STREAM_LEN | STREAM_FIN) as u8;
+        const FIN_OFF: u8 = FIN | STREAM_OFF as u8;
+        let (encoded, len, rest) = match self.buf {
+            [FIN_OFF, a, b, c, d, 0, len, rest @ ..] | [FIN, a, b, c, d, len, rest @ ..] => {
+                (u32::from_be_bytes([*a, *b, *c, *d]), *len, rest)
+            }
+            _ => return None,
         };
-        let (&len, rest) = rest.split_first()?;
-        if len >= 64 {
+        if encoded >> 30 != 2 || len >= 64 {
             return None;
         }
         let (data, tail) = rest.split_at_checked(usize::from(len))?;
         self.buf = tail;
-        let id = u32::from_be_bytes([a, b, c, d]) & 0x3fff_ffff;
+        let id = encoded & 0x3fff_ffff;
         Some((u64::from(id), data))
     }
 
