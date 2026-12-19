@@ -118,13 +118,11 @@ fn close_drops_partial_startup_before_reusing_the_connection() {
     step(&mut conn, &mut started);
     assert_prefixes(&conn, [5; 3]);
     assert!(conn.h3_init.is_some());
-    let mut retired = Vec::new();
-    conn.close(0, &mut retired);
+    conn.close();
     assert_eq!(conn.generation, 1);
     assert!(conn.h3_init.is_none());
     assert!(!conn.h3_ready);
     assert!(conn.quic.is_none());
-    assert!(retired.is_empty());
     conn.quic = connection(1024).quic.take();
     step(&mut conn, &mut started);
     assert_prefixes(&conn, [1024; 3]);

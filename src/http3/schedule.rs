@@ -136,11 +136,13 @@ impl Schedule {
     }
 
     pub fn update(&mut self, index: usize, conn: &Conn) {
-        self.transport.check_by(
-            index,
-            conn.closing
-                .or_else(|| conn.quic.as_ref().and_then(Connection::poll_timeout)),
-        );
+        // Only the send CQE can make a closing socket ready for reuse.
+        let timer = if conn.closing {
+            None
+        } else {
+            conn.quic.as_ref().and_then(Connection::poll_timeout)
+        };
+        self.transport.check_by(index, timer);
         if let Some(requests) = &mut self.requests {
             requests.set(
                 index,
@@ -154,7 +156,7 @@ impl Schedule {
         if let Some(ready) = &mut self.ready {
             ready.set(
                 index,
-                conn.closing.is_none()
+                !conn.closing
                     && (conn.fd < 0
                         || (conn.h3_ready
                             && conn.goaway.is_none()
@@ -285,15 +287,18 @@ mod tests {
     }
 
     #[test]
-    fn replacing_a_connection_cancels_its_old_deadline_and_admission_state() {
+    fn draining_sends_cancels_timers_and_blocks_admission_until_socket_release() {
         let mut schedule = Schedule::new(1, Some(Duration::from_secs(1)), 4, true);
         let mut conn = Conn::new();
         let deadline = Instant::now() + Duration::from_millis(10);
-        conn.closing = Some(deadline);
+        conn.closing = true;
+        conn.sending = true;
+        schedule.transport.set(0, Some(deadline));
         schedule.update(0, &conn);
-        assert_eq!(schedule.transport.next(), Some(deadline));
+        assert_eq!(schedule.transport.next(), None);
         assert_eq!(schedule.ready.as_ref().unwrap().next(0), None);
-        conn.closing = None;
+        conn.sending = false;
+        conn.closing = false;
         schedule.update(0, &conn);
         assert_eq!(schedule.next(), None);
         assert_eq!(schedule.ready.as_ref().unwrap().next(0), Some(0));
