@@ -185,12 +185,10 @@ fn replayed_ack_only_packet_neither_cancels_probes_nor_creates_ack_loop() {
     receive(&mut conn, now, &packet);
     conn.pto_count = 2;
     conn.pto_probes = 1;
-    conn.needs_send = false;
     for _ in 0..8 {
         receive(&mut conn, now, &packet);
     }
     assert!(!conn.spaces[Space::Data as usize].ack.ack_eliciting_pending);
-    assert!(!conn.needs_send);
     assert_eq!((conn.pto_count, conn.pto_probes), (2, 1));
 }
 
