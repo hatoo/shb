@@ -44,6 +44,32 @@ impl<T> H3Ring<T> {
         Some(item)
     }
 
+    /// Visit completed requests in event order and trim the ring once.
+    /// A stale or duplicate FIN cannot retire another request.
+    #[inline]
+    pub fn remove_batch(&mut self, ids: &[u64], mut visit: impl FnMut(u64, &T)) {
+        // Keep the front valid even if the visitor unwinds.
+        struct Trim<'a, T>(&'a mut H3Ring<T>);
+        impl<T> Drop for Trim<'_, T> {
+            fn drop(&mut self) {
+                if matches!(self.0.slots.get(self.0.head), Some(None)) {
+                    self.0.settle();
+                }
+            }
+        }
+
+        let ring = Trim(self);
+        for &id in ids {
+            let Some(i) = ring.0.index(id) else { continue };
+            let slot = &mut ring.0.slots[i];
+            if let Some(item) = slot.as_ref() {
+                visit(id, item);
+                ring.0.open -= 1;
+                *slot = None;
+            }
+        }
+    }
+
     /// Update the live part of a consecutive batch, skipping already
     /// released IDs. Trim the front once after all updates.
     pub fn remove_range_if(
@@ -405,6 +431,30 @@ mod tests {
     }
 
     #[test]
+    fn completion_batches_preserve_wire_order_and_skip_stale_ids() {
+        let mut ring = H3Ring::new();
+        for id in [4, 8, 12, 16, 20] {
+            ring.push(id, id);
+        }
+        let mut seen = Vec::new();
+        ring.remove_batch(&[12, 5, 0, 4, 12, 24], |id, item| {
+            assert_eq!(*item, id);
+            seen.push(id);
+        });
+        assert_eq!(seen, [12, 4]);
+        assert_eq!(ring.len(), 3);
+        assert_eq!(ring.slot(0), Some(&8));
+        ring.remove_batch(&[4, 8, 12], |id, _| seen.push(id));
+        assert_eq!(ring.slot(0), Some(&16));
+        ring.remove_batch(&[20, 16], |id, _| seen.push(id));
+        assert_eq!(seen, [12, 4, 8, 20, 16]);
+        assert!(ring.is_empty());
+        assert_eq!(ring.footprint(), 0);
+        ring.push(24, 24);
+        assert_eq!(ring.get_mut(24).copied(), Some(24));
+    }
+
+    #[test]
     fn inspect_and_remove_drops_once_and_settles_holes() {
         use std::{cell::Cell, rc::Rc};
         struct Item(u64, Rc<Cell<usize>>);
@@ -434,6 +484,21 @@ mod tests {
         ring.push(12, Item(12, drops.clone()));
         drop(ring);
         assert_eq!(drops.get(), 4);
+    }
+
+    #[test]
+    fn batch_panic_retires_only_visited_requests() {
+        let mut ring = H3Ring::new();
+        for id in [0, 4, 8] {
+            ring.push(id, id);
+        }
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            ring.remove_batch(&[0, 4, 8], |id, _| assert_ne!(id, 4));
+        }));
+        assert!(result.is_err());
+        assert_eq!(ring.len(), 2);
+        assert_eq!(ring.slot(0), Some(&4));
+        assert_eq!(ring.slot(1), Some(&8));
     }
 
     #[test]

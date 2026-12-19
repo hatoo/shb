@@ -308,6 +308,7 @@ fn same_batch_success_raises_the_retry_limit_even_after_a_rejection() {
             });
         assert!(step(&mut conn, &mut stats, &mut started));
         assert_eq!((started, stats.completed, stats.errors), (3, 1, 1));
+        assert_eq!(conn.give_backs.completed, 2);
         assert_eq!(conn.give_backs.retried, 5);
         assert_eq!(conn.streams.len(), 1);
         assert!(conn.streams.get_mut(12).is_some());
