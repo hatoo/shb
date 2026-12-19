@@ -164,6 +164,30 @@ impl<'a> Iter<'a> {
             .ok_or_else(|| anyhow::anyhow!("frame runs past the end of the packet"))
     }
 
+    /// A short response at offset zero, with a four-byte stream ID.
+    /// Other encodings and truncated frames stay with the general decoder.
+    #[inline]
+    pub(super) fn short_fin(&mut self) -> Option<(u64, &'a [u8])> {
+        let (&[kind, a, b, c, d], rest) = self.buf.split_first_chunk::<5>()?;
+        let kind = u64::from(kind);
+        if kind & !STREAM_OFF != (STREAM_BASE | STREAM_LEN | STREAM_FIN) || a >> 6 != 2 {
+            return None;
+        }
+        let rest = if kind & STREAM_OFF != 0 {
+            rest.strip_prefix(&[0])?
+        } else {
+            rest
+        };
+        let (&len, rest) = rest.split_first()?;
+        if len >= 64 {
+            return None;
+        }
+        let (data, tail) = rest.split_at_checked(usize::from(len))?;
+        self.buf = tail;
+        let id = u32::from_be_bytes([a, b, c, d]) & 0x3fff_ffff;
+        Some((u64::from(id), data))
+    }
+
     fn next_frame(&mut self) -> Result<Frame<'a>> {
         let kind = self.varint()?;
         Ok(match kind {
@@ -602,6 +626,44 @@ mod tests {
                 let mut out = vec![PING as u8];
                 put_stream(&mut out, id, 0, true, data);
                 assert_eq!(out, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn short_fin_consumes_only_complete_frames_with_supported_headers() {
+        for id in [63, 64, 16383, 16384, (1 << 30) - 1, 1 << 30] {
+            for offset in [None, Some(0), Some(1)] {
+                for len in [0, 63, 64] {
+                    let mut wire = vec![(STREAM_BASE | STREAM_FIN | STREAM_LEN) as u8];
+                    put_varint(&mut wire, id);
+                    if let Some(offset) = offset {
+                        wire[0] |= STREAM_OFF as u8;
+                        put_varint(&mut wire, offset);
+                    }
+                    let data = &[42; 64][..len];
+                    put_varint(&mut wire, len as u64);
+                    wire.extend_from_slice(data);
+                    for end in 0..wire.len() {
+                        let mut it = Iter::new(&wire[..end]);
+                        assert_eq!(it.short_fin(), None);
+                        assert_eq!(it.buf, &wire[..end]);
+                    }
+                    wire[0] &= !(STREAM_FIN as u8);
+                    let mut partial = Iter::new(&wire);
+                    assert_eq!(partial.short_fin(), None);
+                    assert_eq!(partial.buf, wire);
+                    wire[0] |= STREAM_FIN as u8;
+                    wire.push(PING as u8);
+                    let mut it = Iter::new(&wire);
+                    if (16384..(1 << 30)).contains(&id) && offset.unwrap_or(0) == 0 && len < 64 {
+                        assert_eq!(it.short_fin(), Some((id, data)));
+                        assert_eq!(it.next().unwrap().unwrap(), Frame::Ping);
+                    } else {
+                        assert_eq!(it.short_fin(), None);
+                        assert_eq!(it.buf, wire);
+                    }
+                }
             }
         }
     }
