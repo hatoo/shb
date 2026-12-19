@@ -462,6 +462,27 @@ struct StreamPair {
 }
 
 impl StreamPair {
+    /// Requests outside the whole-send path may need a RESET_STREAM
+    /// if the peer answered before we sent the entire body.
+    #[inline(never)]
+    fn retire_send(
+        &mut self,
+        pool: &mut StreamPool,
+        resets: &mut Vec<(u64, u64, u64)>,
+        id: u64,
+        cancel: u64,
+    ) -> bool {
+        let send = self.send_mut(pool);
+        if send.is_settled() {
+            return true;
+        }
+        if !send.is_reset() && !send.fully_sent() {
+            resets.push((id, cancel, send.reset()));
+        }
+        self.retired = true;
+        false
+    }
+
     fn acknowledge(
         &mut self,
         pool: &mut StreamPool,
@@ -2646,6 +2667,7 @@ impl Connection {
 
     /// A FIN or RESET_STREAM already accounted for the response.
     /// Return the saved application result even if send ACKs are pending.
+    #[inline(always)]
     pub fn retire_finished(&mut self, id: u64, cancel: u64) -> u16 {
         self.retire_inner::<true>(id, cancel)
     }
@@ -2665,6 +2687,7 @@ impl Connection {
     /// server answered without is not wanted: the stream is reset with
     /// `cancel`, as curl does. Either way the stream stays until the peer
     /// has acknowledged everything, and nothing more is reported about it.
+    #[inline(always)]
     fn retire_inner<const FINISHED: bool>(&mut self, id: u64, cancel: u64) -> u16 {
         let mut result = 0;
         if let Some(pair) = self.streams.take_if(id, |pair| {
@@ -2683,16 +2706,7 @@ impl Connection {
                 }
                 WholeSend::Ready | WholeSend::General => {}
             }
-            let send = pair.send_mut(&mut self.pool);
-            if send.is_settled() {
-                return true;
-            }
-            if !send.is_reset() && !send.fully_sent() {
-                let final_size = send.reset();
-                self.reset_pending.push((id, cancel, final_size));
-            }
-            pair.retired = true;
-            false
+            pair.retire_send(&mut self.pool, &mut self.reset_pending, id, cancel)
         }) && let Some(buffers) = pair.buffers
         {
             self.pool.recycle(buffers, pair.whole, pair.receive);

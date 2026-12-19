@@ -36,7 +36,7 @@ pub type H3Ring<T> = Ring<T, 2, 0>;
 
 impl<T> H3Ring<T> {
     /// Update a live stream and take it only if the update permits recycling.
-    #[inline]
+    #[inline(always)]
     pub fn take_if(&mut self, id: u64, release: impl FnOnce(&mut T) -> bool) -> Option<T> {
         let i = self.index(id)?;
         let item = self.slots[i].take_if(release)?;
