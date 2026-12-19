@@ -197,10 +197,14 @@ fn read_str<'a>(buf: &'a [u8], pos: &mut usize, prefix_bits: u8) -> Result<(&'a 
     Ok((s, huffman))
 }
 
+// QPACK static table indices 24–28 and 63–71.
+static SHORT_STATUSES: [u16; 5] = [103, 200, 304, 404, 503];
+static LONG_STATUSES: [u16; 9] = [100, 204, 206, 302, 400, 403, 421, 425, 500];
+
 fn status_for_index(index: u64) -> Option<u16> {
     match index {
-        24..=28 => Some([103, 200, 304, 404, 503][(index - 24) as usize]),
-        63..=71 => Some([100, 204, 206, 302, 400, 403, 421, 425, 500][(index - 63) as usize]),
+        24..=28 => Some(SHORT_STATUSES[(index - 24) as usize]),
+        63..=71 => Some(LONG_STATUSES[(index - 63) as usize]),
         _ => None,
     }
 }
@@ -213,9 +217,9 @@ fn is_status_index(index: u64) -> bool {
 /// The remainder is skipped by the outer HEADERS frame length.
 #[inline(always)]
 pub fn decode_status(section: &[u8]) -> Result<Option<u16>> {
-    // Zero insert count and base, followed by a one-byte static status.
-    if let [0, 0, first @ 0xd8..=0xdc, ..] = section {
-        return Ok(status_for_index(u64::from(first & 0x3f)));
+    // Zero insert count and base, followed by the static :status 200 entry.
+    if section.starts_with(&[0, 0, 0xd9]) {
+        return Ok(Some(200));
     }
     scan_status(section)
 }
@@ -223,6 +227,10 @@ pub fn decode_status(section: &[u8]) -> Result<Option<u16>> {
 // Keep the field scan out of the common static status path.
 #[inline(never)]
 fn scan_status(section: &[u8]) -> Result<Option<u16>> {
+    // Other one-byte static statuses also need no field scan.
+    if let [0, 0, first @ 0xd8..=0xdc, ..] = section {
+        return Ok(Some(SHORT_STATUSES[usize::from(*first - 0xd8)]));
+    }
     let (required_insert_count, mut pos) = decode_int(section, 0, 8)?;
     if required_insert_count != 0 {
         bail!("QPACK dynamic table reference");
