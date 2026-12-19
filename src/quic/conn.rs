@@ -335,17 +335,36 @@ impl SharedRequest {
 
     /// Only the four-byte IDs vary. ACK and loss apply to the entire packet,
     /// so a single record covers all these consecutive requests.
-    fn put_batch(&self, out: &mut Vec<u8>, frames: &mut Vec<SentFrame>, first: u64, count: usize) {
+    fn put_batch(
+        &self,
+        out: &mut Vec<u8>,
+        frames: &mut Vec<SentFrame>,
+        first: u64,
+        slots: &mut [Option<StreamPair>],
+    ) -> usize {
         let len = self.bytes.len();
         let stride = len + 6;
         let start = out.len();
-        out.extend_from_slice(&self.template[..count * stride]);
+        out.extend_from_slice(&self.template[..slots.len() * stride]);
         let mut encoded = first as u32 | 0x8000_0000;
-        for frame in out[start..].chunks_exact_mut(stride) {
+        let mut count = 0;
+        for (slot, frame) in slots.iter_mut().zip(out[start..].chunks_exact_mut(stride)) {
+            let Some(pair) = slot else { break };
+            if pair.whole != WholeSend::Ready {
+                break;
+            }
+            pair.whole = WholeSend::Sent;
+            pair.queued = false;
             frame[1..5].copy_from_slice(&encoded.to_be_bytes());
             encoded += 4;
+            count += 1;
         }
-        frames.push(SentFrame::StreamBatch { first, count, len });
+        // A cancellation or partial send can interrupt the queued run.
+        out.truncate(start + count * stride);
+        if count != 0 {
+            frames.push(SentFrame::StreamBatch { first, count, len });
+        }
+        count
     }
 
     pub fn as_slice(&self) -> &[u8] {
@@ -1447,18 +1466,8 @@ impl Connection {
                 if credit < (limit * len) as u64 {
                     limit = (credit / len as u64) as usize;
                 }
-                for slot in slots.iter_mut().take(limit.min(run)) {
-                    let Some(pair) = slot else { break };
-                    if pair.whole != WholeSend::Ready {
-                        break;
-                    }
-                    pair.whole = WholeSend::Sent;
-                    pair.queued = false;
-                    consumed += 1;
-                }
-                if consumed != 0 {
-                    shared.put_batch(out, frames, first, consumed);
-                }
+                let n = limit.min(run).min(slots.len());
+                consumed = shared.put_batch(out, frames, first, &mut slots[..n]);
             } else {
                 let mut credit = self.max_data_peer.saturating_sub(self.data_sent);
                 for slot in slots.iter_mut().take(run) {
