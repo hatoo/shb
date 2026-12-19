@@ -7,7 +7,6 @@ struct Fixture {
     buffers: BufRing,
     msg: Box<libc::msghdr>,
     conns: Vec<Conn>,
-    retired: Vec<Retired>,
     senders: Vec<UdpSocket>,
     peer: UdpSocket,
 }
@@ -51,7 +50,6 @@ impl Fixture {
             buffers,
             msg: recv::template(),
             conns,
-            retired: Vec::new(),
             senders,
             peer,
         }
@@ -74,20 +72,13 @@ impl Fixture {
             &mut sq,
             &mut cq,
             &mut self.conns,
-            &mut self.retired,
             &mut self.buffers,
             stats,
         )
         .unwrap();
         assert!(sq.is_empty() && cq.is_empty());
         let sent = stats.bytes_sent;
-        drain_final_completions(
-            &mut cq,
-            &mut self.conns,
-            &mut self.retired,
-            &mut self.buffers,
-            stats,
-        );
+        drain_final_completions(&mut cq, &mut self.conns, &mut self.buffers, stats);
         assert_eq!(stats.bytes_sent, sent, "a CQE is counted once");
     }
 
@@ -218,7 +209,7 @@ fn final_blocked_send_is_cancelled_without_sending_or_counting_it() {
 }
 
 #[test]
-fn final_retired_send_counts_once_without_touching_replacement() {
+fn successive_socket_generations_account_for_each_send_once() {
     for segment_size in [0, 4] {
         let mut f = Fixture::new(1, "127.0.0.1:0", true);
         if segment_size != 0 && !probe_gso(&f.peer.local_addr().unwrap()) {
@@ -229,37 +220,18 @@ fn final_retired_send_counts_once_without_touching_replacement() {
         sq.sync();
         submitter.submit().unwrap();
         drop(sq);
-        // Preserve the backing send exactly as close() does, but the fixture
-        // retains ownership of its raw socket to avoid closing it twice.
-        let datagram = f.conns[0].out_queue.pop_front().unwrap();
-        let state = std::mem::replace(
-            &mut f.conns[0].msg_state,
-            Box::new(unsafe { std::mem::zeroed() }),
-        );
-        f.retired.push(Retired {
-            user_data: uring::user_data(0, 0, OP_SEND),
-            _datagram: datagram,
-            _msg_state: state,
-        });
+        let mut stats = Stats::default();
+        f.finish(&mut stats);
+        assert_eq!(stats.bytes_sent, 12);
         f.conns[0].generation = 1;
         f.queue(0, b"replacement", 0);
-        let mut stats = Stats::default();
         f.finish(&mut stats);
         for bytes in b"old!old!tail".chunks(if segment_size == 0 { 12 } else { 4 }) {
             f.receive(bytes);
         }
         f.receive(b"replacement");
         assert_eq!(stats.bytes_sent, 12 + 11);
-        assert!(f.retired.is_empty());
         assert!(!f.conns[0].sending && f.conns[0].out_queue.is_empty());
-        // An unknown/already retired identity must not be counted twice.
-        complete_retired_send(
-            uring::user_data(0, 0, OP_SEND),
-            12,
-            &mut f.retired,
-            &mut stats,
-        );
-        assert_eq!(stats.bytes_sent, 12 + 11);
     }
 }
 
@@ -343,7 +315,7 @@ fn split_batch_reuses_buffer_for_both_socket_sends() {
 }
 
 #[test]
-fn closing_split_batch_keeps_only_the_submitted_range_alive() {
+fn shutdown_of_split_batch_accounts_only_for_the_submitted_range() {
     for suffix_in_flight in [false, true] {
         let mut f = Fixture::new(1, "127.0.0.1:0", false);
         f.conns[0].out_queue.push_back(Datagram {
@@ -368,15 +340,13 @@ fn closing_split_batch_keeps_only_the_submitted_range_alive() {
         sq.sync();
         submitter.submit().unwrap();
         drop(sq);
-        // The fixture owns the socket; close only the connection state.
-        f.conns[0].fd = -1;
-        f.conns[0].close(0, &mut f.retired);
         let mut stats = Stats::default();
         f.finish(&mut stats);
         let expected: &[u8] = if suffix_in_flight { b"TAIL" } else { b"prefix" };
         f.receive(expected);
         assert_eq!(stats.bytes_sent, expected.len() as u64);
-        assert!(f.retired.is_empty());
+        f.conns[0].fd = -1; // The fixture owns the socket.
+        f.conns[0].close();
         assert!(f.conns[0].out_queue.is_empty());
     }
 }

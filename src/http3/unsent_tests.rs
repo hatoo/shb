@@ -199,7 +199,7 @@ fn rejected_goaway_and_failed_requests_clear_pending_state_before_reconnect() {
     conn.fail_inflight(&mut stats, false);
     assert_eq!(stats.errors, 1);
     assert!(!conn.has_unsent);
-    conn.close(0, &mut Vec::new());
+    conn.close();
     assert!(!conn.has_unsent);
     let replacement = connection(1024);
     conn.quic = replacement.quic;
@@ -211,7 +211,7 @@ fn rejected_goaway_and_failed_requests_clear_pending_state_before_reconnect() {
     conn.quic.as_mut().unwrap().test_send_limits(1024, 0);
     fill(&mut conn, b"request", 2, &mut started);
     assert!(conn.has_unsent);
-    conn.close(0, &mut Vec::new());
+    conn.close();
     assert!(!conn.has_unsent);
 }
 

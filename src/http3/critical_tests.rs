@@ -118,7 +118,7 @@ impl Fixture {
         assert_eq!(self.stats.latencies_ns.len() as u64, completed);
         assert_eq!(self.stats.status_counts.iter().sum::<u64>(), completed);
         assert!(!self.conn.has_unsent);
-        self.conn.close(0, &mut Vec::new());
+        self.conn.close();
         assert!(self.conn.uni.is_empty());
     }
 }

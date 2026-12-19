@@ -324,13 +324,12 @@ fn a_queued_old_generation_keeps_its_template_until_submission_and_recycles_stal
     let address = (&*msg) as *const libc::msghdr;
     let mut conn = Conn::new();
     conn.fd = receiver.into_raw_fd();
-    let mut retired = Vec::new();
     let mut ring = uring::build_worker_ring(1).unwrap();
     let (submitter, mut sq, mut cq) = ring.split();
     let submitter = uring::register_worker(submitter, 1, &buffers).unwrap();
     submitter.register_files_update(0, &[conn.fd]).unwrap();
     conn.arm_recv(&submitter, &mut sq, 0, &msg).unwrap();
-    conn.close(0, &mut retired);
+    conn.close();
     assert_eq!(conn.generation, 1);
     assert_eq!((&*msg) as *const libc::msghdr, address);
     // Deliberately bypass finish_close's submission/cancellation barrier to
@@ -402,7 +401,7 @@ fn a_queued_old_generation_keeps_its_template_until_submission_and_recycles_stal
         b"current"
     );
     buffers.recycle(bid);
-    conn.close(0, &mut retired);
+    conn.close();
 }
 
 #[test]
