@@ -965,18 +965,21 @@ fn drive_paced<P: Pacer, B: RunBudget>(
         let mut batch = ResponseBatch::default();
         for &id in &fins {
             let Some((status, complete, start)) = conn.streams.remove_with(id, |inflight| {
-                (
-                    inflight.reader.final_status(),
-                    inflight.reader.complete(),
-                    inflight.start,
-                )
+                let direct = quic.retire_finished(id, proto::H3_REQUEST_CANCELLED);
+                if direct != 0 {
+                    (direct, true, inflight.start)
+                } else {
+                    (
+                        inflight.reader.final_status(),
+                        inflight.reader.complete(),
+                        inflight.start,
+                    )
+                }
             }) else {
                 continue;
             };
-            let direct = quic.retire_finished(id, proto::H3_REQUEST_CANCELLED);
-            let status = if direct != 0 { direct } else { status };
             pace.trace_status(conn_idx, id, status);
-            if direct != 0 || complete {
+            if complete {
                 if P::ENABLED || P::TRACE {
                     pace.record(stats, status, start, conn_idx, id);
                 } else {
