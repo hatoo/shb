@@ -112,9 +112,18 @@ pub(super) fn complete(
         // contributes no QUIC input, just as with the previous RecvMulti path.
         stats.bytes_received += received.payload.len() as u64;
         if let Some(quic) = conn.quic.as_mut() {
-            let mut deliver = conn
-                .streams
-                .delivery_slots(|stream, data| stream.reader.try_direct(data));
+            // Inline the lookup so QUIC and HTTP/3 can share the stream
+            // number calculation. Each ring still needs its own base and
+            // bounds check because ACKs and responses retire independently.
+            let mut deliver = {
+                #[inline(always)]
+                |id, data: &[u8]| {
+                    let Some(stream) = conn.streams.get_mut(id) else {
+                        return false;
+                    };
+                    stream.reader.try_direct(data)
+                }
+            };
             for datagram in received.payload.chunks_mut(received.segment_size) {
                 if let Err(e) = quic.handle_datagram_with(now, datagram, &mut deliver) {
                     if narrate {
