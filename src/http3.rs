@@ -1276,8 +1276,8 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
 
         // Service expired QUIC timers and bound the wait by the nearest one
         let now = Instant::now();
-        if narrate && last_dump.elapsed() > Duration::from_secs(2) {
-            last_dump = Instant::now();
+        if narrate && now.saturating_duration_since(last_dump) > Duration::from_secs(2) {
+            last_dump = now;
             for (i, conn) in conns.iter().enumerate().take(3) {
                 match conn.quic.as_ref() {
                     Some(q) => eprintln!("[{i}] ready={} {}", conn.h3_ready, q.debug_state()),
@@ -1406,9 +1406,14 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
             sq.sync();
             let bound = control.wait_timeout();
             let wait = schedule.next().map_or(bound, |deadline| {
-                deadline
-                    .saturating_duration_since(Instant::now())
-                    .min(bound)
+                // Reuse the timer check unless we serviced connections or
+                // diagnostics could have blocked before this relative wait.
+                let wait_start = if cursor == 0 && !narrate {
+                    now
+                } else {
+                    Instant::now()
+                };
+                deadline.saturating_duration_since(wait_start).min(bound)
             });
             uring::submit_and_wait_timeout(&submitter, wait, batch)?;
         }
@@ -1421,6 +1426,8 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
             break;
         }
 
+        // Timestamp incoming packets and the QUIC sends they trigger
+        // together. Request latency samples use their own clock reads.
         let now = Instant::now();
         for cqe in &mut cq {
             let (ud, res, flags) = (cqe.user_data(), cqe.result(), cqe.flags());
@@ -1520,7 +1527,6 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
         }
 
         // Turn the state machines once for the whole batch of datagrams
-        let now = Instant::now();
         let mut cursor = 0;
         while let Some(conn_idx) = pending.next(cursor) {
             cursor = conn_idx + 1;
@@ -1583,6 +1589,10 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
             schedule.update(index, &conns[index]);
         }
 
+        // Only --timeout needs a fresh timestamp after processing the batch.
+        if schedule.requests.is_none() {
+            continue;
+        }
         let now = Instant::now();
         // A response that never comes would otherwise hold the run open for
         // ever: a wedged server is a result to report, not a reason to wait.
