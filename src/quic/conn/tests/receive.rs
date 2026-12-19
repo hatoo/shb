@@ -532,3 +532,33 @@ fn peer_stream_limit_closes_only_for_authenticated_frames() {
         }
     }
 }
+
+#[test]
+fn short_fins_share_credit_across_duplicates_resets_and_errors() {
+    for limit in [3, 5, 6, 8] {
+        let mut conn = receiver();
+        conn.next_bidi = 4096;
+        conn.max_streams_bidi = 4100;
+        conn.max_data_local = limit;
+        let [a, b, c, d] = std::array::from_fn(|_| conn.open_bi().unwrap());
+        let mut payload = Vec::new();
+        for id in [a, a, b] {
+            frame::put_stream(&mut payload, id, 0, true, b"ok");
+        }
+        frame::put_reset_stream(&mut payload, c, 0, 2);
+        frame::put_stream(&mut payload, d, 0, true, b"ok");
+        let mut packet = protected(&conn, Space::Data, 0, &payload);
+        let result = conn.handle_packet(Instant::now(), &mut packet, &mut |_, _| true);
+        if limit == 8 {
+            result.unwrap();
+        } else {
+            assert_eq!(
+                result.unwrap_err().downcast_ref::<RecvError>(),
+                Some(&RecvError::FlowControl)
+            );
+        }
+        let accepted = limit / 2;
+        assert_eq!(conn.data_received, accepted * 2);
+        assert_eq!(conn.unanswered, 4 - accepted);
+    }
+}

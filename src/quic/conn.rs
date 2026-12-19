@@ -1670,7 +1670,24 @@ impl Connection {
         let payload_range = payload_start..payload_start + plain;
         // The caller owns buf independently of self. Frame handlers consume
         // borrowed data synchronously, so read the decrypted packet in place.
-        for f in frame::Iter::new(&buf[payload_range]) {
+        let mut frames = frame::Iter::new(&buf[payload_range]);
+        loop {
+            // Charge every STREAM against the remaining credit, including
+            // earlier frames in this packet. Commit the accepted prefix even
+            // if the next frame fails or switches to the general decoder.
+            let mut credit = self.max_data_local - self.data_received;
+            let mut completed = 0;
+            let result = std::iter::from_fn(|| frames.short_fin()).try_for_each(|(id, data)| {
+                ack_eliciting = true;
+                let (bytes, done) = self.receive_stream(id, 0, data, true, credit, deliver)?;
+                credit -= bytes;
+                completed += u64::from(done);
+                Ok::<_, anyhow::Error>(())
+            });
+            self.data_received = self.max_data_local - credit;
+            self.unanswered -= completed;
+            result?;
+            let Some(f) = frames.next() else { break };
             let f = f?;
             ack_eliciting |= f.ack_eliciting();
             self.handle_frame_with(space, f, now, deliver)?;
@@ -2688,6 +2705,7 @@ impl Connection {
         self.on_stream_with(id, offset, data, fin, &mut |_, _| false)
     }
 
+    #[inline(always)]
     fn on_stream_with(
         &mut self,
         id: u64,
@@ -2697,11 +2715,29 @@ impl Connection {
         deliver: &mut impl FnMut(u64, &[u8]) -> bool,
     ) -> Result<()> {
         let credit = self.max_data_local - self.data_received;
+        let (bytes, done) = self.receive_stream(id, offset, data, fin, credit, deliver)?;
+        self.data_received += bytes;
+        self.unanswered -= u64::from(done);
+        Ok(())
+    }
+
+    /// Return the new bytes charged to the connection and whether a request finished.
+    #[inline(always)]
+    fn receive_stream(
+        &mut self,
+        id: u64,
+        offset: u64,
+        data: &[u8],
+        fin: bool,
+        credit: u64,
+        deliver: &mut impl FnMut(u64, &[u8]) -> bool,
+    ) -> Result<(u64, bool)> {
+        let mut completed = false;
         let new = if let Some(pair) = self.streams.get_mut(id) {
             if pair.retired {
                 // Already retired; the peer is answering a stream we stopped
                 // caring about, which is not an error
-                return Ok(());
+                return Ok((0, false));
             }
             // A first frame that completes the stream has no previous
             // readable event to upgrade and consumes its full length in credit.
@@ -2720,8 +2756,6 @@ impl Connection {
                     pair.recv_mut(&mut self.pool).push(0, data, true)?;
                     pair.receive = ReceiveState::FINISHED;
                 }
-                self.unanswered -= 1;
-                self.data_received += data.len() as u64;
                 // A later event can fail the connection. Never move a FIN
                 // ahead of an earlier control stream or buffered response.
                 if delivered && self.events.is_empty() {
@@ -2731,7 +2765,7 @@ impl Connection {
                 } else {
                     self.events.push_back(Event::ReadableFinished(id));
                 }
-                return Ok(());
+                return Ok((data.len() as u64, true));
             }
             let mut delivered = false;
             let recv = pair.recv_mut(&mut self.pool);
@@ -2743,7 +2777,7 @@ impl Connection {
             let done = recv.is_finished() && !pair.receive.finished();
             if done {
                 pair.receive = ReceiveState::FINISHED;
-                self.unanswered -= 1;
+                completed = true;
             }
             if readable && done {
                 // A direct read through FIN leaves no buffered data and
@@ -2776,7 +2810,7 @@ impl Connection {
             if id / 4 >= self.next_bidi {
                 bail!("the peer sent data on client stream {id}, which we did not open");
             }
-            return Ok(());
+            return Ok((0, false));
         } else if is_client_initiated(id) {
             // A unidirectional stream we opened: the peer may not write to it
             bail!("the peer sent data on our unidirectional stream {id}");
@@ -2815,8 +2849,7 @@ impl Connection {
             new
         };
 
-        self.data_received += new;
-        Ok(())
+        Ok((new, completed))
     }
 
     #[cold]
