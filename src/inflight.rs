@@ -35,29 +35,6 @@ pub type H2Ring<T> = Ring<T, 1, 1>;
 pub type H3Ring<T> = Ring<T, 2, 0>;
 
 impl<T> H3Ring<T> {
-    /// Resolve client bidi streams already identified by QUIC. The ring
-    /// cannot grow or compact during delivery. Retired slots are empty.
-    pub fn delivery_slots(
-        &mut self,
-        mut deliver: impl FnMut(&mut T, &[u8]) -> bool,
-    ) -> impl FnMut(u64, &[u8]) -> bool {
-        // Stream number at physical slot zero. ACKs may advance the QUIC
-        // ring independently, so compute this from the application ring.
-        let first = self.first;
-        let slots = &mut self.slots;
-        move |id, data| {
-            debug_assert_eq!(id & 3, 0);
-            // Older IDs wrap beyond the slice. Keep the bounds check even
-            // when the stream is still present in the transport ring.
-            let index = (id >> 2).wrapping_sub(first);
-            usize::try_from(index)
-                .ok()
-                .and_then(|i| slots.get_mut(i))
-                .and_then(Option::as_mut)
-                .is_some_and(|stream| deliver(stream, data))
-        }
-    }
-
     /// Update a live stream and take it only if the update permits recycling.
     #[inline]
     pub fn take_if(&mut self, id: u64, release: impl FnOnce(&mut T) -> bool) -> Option<T> {
@@ -550,16 +527,9 @@ mod tests {
                 assert!(ring.position(id).is_none());
                 assert!(ring.remove_with(id, |_| panic!("stale ID")).is_none());
             }
-            let mut deliver = ring.delivery_slots(|item, data| {
-                *item += u32::from(data[0]);
-                true
-            });
-            assert!(!deliver(first - 4, &[1]));
-            assert!(!deliver(first + 4 * 64, &[1]));
-            assert!(deliver(first + 4 * 65, &[1]));
-            assert!(!deliver(first + 4 * 67, &[1]));
-            assert!(!deliver(first + 4 * 131, &[1]));
-            assert!(!deliver((1 << 62) - 4, &[1]));
+            assert!(ring.get_mut(first + 4 * 67).is_none());
+            assert!(ring.get_mut(first + 4 * 131).is_none());
+            *ring.get_mut(first + 4 * 65).unwrap() += 1;
         }
         assert_eq!(ring.get_mut(first + 4 * 65).copied(), Some(67));
     }

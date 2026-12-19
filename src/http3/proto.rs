@@ -125,6 +125,7 @@ impl ResponseReader {
         self.status = self.decoded_status;
     }
 
+    #[inline(always)]
     pub fn try_direct(&mut self, data: &[u8]) -> bool {
         if self.streaming.is_none()
             && self.decoded_status == 0
