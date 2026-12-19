@@ -213,12 +213,17 @@ fn is_status_index(index: u64) -> bool {
     matches!(index, 24..=28 | 63..=71)
 }
 
+/// Zero insert count and base, followed by the static :status 200 entry.
+#[inline(always)]
+pub(super) fn is_static_ok(section: &[u8]) -> bool {
+    section.starts_with(&[0, 0, 0xd9])
+}
+
 /// Read the first status, assuming the server sends valid response metadata.
 /// The remainder is skipped by the outer HEADERS frame length.
 #[inline(always)]
 pub fn decode_status(section: &[u8]) -> Result<Option<u16>> {
-    // Zero insert count and base, followed by the static :status 200 entry.
-    if section.starts_with(&[0, 0, 0xd9]) {
+    if is_static_ok(section) {
         return Ok(Some(200));
     }
     scan_status(section)
@@ -226,7 +231,7 @@ pub fn decode_status(section: &[u8]) -> Result<Option<u16>> {
 
 // Keep the field scan out of the common static status path.
 #[inline(never)]
-fn scan_status(section: &[u8]) -> Result<Option<u16>> {
+pub(super) fn scan_status(section: &[u8]) -> Result<Option<u16>> {
     // Other one-byte static statuses also need no field scan.
     if let [0, 0, first @ 0xd8..=0xdc, ..] = section {
         return Ok(Some(SHORT_STATUSES[usize::from(*first - 0xd8)]));
