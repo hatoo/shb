@@ -359,6 +359,13 @@ impl OpenStreams {
     }
 }
 
+struct DataTail {
+    stream: u32,
+    flags: u8,
+    len: u16,
+    remaining: u16,
+}
+
 pub struct Connection<D = ()> {
     /// Bytes waiting to be written to the socket
     out: Vec<u8>,
@@ -369,6 +376,9 @@ pub struct Connection<D = ()> {
     sending_prefix: usize,
     /// A partial frame carried over from an earlier receive
     pending: Vec<u8>,
+    // Unpadded DATA needs only its length. Keep the header until the
+    // last byte arrives so neither credit nor END_STREAM is issued early.
+    data_tail: Option<DataTail>,
     /// Header block fragments of a HEADERS still awaiting END_HEADERS
     header_block: Vec<u8>,
     decoder: hpack::ResponseDecoder<D>,
@@ -451,6 +461,7 @@ impl<D: hpack::Table> Connection<D> {
             batch_prefix: 0,
             sending_prefix: 0,
             pending: Vec::new(),
+            data_tail: None,
             header_block: Vec::new(),
             decoder: hpack::ResponseDecoder::new(),
             header_stream: 0,
@@ -827,6 +838,21 @@ impl<D: hpack::Table> Connection<D> {
             buf.clear();
             self.pending = buf;
         }
+        if let Some(tail) = &mut self.data_tail {
+            if data.len() < tail.remaining as usize {
+                tail.remaining -= data.len() as u16;
+                return Ok(());
+            }
+            let tail = self.data_tail.take().unwrap();
+            data = &data[tail.remaining as usize..];
+            self.finish_data(
+                tail.stream,
+                tail.flags,
+                tail.len as usize,
+                tail.len as usize,
+                events,
+            );
+        }
         let used = self.run(data, events)?;
         self.pending.extend_from_slice(&data[used..]);
         Ok(())
@@ -908,6 +934,20 @@ impl<D: hpack::Table> Connection<D> {
             }
 
             let Some((payload, next)) = rest.split_at_checked(len) else {
+                if kind == DATA
+                    && flags & FLAG_PADDED == 0
+                    && stream != 0
+                    && self.header_stream == 0
+                {
+                    // MAX_FRAME_SIZE was checked above and fits in u16.
+                    self.data_tail = Some(DataTail {
+                        stream,
+                        flags,
+                        len: len as u16,
+                        remaining: (len - rest.len()) as u16,
+                    });
+                    return Ok(buf.len());
+                }
                 break;
             };
             remaining = next;
@@ -1044,7 +1084,19 @@ impl<D: hpack::Table> Connection<D> {
         } else {
             payload.len()
         };
-        self.consume_data(payload.len());
+        self.finish_data(stream, flags, content_len, payload.len(), events);
+        Ok(())
+    }
+
+    fn finish_data(
+        &mut self,
+        stream: u32,
+        flags: u8,
+        content_len: usize,
+        wire_len: usize,
+        events: &mut impl EventSink,
+    ) {
+        self.consume_data(wire_len);
         if flags & FLAG_END_STREAM != 0 {
             self.complete_response(stream, content_len, events);
         } else if let Some(s) = self.open.get_mut(stream as u64)
@@ -1052,7 +1104,6 @@ impl<D: hpack::Table> Connection<D> {
         {
             self.reject_response(stream, events);
         }
-        Ok(())
     }
 
     fn on_headers(
