@@ -29,6 +29,8 @@ pub struct State {
     connecting: BTreeSet<(Instant, usize)>,
     deadline: Option<Instant>,
     pending: VecDeque<Event>,
+    #[cfg(target_os = "linux")]
+    datagrams_per_socket: usize,
     events: Events,
     poller: Arc<Poller>,
 }
@@ -140,6 +142,8 @@ impl Worker for Polling {
                 connecting: BTreeSet::new(),
                 deadline: None,
                 pending: VecDeque::with_capacity(count),
+                #[cfg(target_os = "linux")]
+                datagrams_per_socket: (buffers.entries as usize / count).min(MAX_DATAGRAMS),
                 events: Events::with_capacity(NonZeroUsize::new(count).unwrap()),
                 poller: self.0.clone(),
             },
@@ -334,9 +338,24 @@ impl Io for Polling {
             let remaining = t.saturating_duration_since(Instant::now());
             timeout = Some(timeout.map_or(remaining, |d| d.min(remaining)));
         }
+        // With a small set of established sockets we can check them directly
+        // while processing local sends or busy polling. Never skip a blocking
+        // wait, connection progress, a blocked write or a paced wakeup.
+        let probe = cfg!(target_os = "linux")
+            && s.slots.len() <= 8
+            && s.slots.len() <= buffers.entries as usize
+            && !matches!(mode, Wait::Paced(_))
+            && (matches!(mode, Wait::Poll) || !cq.is_empty())
+            && s.slots.iter().all(|slot| {
+                matches!(slot.receive, Some(Receive::Datagram)) && slot.blocked.is_none()
+            });
         s.events.clear();
-        self.0.wait(&mut s.events, timeout)?;
-        for (bid, event) in s.events.iter().enumerate() {
+        if !probe {
+            self.0.wait(&mut s.events, timeout)?;
+        }
+        let direct = if probe { s.slots.len() } else { 0 };
+        let mut bid = 0;
+        for event in (0..direct).map(Interest::readable).chain(s.events.iter()) {
             #[cfg(target_os = "linux")]
             if event.key == SHUTDOWN as usize {
                 cq.push_back((SHUTDOWN, 0, 0));
@@ -370,14 +389,30 @@ impl Io for Polling {
             if let Some(kind) = &slot.receive
                 && (event.readable || closed)
             {
-                let buf = buffers.slot(bid as u16);
-                let n = match kind {
-                    #[cfg(target_os = "linux")]
-                    Receive::Datagram => recv_datagram(fd, buf),
-                    _ => socket_result(with_socket(fd, |mut socket| {
-                        std::io::Read::read(&mut socket, buf)
-                    })),
-                };
+                #[cfg(target_os = "linux")]
+                if matches!(kind, Receive::Datagram) {
+                    // Limit each socket to its share of this batch so a burst
+                    // cannot starve other sockets or overwrite unread buffers.
+                    let n = recv_datagrams(
+                        fd,
+                        buffers,
+                        bid,
+                        s.datagrams_per_socket,
+                        cq,
+                        user_data(i, g, OP_RECV),
+                    );
+                    if n < 0 {
+                        slot.receive = None;
+                        cq.push_back((user_data(i, g, OP_RECV), n, 0));
+                    } else {
+                        bid += n as u16;
+                    }
+                    continue;
+                }
+                let buf = buffers.slot(bid);
+                let n = socket_result(with_socket(fd, |mut socket| {
+                    std::io::Read::read(&mut socket, buf)
+                }));
                 if n == -libc::EAGAIN || n == -libc::EINTR {
                     continue;
                 }
@@ -386,6 +421,7 @@ impl Io for Polling {
                 let mut flags = 0;
                 if n > 0 {
                     flags = 1 | ((bid as u32) << 16);
+                    bid += 1;
                 }
                 if n > 0 && !matches!(kind, Receive::Once) {
                     flags |= 2;
@@ -418,30 +454,79 @@ impl Io for Polling {
     }
 }
 
-// Lay out the same four native u32 fields consumed by the shared GRO
-// decoder. recvmsg writes control and payload in place, without a copy.
 #[cfg(target_os = "linux")]
-fn recv_datagram(fd: RawFd, buf: &mut [u8]) -> i32 {
-    let (header, rest) = buf.split_at_mut(16);
-    let (control, payload) = rest.split_at_mut(unsafe { libc::CMSG_SPACE(4) } as usize);
-    let mut iov = libc::iovec {
-        iov_base: payload.as_mut_ptr().cast(),
-        iov_len: payload.len(),
-    };
-    let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
-    msg.msg_iov = &mut iov;
-    msg.msg_iovlen = 1;
-    msg.msg_control = control.as_mut_ptr().cast();
-    msg.msg_controllen = control.len() as _;
-    let n = result(unsafe { libc::recvmsg(fd, &mut msg, libc::MSG_DONTWAIT) });
+const MAX_DATAGRAMS: usize = 8;
+
+/// Each recvmmsg entry owns a distinct buffer. Keep the same native prefix
+/// as the multishot recvmsg decoder, including GRO control data and flags.
+#[cfg(target_os = "linux")]
+fn recv_datagrams(
+    fd: RawFd,
+    buffers: &mut BufRing,
+    first: u16,
+    count: usize,
+    cq: &mut VecDeque<Event>,
+    tag: u64,
+) -> i32 {
+    const PREFIX: usize = 16;
+    const CONTROL: usize = unsafe { libc::CMSG_SPACE(4) } as usize;
+    const OFFSET: usize = PREFIX + CONTROL;
+    let mut msgs: [libc::mmsghdr; MAX_DATAGRAMS] = unsafe { std::mem::zeroed() };
+    let mut iovs: [libc::iovec; MAX_DATAGRAMS] = unsafe { std::mem::zeroed() };
+    for ((msg, iov), buf) in msgs[..count]
+        .iter_mut()
+        .zip(&mut iovs)
+        .zip(buffers.slots(first, count))
+    {
+        let (_, rest) = buf.split_at_mut(PREFIX);
+        let (control, payload) = rest.split_at_mut(CONTROL);
+        iov.iov_base = payload.as_mut_ptr().cast();
+        iov.iov_len = payload.len();
+        msg.msg_hdr.msg_iov = iov;
+        msg.msg_hdr.msg_iovlen = 1;
+        msg.msg_hdr.msg_control = control.as_mut_ptr().cast();
+        msg.msg_hdr.msg_controllen = CONTROL as _;
+    }
+    // SAFETY: all iovecs, control regions and payloads above are live and
+    // disjoint until this nonblocking syscall returns.
+    let n = result(unsafe {
+        libc::recvmmsg(
+            fd,
+            msgs.as_mut_ptr(),
+            count as _,
+            libc::MSG_DONTWAIT as _,
+            std::ptr::null_mut(),
+        )
+    } as isize);
+    if n == -libc::EAGAIN || n == -libc::EINTR {
+        return 0;
+    }
     if n < 0 {
         return n;
     }
-    let fields = [0, msg.msg_controllen as u32, n as u32, msg.msg_flags as u32];
-    for (dst, v) in header.as_chunks_mut::<4>().0.iter_mut().zip(fields) {
-        dst.copy_from_slice(&v.to_ne_bytes());
+    for (idx, msg) in msgs[..n as usize].iter().enumerate() {
+        let bid = first + idx as u16;
+        let fields = [
+            0,
+            msg.msg_hdr.msg_controllen as u32,
+            msg.msg_len,
+            msg.msg_hdr.msg_flags as u32,
+        ];
+        for (dst, v) in buffers.slot(bid)[..PREFIX]
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(fields)
+        {
+            *dst = v.to_ne_bytes();
+        }
+        cq.push_back((
+            tag,
+            OFFSET as i32 + msg.msg_len as i32,
+            3 | ((bid as u32) << 16),
+        ));
     }
-    16 + control.len() as i32 + n
+    n
 }
 
 #[cfg(all(test, unix))]
@@ -506,6 +591,61 @@ mod tests {
             )
             .unwrap();
             assert!(cq.is_empty());
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn datagram_batches_keep_boundaries_and_leave_room_for_other_sockets() {
+        use std::net::UdpSocket;
+        let mut worker = Polling::new(2).unwrap();
+        let mut buffers = Polling::buffers(8, 256).unwrap();
+        let sockets = [
+            UdpSocket::bind("127.0.0.1:0").unwrap(),
+            UdpSocket::bind("127.0.0.1:0").unwrap(),
+        ];
+        let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let (io, mut state, mut cq) = worker.split(2, &buffers).unwrap();
+        for (idx, socket) in sockets.iter().enumerate() {
+            io.udp_socket(&mut state, idx, socket.as_raw_fd()).unwrap();
+            io.receive(&mut state, idx, 9, Receive::Datagram, None)
+                .unwrap();
+            for seq in 0..6 {
+                let payload = [idx as u8, seq];
+                sender
+                    .send_to(
+                        &payload[..if seq == 0 { 0 } else { 2 }],
+                        socket.local_addr().unwrap(),
+                    )
+                    .unwrap();
+            }
+        }
+        let mut next = [0, 0];
+        for expected in [4, 6] {
+            let mode = if expected == 4 {
+                Wait::Timeout(Duration::from_secs(1))
+            } else {
+                Wait::Poll
+            };
+            io.wait(&mut state, &mut cq, &mut buffers, mode, Batch::SINGLE, None)
+                .unwrap();
+            let mut seen = [false; 8];
+            while let Some((tag, n, flags)) = cq.next_event() {
+                let (op, i, g) = backend::decode_user_data(tag);
+                assert_eq!((op, g), (OP_RECV, 9));
+                assert!(backend::cqueue::more(flags));
+                let bid = backend::cqueue::buffer_select(flags).unwrap();
+                assert!(!std::mem::replace(&mut seen[bid as usize], true));
+                let offset = 16 + unsafe { libc::CMSG_SPACE(4) } as usize;
+                let data = buffers.data(bid, n as usize);
+                let payload = [i as u8, next[i]];
+                assert_eq!(
+                    &data[offset..],
+                    &payload[..if next[i] == 0 { 0 } else { 2 }]
+                );
+                next[i] += 1;
+            }
+            assert_eq!(next, [expected, expected]);
         }
     }
 }
