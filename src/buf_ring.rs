@@ -74,6 +74,13 @@ impl BufRing {
         self.data_mut(bid, self.buffer_size)
     }
 
+    /// Borrow disjoint receive buffers for one recvmmsg call.
+    #[cfg(target_os = "linux")]
+    pub fn slots(&mut self, first: u16, count: usize) -> impl Iterator<Item = &mut [u8]> {
+        let start = first as usize * self.buffer_size;
+        self.data[start..start + count * self.buffer_size].chunks_exact_mut(self.buffer_size)
+    }
+
     /// Borrow the data of the buffer reported by a CQE
     pub fn data(&self, bid: u16, len: usize) -> &[u8] {
         assert!(bid < self.entries && len <= self.buffer_size);
