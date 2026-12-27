@@ -10,6 +10,9 @@ fn run(args: &[&str], interrupt: bool) -> serde_json::Value {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
+    #[cfg(windows)]
+    assert!(!interrupt);
+    #[cfg(unix)]
     if interrupt {
         std::thread::sleep(Duration::from_millis(200));
         assert!(child.try_wait().unwrap().is_none());
@@ -89,6 +92,7 @@ fn busy_poll_drives_tls_handshakes_and_reconnects() {
 }
 
 #[test]
+#[cfg(unix)]
 fn busy_poll_honors_duration_timeout_and_sigint_without_responses() {
     let (tcp, _) = server_addrs();
     let quic = h3_server_addr();

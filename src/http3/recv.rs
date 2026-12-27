@@ -1,21 +1,40 @@
 //! Decode UDP GRO without copying or exposing recvmsg metadata to QUIC.
 
-use io_uring::types::RecvMsgOut;
+use crate::backend::{MsgHdr, cqueue};
 
 // io_uring_recvmsg_out contains four u32 fields. Connected UDP needs no peer
 // address; reserve one control message for UDP_GRO's native int segment size.
+#[cfg(target_os = "linux")]
 const PREFIX_SIZE: usize = 4 * std::mem::size_of::<u32>();
+#[cfg(target_os = "linux")]
 const CONTROL_SIZE: usize =
     unsafe { libc::CMSG_SPACE(std::mem::size_of::<libc::c_int>() as _) as usize };
+#[cfg(target_os = "linux")]
 const PAYLOAD_OFFSET: usize = PREFIX_SIZE + CONTROL_SIZE;
+#[cfg(target_os = "linux")]
 pub(super) const BUFFER_SIZE: usize = PAYLOAD_OFFSET + 65536;
 
 /// Shared, immutable SQE template. Construct before the io_uring so even an
 /// unsubmitted receive on an old connection generation cannot outlive it.
-pub(super) fn template() -> Box<libc::msghdr> {
-    let mut msg: Box<libc::msghdr> = Box::new(unsafe { std::mem::zeroed() });
+#[cfg(target_os = "linux")]
+pub(super) fn template() -> Box<MsgHdr> {
+    let mut msg: Box<MsgHdr> = Box::new(unsafe { std::mem::zeroed() });
     msg.msg_controllen = CONTROL_SIZE as _;
     msg
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(super) const BUFFER_SIZE: usize = 65536;
+#[cfg(not(target_os = "linux"))]
+pub(super) fn template() -> Box<MsgHdr> {
+    Box::new(())
+}
+#[cfg(not(target_os = "linux"))]
+pub(super) fn decode<'a>(buffer: &'a mut [u8], _: &MsgHdr) -> Option<Received<'a>> {
+    Some(Received {
+        segment_size: buffer.len().max(1),
+        payload: buffer,
+    })
 }
 
 pub(super) struct Received<'a> {
@@ -26,19 +45,24 @@ pub(super) struct Received<'a> {
 /// The slice must contain exactly the CQE's result bytes, not the unused tail
 /// of the provided buffer. A truncated aggregate must never become a single
 /// QUIC datagram: that would lose its original packet boundaries.
-pub(super) fn decode<'a>(buffer: &'a mut [u8], msg: &libc::msghdr) -> Option<Received<'a>> {
-    let received = RecvMsgOut::parse(buffer, msg).ok()?;
-    let payload_len = received.payload_data().len();
-    if received.is_payload_truncated()
-        || received.is_control_data_truncated()
-        || received.incoming_payload_len() as usize != payload_len
-        || received.incoming_control_len() as usize != received.control_data().len()
-        || PAYLOAD_OFFSET + payload_len != buffer.len()
+#[cfg(target_os = "linux")]
+pub(super) fn decode<'a>(buffer: &'a mut [u8], msg: &MsgHdr) -> Option<Received<'a>> {
+    // Both Linux drivers supply a native-endian recvmsg prefix. Validate
+    // lengths before taking any slices, including on truncated datagrams.
+    let header = buffer.get(..PREFIX_SIZE)?;
+    let field = |n: usize| u32::from_ne_bytes(header[n..n + 4].try_into().unwrap()) as usize;
+    let control_len = field(4);
+    let control_capacity: usize = msg.msg_controllen as _;
+    let payload_len = field(8);
+    if field(12) & ((libc::MSG_TRUNC | libc::MSG_CTRUNC) as usize) != 0
+        || control_len > CONTROL_SIZE
+        || PAYLOAD_OFFSET.checked_add(payload_len) != Some(buffer.len())
         || buffer.len() > BUFFER_SIZE
+        || control_capacity != CONTROL_SIZE
     {
         return None;
     }
-    let control = received.control_data();
+    let control = &buffer[PREFIX_SIZE..PREFIX_SIZE + control_len];
     let mut segment_size = payload_len.max(1);
     if !control.is_empty() {
         let header_len = unsafe { libc::CMSG_LEN(0) as usize };
@@ -81,13 +105,13 @@ pub(super) fn complete<P: crate::rate::Pacer>(
     result: i32,
     flags: u32,
     buffers: &mut crate::buf_ring::BufRing,
-    msg: &libc::msghdr,
+    msg: &MsgHdr,
     narrate: bool,
 ) -> bool {
-    if !io_uring::cqueue::more(flags) {
+    if !cqueue::more(flags) {
         conn.recv_armed = false;
     }
-    let bid = io_uring::cqueue::buffer_select(flags);
+    let bid = cqueue::buffer_select(flags);
     let broken = (|| {
         if result < 0 {
             // ENOBUFS ends a shot when buffers run dry. EMSGSIZE can report an
@@ -152,5 +176,5 @@ pub(super) fn complete<P: crate::rate::Pacer>(
     broken
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux", feature = "io-uring"))]
 mod tests;

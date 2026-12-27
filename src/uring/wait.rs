@@ -3,14 +3,6 @@
 use super::*;
 use crate::clock::Instant;
 
-pub const TIMER: u64 = u64::MAX - 1;
-pub const UPDATE: u64 = u64::MAX - 2;
-pub const SHUTDOWN: u64 = u64::MAX - 3;
-
-pub fn is_control(ud: u64) -> bool {
-    matches!(ud, TIMEOUT_USER_DATA | TIMER | UPDATE | SHUTDOWN)
-}
-
 #[derive(Default)]
 pub struct Wait {
     timespec: Box<types::Timespec>,
@@ -139,13 +131,6 @@ pub fn submit(submitter: &Submitter<'_>, batch: Batch) -> Result<()> {
         Ok(_) => Ok(()),
         Err(e) if matches!(e.raw_os_error(), Some(libc::ETIME) | Some(libc::EINTR)) => Ok(()),
         Err(e) => Err(e).context("wait for worker events"),
-    }
-}
-
-pub fn earlier(a: Option<Instant>, b: Option<Instant>) -> Option<Instant> {
-    match (a, b) {
-        (Some(a), Some(b)) => Some(a.min(b)),
-        (a, b) => a.or(b),
     }
 }
 

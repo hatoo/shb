@@ -166,7 +166,7 @@ impl Schedule {
     }
 
     pub fn next(&self) -> Option<Instant> {
-        crate::uring::wait::earlier(
+        crate::backend::earlier(
             self.transport.next(),
             self.requests.as_ref().and_then(Deadlines::next),
         )

@@ -1,3 +1,4 @@
+mod driver;
 pub mod wait;
 
 use std::net::SocketAddr;
@@ -7,157 +8,19 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use io_uring::{IoUring, Submitter, opcode, squeue, types};
 
+pub(crate) use crate::backend::{
+    Batch, OP_CONNECT, OP_CONNECT_TIMEOUT, OP_RECV, OP_SEND, SHUTDOWN, TIMEOUT_USER_DATA, TIMER,
+    UPDATE, make_socket, user_data,
+};
+#[cfg(test)]
+pub(crate) use crate::backend::{
+    BatchConfig, CONN_IDX_BITS, DEFAULT_BATCH_LINGER, GENERATION_BITS, GENERATION_MASK,
+    decode_user_data, make_udp_socket,
+};
 use crate::buf_ring::BufRing;
 
 /// Buffer group ID of the provided buffer ring (one per worker)
 pub const BUF_GROUP: u16 = 0;
-pub const TIMEOUT_USER_DATA: u64 = u64::MAX;
-
-// Connection operations pack the kind into the low two bits of user_data,
-// followed by the connection index and generation. Timers and shutdown
-// notifications have separate tags.
-pub const OP_SEND: u64 = 0;
-pub const OP_RECV: u64 = 1;
-pub const OP_CONNECT: u64 = 2;
-pub const OP_CONNECT_TIMEOUT: u64 = 3;
-pub const CONN_IDX_BITS: u64 = 20;
-
-/// The generation has the bits the operation kind and the connection index
-/// leave over. Running past that would not overflow - the shift drops the top
-/// bits quietly - and the stored generation would then stop matching what came
-/// back, so every completion would read as stale and the connection would
-/// stall for good. Callers keep it in range with [`GENERATION_MASK`]; the
-/// assertion is what says they still do.
-pub const GENERATION_BITS: u64 = 64 - 2 - CONN_IDX_BITS;
-
-/// Compare generations for equality to detect late CQEs after slot reuse.
-/// Wrapping assumes no operation survives 2^42 reuses of its slot.
-pub const GENERATION_MASK: u64 = (1 << GENERATION_BITS) - 1;
-
-pub fn user_data(conn_idx: usize, generation: u64, op: u64) -> u64 {
-    debug_assert!(
-        (conn_idx as u64) < 1 << CONN_IDX_BITS,
-        "connection index outgrew its {CONN_IDX_BITS} bits"
-    );
-    debug_assert!(
-        generation < 1 << GENERATION_BITS,
-        "generation outgrew its {GENERATION_BITS} bits"
-    );
-    (generation << (2 + CONN_IDX_BITS)) | ((conn_idx as u64) << 2) | op
-}
-
-/// Decode a user_data value into (op, conn_idx, generation)
-pub fn decode_user_data(ud: u64) -> (u64, usize, u64) {
-    let op = ud & 0b11;
-    let conn_idx = ((ud >> 2) & ((1 << CONN_IDX_BITS) - 1)) as usize;
-    let generation = ud >> (2 + CONN_IDX_BITS);
-    (op, conn_idx, generation)
-}
-
-/// Create an unconnected TCP socket with TCP_NODELAY set
-fn make_socket(addr: &SocketAddr) -> Result<socket2::Socket> {
-    let socket = socket2::Socket::new(
-        socket2::Domain::for_address(*addr),
-        socket2::Type::STREAM,
-        None,
-    )
-    .context("socket() failed")?;
-    socket
-        .set_tcp_nodelay(true)
-        .context("setsockopt(TCP_NODELAY) failed")?;
-    Ok(socket)
-}
-
-/// Existing unpaced wait bound, retained to avoid changing its kernel wait path.
-/// Paced workers use deadline CQEs and shutdown notifications instead.
-pub const WAIT_TIMEOUT: Duration = Duration::from_millis(100);
-
-/// Automatic batch size cap for HTTP/1.1 and HTTP/3
-///
-/// Measured on loopback: 8 captures nearly all of the syscall saving, while 16
-/// and 32 start giving it back.
-const MAX_BATCH: usize = 8;
-
-/// Automatic batch size cap for HTTP/2. See
-/// [`BatchConfig::for_streams`].
-const MAX_BATCH_MULTIPLEXED: usize = 32;
-
-/// Default `min_wait_usec` for batches larger than one. A full batch can
-/// return immediately. Once this interval elapses, one completion suffices.
-/// With no completions the wait can continue until a separate timeout fires.
-pub const DEFAULT_BATCH_LINGER: u32 = 500;
-
-/// Immutable CLI batching settings, copied into each worker.
-#[derive(Clone, Copy, Debug)]
-pub struct BatchConfig {
-    /// Zero selects the protocol's automatic completion count.
-    pub size: usize,
-    /// Time before a partial batch can wake the worker, in microseconds.
-    pub linger: u32,
-}
-
-impl Default for BatchConfig {
-    fn default() -> Self {
-        Self {
-            size: 0,
-            linger: DEFAULT_BATCH_LINGER,
-        }
-    }
-}
-
-/// A worker's resolved wait settings. A batch is always at least one CQE;
-/// larger batches are only selected when this ring supports min_wait_usec.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Batch {
-    completions: usize,
-    linger: u32,
-}
-
-impl Batch {
-    /// Control/cleanup waits need one completion and no batching delay.
-    pub const SINGLE: Self = Self {
-        completions: 1,
-        linger: 0,
-    };
-}
-
-/// HTTP/1.1 and HTTP/3 automatically target a quarter of the worker's
-/// connections, clamped to 1–8 completions. Larger batches save wakeups
-/// but can delay work on sockets that are already ready.
-const BATCH_SHARE: usize = 4;
-
-impl BatchConfig {
-    /// How many CQEs one io_uring_enter should wait for
-    ///
-    /// Without `min_wait_usec` support, an unfilled batch waits for the unpaced
-    /// polling bound or a paced deadline. Fall back to the first completion.
-    pub fn for_connections(self, connections: usize, min_timeout: bool) -> Batch {
-        self.resolve((connections / BATCH_SHARE).clamp(1, MAX_BATCH), min_timeout)
-    }
-
-    /// HTTP/2 automatically targets half the stream concurrency per connection,
-    /// clamped to 1–32 completions. Processing several completions together
-    /// lets the worker combine new requests into one flush per connection.
-    pub fn for_streams(self, parallel: usize, min_timeout: bool) -> Batch {
-        self.resolve((parallel / 2).clamp(1, MAX_BATCH_MULTIPLEXED), min_timeout)
-    }
-
-    fn resolve(self, automatic: usize, min_timeout: bool) -> Batch {
-        if !min_timeout {
-            return Batch::SINGLE;
-        }
-        let completions = if self.size == 0 { automatic } else { self.size };
-        if completions == 1 {
-            Batch::SINGLE
-        } else {
-            Batch {
-                completions,
-                linger: self.linger,
-            }
-        }
-    }
-}
-
 /// Submit queued operations and run deferred completions without sleeping.
 /// `submit()` alone is insufficient with DEFER_TASKRUN: GETEVENTS must be
 /// set even when no completions are required before returning.
@@ -207,39 +70,6 @@ pub fn submit_and_wait_timeout(
         Err(e) if matches!(e.raw_os_error(), Some(libc::ETIME) | Some(libc::EINTR)) => Ok(()),
         Err(e) => Err(e).context("submit_and_wait failed"),
     }
-}
-
-/// Create a UDP socket connected to `addr` (for QUIC)
-///
-/// UDP connect just sets the default peer, so doing it synchronously here is
-/// fine; no io_uring Connect round-trip is needed.
-pub fn make_udp_socket(addr: &SocketAddr) -> Result<RawFd> {
-    let socket = socket2::Socket::new(
-        socket2::Domain::for_address(*addr),
-        socket2::Type::DGRAM,
-        None,
-    )
-    .context("socket() failed")?;
-    // Large socket buffers absorb bursts (silently clamped to
-    // net.core.{r,w}mem_max); best effort
-    let _ = socket.set_recv_buffer_size(4 * 1024 * 1024);
-    let _ = socket.set_send_buffer_size(4 * 1024 * 1024);
-    // Optional: the H3 recvmsg path also understands ordinary UDP delivery
-    // when the kernel or socket does not support receive coalescing.
-    let one: libc::c_int = 1;
-    unsafe {
-        libc::setsockopt(
-            std::os::fd::AsRawFd::as_raw_fd(&socket),
-            libc::IPPROTO_UDP,
-            libc::UDP_GRO,
-            (&one as *const libc::c_int).cast(),
-            std::mem::size_of_val(&one) as libc::socklen_t,
-        );
-    }
-    socket
-        .connect(&socket2::SockAddr::from(*addr))
-        .context("UDP connect failed")?;
-    Ok(socket.into_raw_fd())
 }
 
 /// Create the io_uring for a worker
@@ -294,7 +124,7 @@ fn build_ring_inner(entries: u32) -> Result<IoUring> {
                 anyhow::anyhow!(
                     "failed to create io_uring: {e}\n\
                      In a container this is usually the seccomp profile \
-                     denying io_uring_setup; run with \
+                     denying io_uring_setup. Try --backend epoll or run with \
                      --security-opt seccomp=unconfined"
                 )
             } else {

@@ -318,6 +318,7 @@ fn trace_empty_runs_and_chunk_boundaries_make_readable_parquet() {
 }
 
 #[test]
+#[cfg(unix)]
 fn trace_sigint_flushes_pending_records_only_after_measurement() {
     use std::process::Stdio;
     use std::time::{Duration, Instant};

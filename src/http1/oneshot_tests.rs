@@ -137,7 +137,7 @@ fn terminal_response_does_not_bypass_a_queued_upload() {
     let request = b"POST / HTTP/1.1\r\nContent-Length: 7\r\n\r\npayload";
     {
         let (submitter, mut sq, _) = f.ring.split();
-        queue_and_flush_request::<Plaintext>(&submitter, &mut sq, 0, &mut f.conn, request).unwrap();
+        queue_and_flush_request(&submitter, &mut sq, 0, &mut f.conn, request).unwrap();
     }
     assert!(!f.conn.io_quiescent());
     f.retire();
@@ -185,7 +185,7 @@ fn worker_response(method: &str, parts: Vec<Vec<u8>>, eof: bool, success: bool) 
         None,
         1,
         Budget::Requests(8),
-        crate::uring::BatchConfig::default(),
+        crate::backend::BatchConfig::default(),
         Duration::from_secs(2),
         Some(Duration::from_secs(5)),
         false,
