@@ -46,7 +46,7 @@ fn tcp_empty_header_fragments_preserve_every_sample() {
         None,
         1,
         crate::budget::Budget::Requests(64),
-        crate::uring::BatchConfig::default(),
+        crate::backend::BatchConfig::default(),
         false,
         crate::http2::Timeouts {
             connect: WAIT,
@@ -82,7 +82,7 @@ fn tls_empty_header_fragments_preserve_samples_across_reconnects() {
         Some(&setup),
         8,
         crate::budget::Budget::Requests(256),
-        crate::uring::BatchConfig::default(),
+        crate::backend::BatchConfig::default(),
         false,
         crate::http2::Timeouts {
             connect: WAIT,
@@ -169,7 +169,7 @@ fn invalid_sequence(tls: bool, response: Vec<u8>, truncate: bool) {
         setup.as_ref(),
         1,
         crate::budget::Budget::Requests(1),
-        crate::uring::BatchConfig::default(),
+        crate::backend::BatchConfig::default(),
         false,
         crate::http2::Timeouts {
             connect: WAIT,

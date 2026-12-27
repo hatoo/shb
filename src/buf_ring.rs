@@ -1,7 +1,11 @@
+#[cfg(all(target_os = "linux", feature = "io-uring"))]
 use std::mem;
+#[cfg(all(target_os = "linux", feature = "io-uring"))]
 use std::sync::atomic::{AtomicU16, Ordering};
 
+#[cfg(all(target_os = "linux", feature = "io-uring"))]
 use anyhow::{Context, Result, bail};
+#[cfg(all(target_os = "linux", feature = "io-uring"))]
 use io_uring::types;
 
 /// Default TCP receive buffer size. HTTP/2 can use larger buffers at high parallelism.
@@ -27,11 +31,15 @@ pub const RECV_BUF_SIZE: usize = 16 * 1024;
 /// is deliberate.
 pub struct BufRing {
     /// io_uring_buf entry array (page-aligned, shared with the kernel)
+    #[cfg(all(target_os = "linux", feature = "io-uring"))]
     pub ring_ptr: *mut types::BufRingEntry,
+    #[cfg(all(target_os = "linux", feature = "io-uring"))]
     layout: std::alloc::Layout,
     pub entries: u16,
+    #[cfg(all(target_os = "linux", feature = "io-uring"))]
     mask: u16,
     /// Local shadow of the tail; publish stores it to the shared area with Release
+    #[cfg(all(target_os = "linux", feature = "io-uring"))]
     tail: u16,
     buffer_size: usize,
     /// Contiguous data buffer of entries * buffer_size bytes (must never reallocate)
@@ -39,10 +47,55 @@ pub struct BufRing {
 }
 
 impl BufRing {
+    #[cfg(all(test, target_os = "linux", feature = "io-uring"))]
     pub fn new(entries: u16) -> Result<Self> {
         Self::with_buffer_size(entries, RECV_BUF_SIZE)
     }
 
+    // The polling backend reads directly into consecutive slots, reused after the worker
+    // drains the batch. It needs no descriptors or kernel-visible tail.
+    pub fn local(entries: u16, buffer_size: usize) -> Self {
+        Self {
+            #[cfg(all(target_os = "linux", feature = "io-uring"))]
+            ring_ptr: std::ptr::null_mut(),
+            #[cfg(all(target_os = "linux", feature = "io-uring"))]
+            layout: std::alloc::Layout::new::<()>(),
+            entries,
+            #[cfg(all(target_os = "linux", feature = "io-uring"))]
+            mask: 0,
+            #[cfg(all(target_os = "linux", feature = "io-uring"))]
+            tail: 0,
+            buffer_size,
+            data: vec![0; entries as usize * buffer_size],
+        }
+    }
+
+    pub fn slot(&mut self, bid: u16) -> &mut [u8] {
+        self.data_mut(bid, self.buffer_size)
+    }
+
+    /// Borrow the data of the buffer reported by a CQE
+    pub fn data(&self, bid: u16, len: usize) -> &[u8] {
+        assert!(bid < self.entries && len <= self.buffer_size);
+        let off = bid as usize * self.buffer_size;
+        &self.data[off..off + len]
+    }
+
+    /// Mutably borrow a completed receive buffer before returning it to the
+    /// kernel. Useful for protocols such as QUIC which decrypt in place.
+    pub fn data_mut(&mut self, bid: u16, len: usize) -> &mut [u8] {
+        assert!(bid < self.entries && len <= self.buffer_size);
+        let off = bid as usize * self.buffer_size;
+        &mut self.data[off..off + len]
+    }
+
+    /// Return a processed buffer to the ring
+    #[cfg(not(all(target_os = "linux", feature = "io-uring")))]
+    pub fn recycle(&mut self, _: u16) {}
+}
+
+#[cfg(all(target_os = "linux", feature = "io-uring"))]
+impl BufRing {
     /// Set the capacity of each buffer independently of the ring entry count.
     pub fn with_buffer_size(entries: u16, buffer_size: usize) -> Result<Self> {
         assert!(entries.is_power_of_two());
@@ -61,6 +114,7 @@ impl BufRing {
             layout,
             entries,
             mask: entries - 1,
+            #[cfg(all(target_os = "linux", feature = "io-uring"))]
             tail: 0,
             buffer_size,
             data: vec![0u8; entries as usize * buffer_size],
@@ -92,30 +146,21 @@ impl BufRing {
         }
     }
 
-    /// Borrow the data of the buffer reported by a CQE
-    pub fn data(&self, bid: u16, len: usize) -> &[u8] {
-        assert!(bid < self.entries && len <= self.buffer_size);
-        let off = bid as usize * self.buffer_size;
-        &self.data[off..off + len]
-    }
-
-    /// Mutably borrow a completed receive buffer before returning it to the
-    /// kernel. Useful for protocols such as QUIC which decrypt in place.
-    pub fn data_mut(&mut self, bid: u16, len: usize) -> &mut [u8] {
-        assert!(bid < self.entries && len <= self.buffer_size);
-        let off = bid as usize * self.buffer_size;
-        &mut self.data[off..off + len]
-    }
-
-    /// Return a processed buffer to the ring
     pub fn recycle(&mut self, bid: u16) {
+        if self.ring_ptr.is_null() {
+            return;
+        }
         self.push_entry(bid);
         self.publish();
     }
 }
 
+#[cfg(all(target_os = "linux", feature = "io-uring"))]
 impl Drop for BufRing {
     fn drop(&mut self) {
+        if self.ring_ptr.is_null() {
+            return;
+        }
         unsafe { std::alloc::dealloc(self.ring_ptr as *mut u8, self.layout) };
     }
 }

@@ -9,13 +9,13 @@ on:
 # Builds on every push and PR so a broken build shows up long before a tag is
 # cut; the binaries are only attached to a release on a v* tag.
 #
-# The targets are musl, statically linked, so one binary runs whatever glibc
+# The Linux targets are musl, statically linked, so one binary runs whatever glibc
 # the machine has - a dynamically linked build made against the runner's glibc
 # refuses to start on anything older. That costs nothing only because shb
 # replaces musl's allocator: left alone it doubles userspace CPU per request
 # and takes 36% off HTTP/3 throughput. See the mimalloc feature in Cargo.toml.
 #
-# Each binary is built twice: once instrumented, then again against the profile
+# Each Linux binary is built twice: once instrumented, then again against the profile
 # a run of the instrumented one leaves behind. shb's hot path does not fit in a
 # 32 KB instruction cache - handling a datagram, building one, driving the
 # worker and parsing frames come to 33 KB - and laying the code out from a real
@@ -154,6 +154,66 @@ jobs:
           path: ${{ runner.temp }}/shb-pgo
           if-no-files-found: ignore
 
+  portable:
+    name: Build ${{ matrix.release_name }}
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-apple-darwin
+            runner: macos-15-intel
+            release_name: shb-macos-amd64
+            binary: shb
+          - target: aarch64-apple-darwin
+            runner: macos-15
+            release_name: shb-macos-arm64
+            binary: shb
+          - target: x86_64-pc-windows-msvc
+            runner: windows-2025
+            release_name: shb-windows-amd64.exe
+            binary: shb.exe
+          - target: aarch64-pc-windows-msvc
+            runner: windows-11-arm
+            release_name: shb-windows-arm64.exe
+            binary: shb.exe
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      # Run on native hosts so the smoke test exercises kqueue and IOCP.
+      - name: Test HTTP/1.1, HTTP/2 and HTTP/3
+        timeout-minutes: 15
+        run: cargo test --locked --target ${{ matrix.target }} --no-default-features --features mimalloc --test e2e polling_runs_all_protocols -- --exact
+
+      - name: Build
+        run: cargo build --locked --profile dist --target ${{ matrix.target }} --no-default-features --features mimalloc
+
+      - name: Check release executable
+        run: ./target/${{ matrix.target }}/dist/${{ matrix.binary }} --version
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.release_name }}
+          path: target/${{ matrix.target }}/dist/${{ matrix.binary }}
+          if-no-files-found: error
+
+      - name: Attach binary to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: svenstaro/upload-release-action@v2
+        with:
+          repo_token: ${{ secrets.GITHUB_TOKEN }}
+          file: target/${{ matrix.target }}/dist/${{ matrix.binary }}
+          asset_name: ${{ matrix.release_name }}
+          tag: ${{ github.ref }}
+
   # One image carrying both binaries' architectures, assembled from what the
   # jobs above built rather than compiled again: they are static musl binaries,
   # so the image is `FROM scratch` plus one file and buildx needs no emulation
@@ -171,6 +231,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
+          pattern: shb-linux-*
           path: artifacts
 
       - name: Lay out the build context

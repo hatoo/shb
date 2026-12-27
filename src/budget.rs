@@ -9,7 +9,7 @@
 //! question. Workers dispatch once to `Counted` or `Timed` after pacing has
 //! converted any rate schedule to a request count; hot loops never carry this enum.
 
-use crate::uring;
+use crate::backend;
 use anyhow::{Context, Result};
 use std::time::Duration;
 
@@ -220,9 +220,9 @@ impl<B: RunBudget> RunControl<B> {
         {
             return end
                 .saturating_duration_since(std::time::Instant::now())
-                .min(uring::WAIT_TIMEOUT);
+                .min(backend::WAIT_TIMEOUT);
         }
-        uring::WAIT_TIMEOUT
+        backend::WAIT_TIMEOUT
     }
 }
 

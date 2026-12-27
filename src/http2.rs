@@ -1,7 +1,7 @@
 //! HTTP/2 benchmark worker (h2c prior knowledge, or ALPN "h2" over TLS)
 //!
 //! The protocol itself lives in [`conn`] and [`hpack`]; this module moves its
-//! bytes with io_uring and turns its events into statistics.
+//! bytes through the selected backend and turns its events into statistics.
 
 mod conn;
 mod hpack;
@@ -10,17 +10,23 @@ use hpack::{DynamicTable, Table};
 mod transport;
 use transport::{FeedStatus, Plaintext, Tls, Transport};
 
+use crate::backend::RawFd;
+#[cfg(all(test, target_os = "linux", feature = "io-uring"))]
 use std::net::TcpStream;
-use std::os::fd::{FromRawFd, RawFd};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use crate::backend::{Completions, Io, Receive, Wait, Worker};
 use crate::clock::Instant;
 
 use self::conn::{Connection, Event, RequestHeaders};
 use crate::budget::{Budget, Counted, RunBudget, RunControl, Timed};
 use crate::buf_ring::{BufRing, RECV_BUF_SIZE};
 
+use crate::backend::cqueue;
+use crate::backend::{
+    self, CONN_IDX_BITS, OP_CONNECT, OP_CONNECT_TIMEOUT, OP_RECV, OP_SEND, TIMEOUT_USER_DATA,
+};
 use crate::rate::Pacer;
 #[cfg(test)]
 use crate::rate::Unlimited;
@@ -28,11 +34,11 @@ use crate::ready::ReadySlots;
 use crate::stats::{ResponseBatch, Stats};
 use crate::target::Target;
 use crate::tls::{TlsSession, TlsSetup};
-use crate::uring::{
-    self, CONN_IDX_BITS, OP_CONNECT, OP_CONNECT_TIMEOUT, OP_RECV, OP_SEND, TIMEOUT_USER_DATA,
-};
+#[cfg(all(test, target_os = "linux", feature = "io-uring"))]
+use crate::uring;
 use anyhow::{Context, Result, bail};
-use io_uring::{Submitter, cqueue, squeue, types};
+#[cfg(all(test, target_os = "linux", feature = "io-uring"))]
+use io_uring::types;
 
 pub use crate::budget::Timeouts;
 
@@ -186,9 +192,8 @@ impl<T: Transport, D: Table> Conn<T, D> {
     }
 
     fn close(&mut self) {
-        if self.fd >= 0 {
-            // Close by turning the fd back into a TcpStream and dropping it
-            drop(unsafe { TcpStream::from_raw_fd(self.fd) });
+        if self.fd != -1 {
+            unsafe { backend::socket::close(self.fd) };
             self.fd = -1;
         }
         self.connected = false;
@@ -204,7 +209,7 @@ impl<T: Transport, D: Table> Conn<T, D> {
         self.held = 0;
         self.idle_since = Instant::now();
         // Bump the generation so CQEs of operations on the old connection are ignored
-        self.generation = (self.generation + 1) & uring::GENERATION_MASK;
+        self.generation = (self.generation + 1) & backend::GENERATION_MASK;
     }
 
     /// Count all in-flight requests as errors (used when the connection dies),
@@ -346,39 +351,14 @@ fn fill_streams_paced<P: Pacer, B: RunBudget, T: Transport, D: Table>(
 
 /// Finish kernel access to this socket and its send storage before reusing the
 /// connection. Closing the raw fd or replacing the fixed slot alone does neither.
-fn retire<T: Transport, D: Table>(
-    submitter: &Submitter<'_>,
-    sq: &mut squeue::SubmissionQueue<'_>,
+fn retire<T: Transport, D: Table, I: Io>(
+    submitter: &I,
+    sq: &mut I::Sq,
     conn_idx: usize,
     conn: &mut Conn<T, D>,
 ) -> Result<()> {
-    if conn.fd >= 0 {
-        // Fixed-file SQEs resolve their socket at submission. A partial send
-        // or ENOBUFS rearm queued in this batch must still bind to the old slot.
-        sq.sync();
-        while !sq.is_empty() {
-            match submitter.submit() {
-                Ok(0) => bail!("io_uring made no progress before HTTP/2 socket retirement"),
-                Ok(_) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(e) => return Err(e).context("submit before HTTP/2 socket retirement failed"),
-            }
-            sq.sync();
-        }
-        // Synchronous cancellation (Linux 6.0, like RecvMulti) covers sends,
-        // receives and connects on this slot. A canceled connect also ends its
-        // linked timeout. Do not clear out until a blocked Send has stopped
-        // reading it; consuming an SQE alone is not sufficient.
-        let cancel = types::CancelBuilder::fd(types::Fixed(conn_idx as u32)).all();
-        match submitter.register_sync_cancel(Some(Duration::from_secs(1).into()), cancel) {
-            Ok(()) => {}
-            // Operations may already have completed with CQEs still unreaped.
-            Err(e) if e.raw_os_error() == Some(libc::ENOENT) => {}
-            Err(e) => return Err(e).context("cancel retired HTTP/2 I/O failed"),
-        }
-        submitter
-            .register_files_update(conn_idx as u32, &[-1])
-            .context("unregister retired HTTP/2 socket failed")?;
+    if conn.fd != -1 {
+        submitter.retire(sq, conn_idx, true)?;
     }
     conn.close();
     Ok(())
@@ -387,7 +367,7 @@ fn retire<T: Transport, D: Table>(
 /// Admission changes only when this connection handles I/O, times out, or
 /// opens streams. Body/window progress is still processed on receive events.
 fn ready_to_start<T: Transport, D: Table>(conn: &Conn<T, D>, parallel: usize) -> bool {
-    conn.fd < 0
+    conn.fd == -1
         || (!conn.transport.is_handshaking()
             && !conn.goaway
             && conn.live() < parallel
@@ -396,9 +376,9 @@ fn ready_to_start<T: Transport, D: Table>(conn: &Conn<T, D>, parallel: usize) ->
 
 /// Move pending h2 output into the send buffer and submit it, unless a send
 /// is already in flight
-fn flush<T: Transport, D: Table>(
-    submitter: &Submitter<'_>,
-    sq: &mut squeue::SubmissionQueue<'_>,
+fn flush<T: Transport, D: Table, I: Io>(
+    submitter: &I,
+    sq: &mut I::Sq,
     conn_idx: usize,
     conn: &mut Conn<T, D>,
 ) -> Result<()> {
@@ -411,7 +391,7 @@ fn flush<T: Transport, D: Table>(
     if conn.transport.prepare_output(h2, &mut conn.out)? {
         conn.out_off = 0;
         conn.sending = true;
-        uring::push_send_slice(submitter, sq, conn_idx, conn.generation, &conn.out)?;
+        submitter.send(sq, conn_idx, conn.generation, &conn.out)?;
     }
     Ok(())
 }
@@ -456,9 +436,9 @@ impl PendingFlush {
 }
 
 /// One flush per marked slot, using the current connection generation.
-fn flush_pending<T: Transport, D: Table>(
-    submitter: &Submitter<'_>,
-    sq: &mut squeue::SubmissionQueue<'_>,
+fn flush_pending<T: Transport, D: Table, I: Io>(
+    submitter: &I,
+    sq: &mut I::Sq,
     conns: &mut [Conn<T, D>],
     pending: &mut PendingFlush,
 ) -> Result<()> {
@@ -469,21 +449,20 @@ fn flush_pending<T: Transport, D: Table>(
 /// budget was met. This pass does not retry partial sends or process responses.
 /// The later best-effort GOAWAY uses libc::send and remains outside this count.
 fn drain_final_completions<T: Transport, D: Table>(
-    cq: &mut cqueue::CompletionQueue<'_>,
+    cq: &mut impl Completions,
     conns: &mut [Conn<T, D>],
     buf_ring: &mut BufRing,
     stats: &mut Stats,
 ) {
     cq.sync();
-    for cqe in cq {
-        let (ud, res, flags) = (cqe.user_data(), cqe.result(), cqe.flags());
+    while let Some((ud, res, flags)) = cq.next_event() {
         if let Some(bid) = cqueue::buffer_select(flags) {
             buf_ring.recycle(bid);
         }
-        if uring::wait::is_control(ud) {
+        if backend::is_control(ud) {
             continue;
         }
-        let (op, conn_idx, generation) = uring::decode_user_data(ud);
+        let (op, conn_idx, generation) = backend::decode_user_data(ud);
         let conn = &mut conns[conn_idx];
         if op == OP_SEND && generation == conn.generation && res > 0 {
             stats.bytes_sent += res as u64;
@@ -645,12 +624,12 @@ pub fn run_worker(
     tls_setup: Option<&TlsSetup>,
     connections: usize,
     budget: Budget,
-    batch_config: uring::BatchConfig,
+    batch_config: backend::BatchConfig,
     busy_poll: bool,
     timeouts: Timeouts,
     parallel: usize,
 ) -> Result<Stats> {
-    run_worker_paced(
+    run_worker_paced::<crate::TestWorker, _>(
         target,
         tls_setup,
         connections,
@@ -668,12 +647,12 @@ pub fn run_worker(
 // arrival count. Select the concrete budget once, before entering the worker.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-pub fn run_worker_paced<P: Pacer>(
+pub fn run_worker_paced<W: Worker, P: Pacer>(
     target: &Target,
     tls_setup: Option<&TlsSetup>,
     connections: usize,
     budget: Budget,
-    batch_config: uring::BatchConfig,
+    batch_config: backend::BatchConfig,
     busy_poll: bool,
     timeouts: Timeouts,
     parallel: usize,
@@ -681,7 +660,7 @@ pub fn run_worker_paced<P: Pacer>(
     pace: P,
 ) -> Result<Stats> {
     match (tls_setup, dynamic_table) {
-        (Some(setup), true) => run_worker_with_transport::<P, Tls, Box<DynamicTable>>(
+        (Some(setup), true) => run_worker_with_transport::<W, P, Tls, Box<DynamicTable>>(
             target,
             setup,
             connections,
@@ -692,7 +671,7 @@ pub fn run_worker_paced<P: Pacer>(
             parallel,
             pace,
         ),
-        (Some(setup), false) => run_worker_with_transport::<P, Tls, ()>(
+        (Some(setup), false) => run_worker_with_transport::<W, P, Tls, ()>(
             target,
             setup,
             connections,
@@ -703,7 +682,7 @@ pub fn run_worker_paced<P: Pacer>(
             parallel,
             pace,
         ),
-        (None, true) => run_worker_with_transport::<P, Plaintext, Box<DynamicTable>>(
+        (None, true) => run_worker_with_transport::<W, P, Plaintext, Box<DynamicTable>>(
             target,
             &(),
             connections,
@@ -714,7 +693,7 @@ pub fn run_worker_paced<P: Pacer>(
             parallel,
             pace,
         ),
-        (None, false) => run_worker_with_transport::<P, Plaintext, ()>(
+        (None, false) => run_worker_with_transport::<W, P, Plaintext, ()>(
             target,
             &(),
             connections,
@@ -730,19 +709,19 @@ pub fn run_worker_paced<P: Pacer>(
 
 // Select transport once, keeping TLS branches out of the plaintext loop.
 #[allow(clippy::too_many_arguments)]
-fn run_worker_with_transport<P: Pacer, T: Transport, D: Table>(
+fn run_worker_with_transport<W: Worker, P: Pacer, T: Transport, D: Table>(
     target: &Target,
     setup: &T::Setup,
     connections: usize,
     budget: Budget,
-    batch_config: uring::BatchConfig,
+    batch_config: backend::BatchConfig,
     busy_poll: bool,
     timeouts: Timeouts,
     parallel: usize,
     pace: P,
 ) -> Result<Stats> {
     match pace.budget(budget) {
-        Budget::Requests(n) => run_worker_with_budget::<P, _, T, D>(
+        Budget::Requests(n) => run_worker_with_budget::<W, P, _, T, D>(
             target,
             setup,
             connections,
@@ -753,7 +732,7 @@ fn run_worker_with_transport<P: Pacer, T: Transport, D: Table>(
             parallel,
             pace,
         ),
-        Budget::Duration(d) => run_worker_with_budget::<P, _, T, D>(
+        Budget::Duration(d) => run_worker_with_budget::<W, P, _, T, D>(
             target,
             setup,
             connections,
@@ -771,12 +750,12 @@ fn run_worker_with_transport<P: Pacer, T: Transport, D: Table>(
 // event loops have independent stack/register allocation.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport, D: Table>(
+fn run_worker_with_budget<W: Worker, P: Pacer, B: RunBudget, T: Transport, D: Table>(
     target: &Target,
     setup: &T::Setup,
     connections: usize,
     budget: B,
-    batch_config: uring::BatchConfig,
+    batch_config: backend::BatchConfig,
     busy_poll: bool,
     timeouts: Timeouts,
     parallel: usize,
@@ -803,7 +782,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport, D: Table>(
     // be cancelled), preventing a use-after-free where the kernel writes into
     // buffers that have already been freed.
     let buf_entries = (connections * 2).next_power_of_two().clamp(64, 32768) as u16;
-    let mut buf_ring = BufRing::with_buffer_size(buf_entries, recv_buffer_size(parallel))?;
+    let mut buf_ring = W::buffers(buf_entries, recv_buffer_size(parallel))?;
     let mut conns: Vec<Conn<T, D>> = Vec::with_capacity(connections);
     for _ in 0..connections {
         conns.push(Conn::new());
@@ -812,22 +791,16 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport, D: Table>(
     let mut pending_flush = PendingFlush::new(connections);
 
     let mut ready = P::ENABLED.then(|| ReadySlots::new(connections));
-    let mut wait_timer = P::ENABLED.then(uring::wait::Wait::default);
-    let mut ring = uring::build_worker_ring(connections)?;
-    let batch = batch_config.for_streams(parallel, ring.params().is_feature_min_timeout());
-    // Kept alive so that enter can use the registered ring fd; submitter, sq
-    // and cq are disjoint borrows, and the ring is not touched from here on
-    let (submitter, mut sq, mut cq) = ring.split();
-    let submitter = uring::register_worker(submitter, connections, &buf_ring)?;
+    let mut wait_timer = P::ENABLED.then(W::Timer::default);
+    let mut ring = W::new(connections)?;
+    let batch = batch_config.for_streams(parallel, ring.batching());
+    let (guard, mut sq, mut cq) = ring.split(connections, &buf_ring)?;
+    let submitter = &*guard;
     if let Some(timer) = &wait_timer {
-        timer.subscribe(&submitter, &mut sq)?;
+        submitter.subscribe(&mut sq, timer)?;
     }
-
-    // The sockaddr / Timespec referenced by Connect SQEs must stay at a stable
-    // address until completion
     let raw_addr = Box::new(socket2::SockAddr::from(target.addr));
-    let connect_timeout = Box::new(types::Timespec::from(timeouts.connect));
-
+    let connect_timeout = Box::new(<<W::Driver<'_> as Io>::Timeout>::from(timeouts.connect));
     let mut stats = Stats::default();
     if let Some(n) = budget.expected_requests() {
         // A rate schedule can be much larger than the work a stalled peer
@@ -844,7 +817,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport, D: Table>(
     let _deadline = if !P::ENABLED
         && let Some(after) = budget.deadline()
     {
-        Some(uring::arm_deadline(&submitter, &mut sq, after)?)
+        Some(submitter.deadline(&mut sq, after)?)
     } else {
         None
     };
@@ -855,8 +828,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport, D: Table>(
         if !control.may_start(i as u64) {
             break;
         }
-        conn.fd = uring::start_connect(
-            &submitter,
+        conn.fd = submitter.connect(
             &mut sq,
             i,
             conn.generation,
@@ -895,9 +867,8 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport, D: Table>(
                 }
                 cursor = conn_idx + 1;
                 let conn = &mut conns[conn_idx];
-                if conn.fd < 0 {
-                    conn.fd = uring::start_connect(
-                        &submitter,
+                if conn.fd == -1 {
+                    conn.fd = submitter.connect(
                         &mut sq,
                         conn_idx,
                         conn.generation,
@@ -922,11 +893,11 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport, D: Table>(
                 }
                 ready.set(conn_idx, ready_to_start(conn, parallel));
             }
-            flush_pending(&submitter, &mut sq, &mut conns, &mut pending_flush)?;
+            flush_pending(submitter, &mut sq, &mut conns, &mut pending_flush)?;
         }
         // Pacing has its own compile-time wait path. Unlimited retains the
         // submission/wait or busy-poll behavior without timer management.
-        if P::ENABLED {
+        let mode = if P::ENABLED {
             let mut deadline = pace.deadline();
             if let Some(limit) = timeouts.request {
                 let request_deadline = conns
@@ -948,21 +919,22 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport, D: Table>(
                         }
                     })
                     .min();
-                deadline = uring::wait::earlier(deadline, request_deadline);
+                deadline = backend::earlier(deadline, request_deadline);
             }
-            wait_timer
-                .as_mut()
-                .unwrap()
-                .arm(&submitter, &mut sq, deadline)?;
-            sq.sync();
-            uring::wait::submit(&submitter, batch)?;
+            Wait::Paced(deadline)
         } else if busy_poll {
-            uring::submit_nonblocking(&submitter, &mut sq)?;
+            Wait::Poll
         } else {
-            sq.sync();
-            uring::submit_and_wait_timeout(&submitter, control.wait_timeout(), batch)?;
-        }
-
+            Wait::Timeout(control.wait_timeout())
+        };
+        submitter.wait(
+            &mut sq,
+            &mut cq,
+            &mut buf_ring,
+            mode,
+            batch,
+            wait_timer.as_mut(),
+        )?;
         cq.sync();
         if P::ENABLED && pace.expired() {
             control.stop(&mut conns, &mut stats);
@@ -998,10 +970,9 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport, D: Table>(
                 pace.trace_clear(conn_idx, crate::trace::Outcome::Timeout);
                 conn.fail_inflight(&mut stats);
                 pace.clear(conn_idx);
-                retire(&submitter, &mut sq, conn_idx, conn)?;
+                retire(submitter, &mut sq, conn_idx, conn)?;
                 if control.may_start(started) && pace.ready() {
-                    match uring::start_connect(
-                        &submitter,
+                    match submitter.connect(
                         &mut sq,
                         conn_idx,
                         conn.generation,
@@ -1025,8 +996,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport, D: Table>(
             }
         }
 
-        for cqe in &mut cq {
-            let (ud, res, flags) = (cqe.user_data(), cqe.result(), cqe.flags());
+        while let Some((ud, res, flags)) = cq.next_event() {
             control.refresh(&mut conns, &mut stats);
             if ud == TIMEOUT_USER_DATA {
                 control.stop(&mut conns, &mut stats);
@@ -1035,11 +1005,11 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport, D: Table>(
                 }
                 continue;
             }
-            if P::ENABLED && uring::wait::is_control(ud) {
-                wait_timer.as_mut().unwrap().completion(ud, res)?;
+            if P::ENABLED && backend::is_control(ud) {
+                submitter.control(wait_timer.as_mut().unwrap(), ud, res)?;
                 continue;
             }
-            let (op, conn_idx, generation) = uring::decode_user_data(ud);
+            let (op, conn_idx, generation) = backend::decode_user_data(ud);
 
             // Ignore CQEs of operations from an old generation (a closed
             // connection). If an old multishot recv completed with a buffer
@@ -1064,7 +1034,13 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport, D: Table>(
                         let conn = &mut conns[conn_idx];
                         conn.connected = true;
                         // Arm a connection-lifetime multishot recv right away
-                        uring::push_recv_multi(&submitter, &mut sq, conn_idx, conn.generation)?;
+                        submitter.receive(
+                            &mut sq,
+                            conn_idx,
+                            conn.generation,
+                            Receive::Stream,
+                            None,
+                        )?;
                         conn.recv_armed = true;
                         // Prior knowledge: send the client preface + SETTINGS
                         // and the first requests in a single flush. Over TLS
@@ -1102,8 +1078,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport, D: Table>(
                         let conn = &mut conns[conn_idx];
                         conn.out_off += res as usize;
                         if conn.out_off < conn.out.len() {
-                            uring::push_send_slice(
-                                &submitter,
+                            submitter.send(
                                 &mut sq,
                                 conn_idx,
                                 conn.generation,
@@ -1120,11 +1095,12 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport, D: Table>(
                             pending_flush.mark(conn_idx);
                             if !conn.recv_armed {
                                 // Re-arm if the multishot ended (e.g. due to ENOBUFS)
-                                uring::push_recv_multi(
-                                    &submitter,
+                                submitter.receive(
                                     &mut sq,
                                     conn_idx,
                                     conn.generation,
+                                    Receive::Stream,
+                                    None,
                                 )?;
                                 conn.recv_armed = true;
                             }
@@ -1142,7 +1118,13 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport, D: Table>(
                             buf_ring.recycle(bid);
                         }
                         if res == -libc::ENOBUFS {
-                            uring::push_recv_multi(&submitter, &mut sq, conn_idx, conn.generation)?;
+                            submitter.receive(
+                                &mut sq,
+                                conn_idx,
+                                conn.generation,
+                                Receive::Stream,
+                                None,
+                            )?;
                             conn.recv_armed = true;
                         } else {
                             conn_broken = true;
@@ -1263,10 +1245,9 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport, D: Table>(
                 // flight, and may still owe for what it gave back.
                 conn.fail_inflight(&mut stats);
                 pace.clear(conn_idx);
-                retire(&submitter, &mut sq, conn_idx, conn)?;
+                retire(submitter, &mut sq, conn_idx, conn)?;
                 if control.may_start(started) && pace.ready() {
-                    match uring::start_connect(
-                        &submitter,
+                    match submitter.connect(
                         &mut sq,
                         conn_idx,
                         conn.generation,
@@ -1293,7 +1274,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport, D: Table>(
         // One send per connection for everything this batch produced. Sending
         // from each completion instead put a request on the wire on its own,
         // and TCP_NODELAY made each one its own segment.
-        flush_pending(&submitter, &mut sq, &mut conns, &mut pending_flush)?;
+        flush_pending(submitter, &mut sq, &mut conns, &mut pending_flush)?;
     }
 
     stats.finish_requests(
@@ -1309,8 +1290,14 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport, D: Table>(
     // Submit pending work and drain available completions once. Skip the
     // best-effort GOAWAY on sockets still sending so a direct write cannot
     // interleave with an outstanding send.
-    sq.sync();
-    let _ = uring::submit_and_wait_timeout(&submitter, Duration::ZERO, crate::uring::Batch::SINGLE);
+    let _ = submitter.wait(
+        &mut sq,
+        &mut cq,
+        &mut buf_ring,
+        Wait::Timeout(Duration::ZERO),
+        backend::Batch::SINGLE,
+        None,
+    );
     drain_final_completions(&mut cq, &mut conns, &mut buf_ring, &mut stats);
     for (conn_idx, conn) in conns.iter_mut().enumerate() {
         if conn.connected
@@ -1323,18 +1310,11 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget, T: Transport, D: Table>(
             if let Some(buf) = h2.take_output() {
                 let bytes = conn.transport.encode_goaway(buf);
                 if !bytes.is_empty() {
-                    unsafe {
-                        libc::send(
-                            conn.fd,
-                            bytes.as_ptr() as *const libc::c_void,
-                            bytes.len(),
-                            libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL,
-                        );
-                    }
+                    backend::socket::send_best_effort(conn.fd, &bytes);
                 }
             }
         }
-        retire(&submitter, &mut sq, conn_idx, conn)?;
+        retire(submitter, &mut sq, conn_idx, conn)?;
     }
 
     Ok(stats)
@@ -1467,13 +1447,13 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux", feature = "io-uring"))]
 mod flush_tests;
 
 #[cfg(test)]
 mod pending_tests;
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux", feature = "io-uring"))]
 mod lifetime_tests;
 
 #[cfg(test)]

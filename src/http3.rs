@@ -3,7 +3,7 @@
 //!
 //! Every layer is Sans I/O: the QUIC connection turns UDP datagrams into
 //! stream data and this module turns stream data into completed requests. The
-//! datagrams are moved with the same io_uring machinery as the TCP workers - a
+//! datagrams are moved with the same backend as the TCP workers - a
 //! connected UDP socket and a multishot recvmsg. UDP GRO can carry several
 //! datagrams in one completion; ancillary metadata restores their boundaries
 //! before QUIC sees them. With UDP GSO, `SendMsg` can carry up to 64
@@ -23,14 +23,17 @@ mod test_server;
 #[path = "../tests/support/h3_duplicates.rs"]
 mod duplicate_tests;
 
+use crate::backend::RawFd;
 use std::collections::VecDeque;
+#[cfg(all(test, target_os = "linux", feature = "io-uring"))]
 use std::net::UdpSocket;
-use std::os::fd::{FromRawFd, RawFd};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::backend::{Completions, Io, Receive, Wait, Worker};
 use crate::clock::Instant;
 
+use crate::backend::{self, CONN_IDX_BITS, OP_RECV, OP_SEND, TIMEOUT_USER_DATA};
 use crate::budget::{Budget, Counted, RunBudget, RunControl, Timed, Timeouts};
 use crate::buf_ring::BufRing;
 use crate::inflight::H3Ring;
@@ -41,7 +44,8 @@ use crate::rate::Unlimited;
 use crate::ready::ReadySlots;
 use crate::stats::{ResponseBatch, Stats};
 use crate::target::Target;
-use crate::uring::{self, CONN_IDX_BITS, OP_RECV, OP_SEND, TIMEOUT_USER_DATA};
+#[cfg(all(test, target_os = "linux", feature = "io-uring"))]
+use crate::uring;
 use anyhow::{Context, Result, bail};
 
 use self::proto::{ResponseReader, UniReader};
@@ -49,6 +53,7 @@ use self::proto::{ResponseReader, UniReader};
 const RECEIVE_WINDOW: u32 = (1 << 30) - 1;
 
 /// UDP_SEGMENT socket option (missing from libc for linux-gnu)
+#[cfg(target_os = "linux")]
 const UDP_SEGMENT: libc::c_int = 103;
 
 /// A datagram within this much of the limit was cut off by the limit rather
@@ -83,6 +88,7 @@ impl Datagram {
 
 /// Pinned storage for a sendmsg SQE (msghdr + iovec + GSO cmsg); must stay at
 /// a stable address while the SQE is in flight
+#[cfg(target_os = "linux")]
 #[repr(C)]
 struct MsgState {
     iov: libc::iovec,
@@ -94,8 +100,9 @@ struct MsgState {
 const CANCEL_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Whether the kernel supports UDP GSO (UDP_SEGMENT)
+#[cfg(target_os = "linux")]
 fn probe_gso(addr: &std::net::SocketAddr) -> bool {
-    let Ok(fd) = uring::make_udp_socket(addr) else {
+    let Ok(fd) = backend::make_udp_socket(addr) else {
         return false;
     };
     let zero: libc::c_int = 0;
@@ -108,7 +115,7 @@ fn probe_gso(addr: &std::net::SocketAddr) -> bool {
             std::mem::size_of::<libc::c_int>() as libc::socklen_t,
         )
     } == 0;
-    drop(unsafe { UdpSocket::from_raw_fd(fd) });
+    unsafe { backend::socket::close(fd) };
     ok
 }
 
@@ -283,6 +290,7 @@ struct Conn {
     /// vector for each GSO payload.
     spare: Vec<Vec<u8>>,
     /// Pinned sendmsg bookkeeping for GSO sends
+    #[cfg(target_os = "linux")]
     msg_state: Box<MsgState>,
     sending: bool,
     /// Whether a multishot recv is active (cleared by a CQE without the MORE flag)
@@ -313,6 +321,7 @@ impl Conn {
             goaway: None,
             out_queue: VecDeque::new(),
             spare: Vec::new(),
+            #[cfg(target_os = "linux")]
             msg_state: Box::new(unsafe { std::mem::zeroed() }),
             sending: false,
             recv_armed: false,
@@ -324,24 +333,29 @@ impl Conn {
         }
     }
 
-    fn arm_recv(
+    fn arm_recv<I: Io>(
         &mut self,
-        submitter: &io_uring::Submitter<'_>,
-        sq: &mut io_uring::squeue::SubmissionQueue<'_>,
+        submitter: &I,
+        sq: &mut I::Sq,
         conn_idx: usize,
-        recv_msg: &libc::msghdr,
+        recv_msg: &backend::MsgHdr,
     ) -> Result<()> {
         if !self.recv_armed {
-            uring::push_recvmsg_multi(submitter, sq, conn_idx, self.generation, recv_msg)?;
+            submitter.receive(
+                sq,
+                conn_idx,
+                self.generation,
+                Receive::Datagram,
+                Some(recv_msg),
+            )?;
             self.recv_armed = true;
         }
         Ok(())
     }
 
     fn close_socket(&mut self) {
-        if self.fd >= 0 {
-            // Close by turning the fd back into a UdpSocket and dropping it
-            drop(unsafe { UdpSocket::from_raw_fd(self.fd) });
+        if self.fd != -1 {
+            unsafe { backend::socket::close(self.fd) };
             self.fd = -1;
         }
     }
@@ -364,7 +378,7 @@ impl Conn {
         self.closing = false;
         self.pending = false;
         // Keep late CQEs from changing the new socket's state.
-        self.generation = (self.generation + 1) & uring::GENERATION_MASK;
+        self.generation = (self.generation + 1) & backend::GENERATION_MASK;
     }
 
     /// Count all in-flight requests as errors (used when the connection dies)
@@ -520,9 +534,9 @@ fn fill_streams_paced<P: Pacer, B: RunBudget>(
 
 /// Submit the front of the send queue (plain send, or sendmsg with a GSO
 /// cmsg for multi-segment batches)
-fn push_front_send(
-    submitter: &io_uring::Submitter<'_>,
-    sq: &mut io_uring::squeue::SubmissionQueue<'_>,
+fn push_front_send<I: Io>(
+    submitter: &I,
+    sq: &mut I::Sq,
     conn_idx: usize,
     conn: &mut Conn,
 ) -> Result<()> {
@@ -530,6 +544,7 @@ fn push_front_send(
         return Ok(());
     };
     conn.sending = true;
+    #[cfg(target_os = "linux")]
     if front.segment_size > 0 {
         unsafe {
             let state = &mut *conn.msg_state;
@@ -547,18 +562,11 @@ fn push_front_send(
             (*cmsg).cmsg_type = UDP_SEGMENT;
             (*cmsg).cmsg_len = libc::CMSG_LEN(2) as _;
             std::ptr::write_unaligned(libc::CMSG_DATA(cmsg) as *mut u16, front.segment_size as u16);
-            let entry = io_uring::opcode::SendMsg::new(
-                io_uring::types::Fixed(conn_idx as u32),
-                &state.msg as *const libc::msghdr,
-            )
-            .build()
-            .user_data(uring::user_data(conn_idx, conn.generation, OP_SEND));
-            uring::push_sqe(submitter, sq, entry)?;
+            submitter.send_msg(sq, conn_idx, conn.generation, &state.msg)?;
         }
-    } else {
-        uring::push_send_slice(submitter, sq, conn_idx, conn.generation, front.payload())?;
+        return Ok(());
     }
-    Ok(())
+    submitter.send(sq, conn_idx, conn.generation, front.payload())
 }
 
 /// Retire the datagram at the front of the queue, keeping its buffer to fill
@@ -583,21 +591,20 @@ fn recycle(conn: &mut Conn) {
 /// changing request results and clocks. The later raw CONNECTION_CLOSE is
 /// best-effort teardown and remains outside benchmark byte accounting.
 fn drain_final_completions(
-    cq: &mut io_uring::cqueue::CompletionQueue<'_>,
+    cq: &mut impl Completions,
     conns: &mut [Conn],
     buf_ring: &mut BufRing,
     stats: &mut Stats,
 ) {
     cq.sync();
-    for cqe in cq {
-        let (ud, res, flags) = (cqe.user_data(), cqe.result(), cqe.flags());
-        if let Some(bid) = io_uring::cqueue::buffer_select(flags) {
+    while let Some((ud, res, flags)) = cq.next_event() {
+        if let Some(bid) = backend::cqueue::buffer_select(flags) {
             buf_ring.recycle(bid);
         }
-        if uring::wait::is_control(ud) {
+        if backend::is_control(ud) {
             continue;
         }
-        let (op, conn_idx, generation) = uring::decode_user_data(ud);
+        let (op, conn_idx, generation) = backend::decode_user_data(ud);
         if op != OP_SEND {
             continue;
         }
@@ -618,37 +625,27 @@ fn drain_final_completions(
 /// capacity after the run has ended. The same cancellation stops receives and
 /// the deadline. Reap every outstanding send, including a cancellation whose
 /// linked completion is published after the cancellation itself returns.
-fn finish_io(
-    submitter: &io_uring::Submitter<'_>,
-    sq: &mut io_uring::squeue::SubmissionQueue<'_>,
-    cq: &mut io_uring::cqueue::CompletionQueue<'_>,
+fn finish_io<I: Io>(
+    submitter: &I,
+    sq: &mut I::Sq,
+    cq: &mut I::Cq,
     conns: &mut [Conn],
     buf_ring: &mut BufRing,
     stats: &mut Stats,
 ) -> Result<()> {
-    sq.sync();
-    while !sq.is_empty() {
-        match submitter.submit() {
-            Ok(0) => bail!("io_uring made no progress before UDP shutdown"),
-            Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(e) => return Err(e).context("submit before UDP shutdown failed"),
-        }
-        sq.sync();
-    }
-    match submitter.register_sync_cancel(
-        Some(CANCEL_TIMEOUT.into()),
-        io_uring::types::CancelBuilder::any(),
-    ) {
-        Ok(()) => {}
-        Err(e) if e.raw_os_error() == Some(libc::ENOENT) => {}
-        Err(e) => return Err(e).context("cancel final UDP I/O failed"),
-    }
+    submitter.cancel_all(sq)?;
     let deadline = Instant::now() + CANCEL_TIMEOUT;
     let mut wait = Duration::ZERO;
     loop {
         // DEFER_TASKRUN needs an enter with GETEVENTS to publish deferred CQEs.
-        uring::submit_and_wait_timeout(submitter, wait, crate::uring::Batch::SINGLE)?;
+        submitter.wait(
+            sq,
+            cq,
+            buf_ring,
+            Wait::Timeout(wait),
+            backend::Batch::SINGLE,
+            None,
+        )?;
         drain_final_completions(cq, conns, buf_ring, stats);
         if !conns.iter().any(|conn| conn.sending) {
             break;
@@ -664,9 +661,9 @@ fn finish_io(
 
 /// Move pending QUIC datagrams into the send queue and start sending
 #[allow(clippy::too_many_arguments)]
-fn pump_transmits(
-    submitter: &io_uring::Submitter<'_>,
-    sq: &mut io_uring::squeue::SubmissionQueue<'_>,
+fn pump_transmits<I: Io>(
+    submitter: &I,
+    sq: &mut I::Sq,
     conn_idx: usize,
     conn: &mut Conn,
     now: Instant,
@@ -1069,14 +1066,14 @@ pub fn run_worker(
     target: &Target,
     connections: usize,
     budget: Budget,
-    batch_config: uring::BatchConfig,
+    batch_config: backend::BatchConfig,
     busy_poll: bool,
     connect_timeout: Duration,
     timeout: Option<Duration>,
     parallel: usize,
     narrate: bool,
 ) -> Result<Stats> {
-    run_worker_paced(
+    run_worker_paced::<crate::TestWorker, _>(
         target,
         connections,
         budget,
@@ -1097,11 +1094,11 @@ pub fn run_worker(
 // arrival count. Select the concrete budget once, before entering the worker.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-pub fn run_worker_paced<P: Pacer>(
+pub fn run_worker_paced<W: Worker, P: Pacer>(
     target: &Target,
     connections: usize,
     budget: Budget,
-    batch_config: uring::BatchConfig,
+    batch_config: backend::BatchConfig,
     busy_poll: bool,
     timeouts: Timeouts,
     parallel: usize,
@@ -1109,7 +1106,7 @@ pub fn run_worker_paced<P: Pacer>(
     narrate: bool,
 ) -> Result<Stats> {
     match pace.budget(budget) {
-        Budget::Requests(n) => run_worker_with_budget(
+        Budget::Requests(n) => run_worker_with_budget::<W, _, _>(
             target,
             connections,
             Counted(n),
@@ -1120,7 +1117,7 @@ pub fn run_worker_paced<P: Pacer>(
             pace,
             narrate,
         ),
-        Budget::Duration(d) => run_worker_with_budget(
+        Budget::Duration(d) => run_worker_with_budget::<W, _, _>(
             target,
             connections,
             Timed(d),
@@ -1138,11 +1135,11 @@ pub fn run_worker_paced<P: Pacer>(
 // event loops have independent stack/register allocation.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn run_worker_with_budget<P: Pacer, B: RunBudget>(
+fn run_worker_with_budget<W: Worker, P: Pacer, B: RunBudget>(
     target: &Target,
     connections: usize,
     budget: B,
-    batch_config: uring::BatchConfig,
+    batch_config: backend::BatchConfig,
     busy_poll: bool,
     timeouts: Timeouts,
     parallel: usize,
@@ -1177,11 +1174,14 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
         })
         .as_slice();
     let tls_config = crate::tls::client_config(b"h3")?;
+    #[cfg(target_os = "linux")]
     let gso = probe_gso(&target.addr);
+    #[cfg(not(target_os = "linux"))]
+    let gso = false;
 
     // Declare buf_ring / conns before the ring (see the h1/h2 workers)
     let buf_entries = (connections * 2).next_power_of_two().clamp(64, 32768) as u16;
-    let mut buf_ring = BufRing::with_buffer_size(buf_entries, recv::BUFFER_SIZE)?;
+    let mut buf_ring = W::buffers(buf_entries, recv::BUFFER_SIZE)?;
     let recv_msg = recv::template();
     let mut conns: Vec<Conn> = Vec::with_capacity(connections);
     for _ in 0..connections {
@@ -1190,17 +1190,14 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
             ..Conn::new()
         });
     }
-    let mut wait_timer = P::ENABLED.then(uring::wait::Wait::default);
-    let mut ring = uring::build_worker_ring(connections)?;
-    let batch = batch_config.for_connections(connections, ring.params().is_feature_min_timeout());
-    // Kept alive so that enter can use the registered ring fd; submitter, sq
-    // and cq are disjoint borrows, and the ring is not touched from here on
-    let (submitter, mut sq, mut cq) = ring.split();
-    let submitter = uring::register_worker(submitter, connections, &buf_ring)?;
+    let mut wait_timer = P::ENABLED.then(W::Timer::default);
+    let mut ring = W::new(connections)?;
+    let batch = batch_config.for_connections(connections, ring.batching());
+    let (guard, mut sq, mut cq) = ring.split(connections, &buf_ring)?;
+    let submitter = &*guard;
     if let Some(timer) = &wait_timer {
-        timer.subscribe(&submitter, &mut sq)?;
+        submitter.subscribe(&mut sq, timer)?;
     }
-
     let mut stats = Stats::default();
     if let Some(n) = budget.expected_requests() {
         // A rate schedule can be much larger than the work a stalled peer
@@ -1215,7 +1212,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
     let _deadline = if !P::ENABLED
         && let Some(after) = budget.deadline()
     {
-        Some(uring::arm_deadline(&submitter, &mut sq, after)?)
+        Some(submitter.deadline(&mut sq, after)?)
     } else {
         None
     };
@@ -1227,10 +1224,8 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
         if !control.may_start(i as u64) {
             break;
         }
-        conn.fd = uring::make_udp_socket(&target.addr)?;
-        submitter
-            .register_files_update(i as u32, &[conn.fd])
-            .context("register_files_update failed")?;
+        conn.fd = backend::make_udp_socket(&target.addr)?;
+        submitter.udp_socket(&mut sq, i, conn.fd)?;
         conn.quic = Some(
             Connection::connect(
                 tls_config.clone(),
@@ -1239,9 +1234,9 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
             )?
             .with_request(target.h3_request.get().cloned()),
         );
-        conn.arm_recv(&submitter, &mut sq, i, &recv_msg)?;
+        conn.arm_recv(submitter, &mut sq, i, &recv_msg)?;
         pump_transmits(
-            &submitter,
+            submitter,
             &mut sq,
             i,
             conn,
@@ -1306,9 +1301,9 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
             cursor = conn_idx + 1;
             due.set(conn_idx, false);
             let conn = &mut conns[conn_idx];
-            if P::ENABLED && conn.fd < 0 && pace.ready() && control.may_start(started) {
+            if P::ENABLED && conn.fd == -1 && pace.ready() && control.may_start(started) {
                 finish_close(
-                    &submitter,
+                    submitter,
                     &mut sq,
                     conn_idx,
                     conn,
@@ -1349,7 +1344,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                     narrate,
                 );
                 pump_transmits(
-                    &submitter,
+                    submitter,
                     &mut sq,
                     conn_idx,
                     conn,
@@ -1360,7 +1355,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                 )?;
                 if !alive {
                     begin_close_paced(
-                        &submitter,
+                        submitter,
                         &mut sq,
                         conn_idx,
                         conn,
@@ -1392,18 +1387,11 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
         // Pacing has its own compile-time wait path. Unlimited retains the
         // submission/wait or busy-poll behavior without a pacing timer. QUIC
         // deadlines are still serviced above on every iteration.
-        if P::ENABLED {
-            wait_timer.as_mut().unwrap().arm(
-                &submitter,
-                &mut sq,
-                uring::wait::earlier(schedule.next(), pace.deadline()),
-            )?;
-            sq.sync();
-            uring::wait::submit(&submitter, batch)?;
+        let mode = if P::ENABLED {
+            Wait::Paced(backend::earlier(schedule.next(), pace.deadline()))
         } else if busy_poll {
-            uring::submit_nonblocking(&submitter, &mut sq)?;
+            Wait::Poll
         } else {
-            sq.sync();
             let bound = control.wait_timeout();
             let wait = schedule.next().map_or(bound, |deadline| {
                 // Reuse the timer check unless we serviced connections or
@@ -1415,8 +1403,16 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                 };
                 deadline.saturating_duration_since(wait_start).min(bound)
             });
-            uring::submit_and_wait_timeout(&submitter, wait, batch)?;
-        }
+            Wait::Timeout(wait)
+        };
+        submitter.wait(
+            &mut sq,
+            &mut cq,
+            &mut buf_ring,
+            mode,
+            batch,
+            wait_timer.as_mut(),
+        )?;
 
         cq.sync();
         if control.issuing_ended() || (P::ENABLED && pace.expired()) {
@@ -1429,8 +1425,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
         // Timestamp incoming packets and the QUIC sends they trigger
         // together. Request latency samples use their own clock reads.
         let now = Instant::now();
-        for cqe in &mut cq {
-            let (ud, res, flags) = (cqe.user_data(), cqe.result(), cqe.flags());
+        while let Some((ud, res, flags)) = cq.next_event() {
             if ud == TIMEOUT_USER_DATA {
                 stop_issuing(&mut control, &mut conns, &mut stats);
                 if !control.draining() {
@@ -1438,13 +1433,13 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                 }
                 continue;
             }
-            if P::ENABLED && uring::wait::is_control(ud) {
-                wait_timer.as_mut().unwrap().completion(ud, res)?;
+            if P::ENABLED && backend::is_control(ud) {
+                submitter.control(wait_timer.as_mut().unwrap(), ud, res)?;
                 continue;
             }
-            let (op, conn_idx, generation) = uring::decode_user_data(ud);
+            let (op, conn_idx, generation) = backend::decode_user_data(ud);
             if generation != conns[conn_idx].generation {
-                if let Some(bid) = io_uring::cqueue::buffer_select(flags) {
+                if let Some(bid) = backend::cqueue::buffer_select(flags) {
                     buf_ring.recycle(bid);
                 }
                 continue;
@@ -1460,7 +1455,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                         // is exactly what the probe timing out expects, so
                         // discard the datagram and keep the connection
                         recycle(conn);
-                        push_front_send(&submitter, &mut sq, conn_idx, conn)?;
+                        push_front_send(submitter, &mut sq, conn_idx, conn)?;
                     } else if res < 0 {
                         if narrate {
                             eprintln!("[send] {}", std::io::Error::from_raw_os_error(-res));
@@ -1469,7 +1464,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                     } else {
                         stats.bytes_sent += res as u64;
                         recycle(conn);
-                        push_front_send(&submitter, &mut sq, conn_idx, conn)?;
+                        push_front_send(submitter, &mut sq, conn_idx, conn)?;
                     }
                     // No more queued sends for this closing socket.
                     if conn.closing && !conn.sending {
@@ -1495,7 +1490,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                         pending.set(conn_idx, true);
                     }
                     if !conn_broken {
-                        conn.arm_recv(&submitter, &mut sq, conn_idx, &recv_msg)?;
+                        conn.arm_recv(submitter, &mut sq, conn_idx, &recv_msg)?;
                     }
                 }
                 _ => unreachable!(),
@@ -1505,7 +1500,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                 changed.set(conn_idx, true);
                 let conn = &mut conns[conn_idx];
                 begin_close_paced(
-                    &submitter,
+                    submitter,
                     &mut sq,
                     conn_idx,
                     conn,
@@ -1547,7 +1542,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                 narrate,
             );
             pump_transmits(
-                &submitter,
+                submitter,
                 &mut sq,
                 conn_idx,
                 conn,
@@ -1558,7 +1553,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
             )?;
             if !alive {
                 begin_close_paced(
-                    &submitter,
+                    submitter,
                     &mut sq,
                     conn_idx,
                     conn,
@@ -1616,7 +1611,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                 quic.close(proto::H3_REQUEST_CANCELLED, b"");
             }
             pump_transmits(
-                &submitter,
+                submitter,
                 &mut sq,
                 conn_idx,
                 conn,
@@ -1626,7 +1621,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
                 narrate,
             )?;
             begin_close_paced(
-                &submitter,
+                submitter,
                 &mut sq,
                 conn_idx,
                 conn,
@@ -1657,7 +1652,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
     )?;
     pace.finish(&mut stats);
     finish_io(
-        &submitter,
+        submitter,
         &mut sq,
         &mut cq,
         &mut conns,
@@ -1674,14 +1669,7 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
             if let Ok(n) = quic.poll_transmit(now, &mut transmit_buf, None)
                 && n > 0
             {
-                unsafe {
-                    libc::send(
-                        conn.fd,
-                        transmit_buf.as_ptr() as *const libc::c_void,
-                        n,
-                        libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL,
-                    );
-                }
+                backend::socket::send_best_effort(conn.fd, &transmit_buf[..n]);
             }
         }
         conn.close();
@@ -1696,11 +1684,11 @@ fn run_worker_with_budget<P: Pacer, B: RunBudget>(
 /// send in flight - the CONNECTION_CLOSE, on the paths that send one - has
 /// to complete on this socket first, and until it does its buffer is in
 /// use. The last send CQE triggers the close and possible reconnect.
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux", feature = "io-uring"))]
 #[allow(clippy::too_many_arguments)]
-fn begin_close(
-    submitter: &io_uring::Submitter<'_>,
-    sq: &mut io_uring::squeue::SubmissionQueue<'_>,
+fn begin_close<I: Io>(
+    submitter: &I,
+    sq: &mut I::Sq,
     conn_idx: usize,
     conn: &mut Conn,
     stats: &mut Stats,
@@ -1713,7 +1701,7 @@ fn begin_close(
     stop: bool,
     transmit_buf: &mut Vec<u8>,
     gso: bool,
-    recv_msg: &libc::msghdr,
+    recv_msg: &backend::MsgHdr,
     narrate: bool,
 ) -> Result<()> {
     begin_close_paced(
@@ -1738,9 +1726,9 @@ fn begin_close(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn begin_close_paced<P: Pacer, B: RunBudget>(
-    submitter: &io_uring::Submitter<'_>,
-    sq: &mut io_uring::squeue::SubmissionQueue<'_>,
+fn begin_close_paced<P: Pacer, B: RunBudget, I: Io>(
+    submitter: &I,
+    sq: &mut I::Sq,
     conn_idx: usize,
     conn: &mut Conn,
     stats: &mut Stats,
@@ -1753,7 +1741,7 @@ fn begin_close_paced<P: Pacer, B: RunBudget>(
     stop: bool,
     transmit_buf: &mut Vec<u8>,
     gso: bool,
-    recv_msg: &libc::msghdr,
+    recv_msg: &backend::MsgHdr,
     pace: &mut P,
     narrate: bool,
 ) -> Result<()> {
@@ -1802,9 +1790,9 @@ fn begin_close_paced<P: Pacer, B: RunBudget>(
 /// Close the socket of a connection that is over, and open the next one if
 /// the request budget allows
 #[allow(clippy::too_many_arguments)]
-fn finish_close<B: RunBudget>(
-    submitter: &io_uring::Submitter<'_>,
-    sq: &mut io_uring::squeue::SubmissionQueue<'_>,
+fn finish_close<B: RunBudget, I: Io>(
+    submitter: &I,
+    sq: &mut I::Sq,
     conn_idx: usize,
     conn: &mut Conn,
     tls_config: &Arc<rustls::ClientConfig>,
@@ -1816,50 +1804,17 @@ fn finish_close<B: RunBudget>(
     stop: bool,
     transmit_buf: &mut Vec<u8>,
     gso: bool,
-    recv_msg: &libc::msghdr,
+    recv_msg: &backend::MsgHdr,
     narrate: bool,
 ) -> Result<()> {
-    // Fixed-file SQEs resolve their socket at submission, not when queued.
-    // Bind a receive rearmed earlier in this completion batch to the old
-    // slot before replacing it. All sends on this socket have completed.
-    sq.sync();
-    while !sq.is_empty() {
-        match submitter.submit() {
-            Ok(0) => bail!("io_uring made no progress before socket retirement"),
-            Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(e) => return Err(e).context("submit before socket retirement failed"),
-        }
-        sq.sync();
-    }
-    if conn.recv_armed {
-        // Replacing the slot does not cancel a submitted multishot receive:
-        // it would keep the old socket alive until the entire worker exits.
-        // Synchronous cancellation (6.0, like RecvMsgMulti) bounds retention
-        // without a queue of retired sockets or a second completion identity.
-        let cancel = io_uring::types::CancelBuilder::user_data(uring::user_data(
-            conn_idx,
-            conn.generation,
-            OP_RECV,
-        ));
-        match submitter.register_sync_cancel(Some(CANCEL_TIMEOUT.into()), cancel) {
-            Ok(()) => {}
-            // A terminal CQE may already be queued but not yet reaped.
-            Err(e) if e.raw_os_error() == Some(libc::ENOENT) => {}
-            Err(e) => return Err(e).context("cancel retired UDP receive failed"),
-        }
-    }
+    submitter.retire_udp(sq, conn_idx, conn.generation, conn.recv_armed)?;
     conn.close();
     if stop || !budget.may_start(*started) {
-        submitter
-            .register_files_update(conn_idx as u32, &[-1])
-            .context("unregister retired UDP socket failed")?;
+        submitter.udp_socket(sq, conn_idx, -1)?;
         return Ok(());
     }
-    conn.fd = uring::make_udp_socket(&target.addr)?;
-    submitter
-        .register_files_update(conn_idx as u32, &[conn.fd])
-        .context("register_files_update failed")?;
+    conn.fd = backend::make_udp_socket(&target.addr)?;
+    submitter.udp_socket(sq, conn_idx, conn.fd)?;
     let now = Instant::now();
     conn.quic = Some(
         Connection::connect(
@@ -1889,7 +1844,7 @@ mod critical_tests;
 #[cfg(test)]
 mod finalization_tests;
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux", feature = "io-uring"))]
 mod budget_tests;
 
 #[cfg(test)]
@@ -1901,10 +1856,10 @@ mod timeout_tests;
 #[cfg(test)]
 mod unsent_tests;
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux", feature = "io-uring"))]
 mod gso_tests;
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux", feature = "io-uring"))]
 mod send_accounting_tests;
 
 #[cfg(test)]
@@ -1921,7 +1876,7 @@ mod tests {
             &target,
             2,
             Budget::Requests(257),
-            crate::uring::BatchConfig::default(),
+            crate::backend::BatchConfig::default(),
             false,
             Duration::from_secs(5),
             Some(Duration::from_secs(2)),
@@ -1950,7 +1905,7 @@ mod tests {
             &target,
             1,
             Budget::Requests(12),
-            crate::uring::BatchConfig::default(),
+            crate::backend::BatchConfig::default(),
             false,
             Duration::from_secs(5),
             Some(Duration::from_millis(20)),
@@ -2043,5 +1998,5 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux", feature = "io-uring"))]
 mod lifetime_tests;

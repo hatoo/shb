@@ -11,13 +11,16 @@
 #[global_allocator]
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+mod backend;
 mod budget;
 mod buf_ring;
 mod clock;
+#[cfg(target_os = "linux")]
 mod fd_table;
 mod http1;
 mod http2;
 mod http3;
+mod readiness;
 // Independent validator retained as an oracle for ignored-metadata tests.
 #[cfg(test)]
 mod huffman;
@@ -26,6 +29,10 @@ mod quic;
 mod rate;
 mod ready;
 mod report;
+#[cfg(target_os = "linux")]
+mod shutdown;
+#[cfg(not(target_os = "linux"))]
+#[path = "shutdown_portable.rs"]
 mod shutdown;
 mod stats;
 mod status;
@@ -69,6 +76,7 @@ mod h3_status_names;
 #[cfg(test)]
 #[path = "../tests/support/h3_timeout.rs"]
 mod h3_timeout;
+#[cfg(all(target_os = "linux", feature = "io-uring"))]
 mod uring;
 
 use std::time::Duration;
@@ -103,10 +111,14 @@ pub enum LatencyFrom {
 #[command(
     name = "shb",
     version,
-    about = "io_uring HTTP/1.1 / HTTP/2 / HTTP/3 benchmarker"
+    about = "HTTP/1.1 / HTTP/2 / HTTP/3 benchmarker"
 )]
 #[command(group = clap::ArgGroup::new("proto").args(["http2", "http3"]).multiple(false))]
 pub struct Args {
+    /// Worker I/O backend (batch options only apply to io-uring)
+    #[arg(long, value_enum, default_value = backend::DEFAULT_BACKEND)]
+    pub backend: backend::Backend,
+
     /// HTTP or HTTPS target URL. TLS certificate verification is disabled.
     pub url: String,
 
@@ -172,7 +184,7 @@ pub struct Args {
     /// A full batch can return immediately. After this interval, one completion
     /// is enough to wake the worker. With none ready, the worker can keep waiting.
     /// This setting has no effect when the batch size is one.
-    #[arg(long, value_name = "MICROSECONDS", default_value_t = uring::DEFAULT_BATCH_LINGER, value_parser = clap::builder::RangedU64ValueParser::<u32>::new().range(1..=1_000_000))]
+    #[arg(long, value_name = "MICROSECONDS", default_value_t = backend::DEFAULT_BATCH_LINGER, value_parser = clap::builder::RangedU64ValueParser::<u32>::new().range(1..=1_000_000))]
     pub batch_linger: u32,
 
     /// Poll continuously for completions instead of sleeping
@@ -258,7 +270,7 @@ fn strip_body_newlines(data: &mut Vec<u8>) {
 
 fn main() -> Result<()> {
     let args = Args::parse();
-    let batch_config = uring::BatchConfig {
+    let batch_config = backend::BatchConfig {
         size: args.batch_size,
         linger: args.batch_linger,
     };
@@ -314,6 +326,7 @@ fn main() -> Result<()> {
 
     // Grow the shared Linux FD table before workers start opening sockets,
     // outside the measured run. Failure leaves ordinary startup unchanged.
+    #[cfg(target_os = "linux")]
     let _ = fd_table::reserve(args.connections, threads);
 
     let trace = args
@@ -355,11 +368,11 @@ fn main() -> Result<()> {
                 });
                 let trace_slot = trace.as_ref().map(|output| output.slots[i].clone());
                 s.spawn(move || {
-                    macro_rules! run_paced {
-                        ($pace:expr) => {{
+                    macro_rules! run_backend {
+                        ($worker:ty,$pace:expr) => {{
                             let pace = $pace;
                             if http3 {
-                                return http3::run_worker_paced(
+                                return http3::run_worker_paced::<$worker, _>(
                                     target,
                                     connections,
                                     budget,
@@ -371,7 +384,7 @@ fn main() -> Result<()> {
                                     narrate,
                                 );
                             } else if http2 {
-                                return http2::run_worker_paced(
+                                return http2::run_worker_paced::<$worker, _>(
                                     target,
                                     tls,
                                     connections,
@@ -384,7 +397,7 @@ fn main() -> Result<()> {
                                     pace,
                                 );
                             } else {
-                                return http1::run_worker_paced(
+                                return http1::run_worker_paced::<$worker, _>(
                                     target,
                                     tls,
                                     connections,
@@ -396,6 +409,17 @@ fn main() -> Result<()> {
                                 );
                             }
                         }};
+                    }
+                    macro_rules! run_paced {
+                        ($pace:expr) => {
+                            match args.backend {
+                                #[cfg(all(target_os = "linux", feature = "io-uring"))]
+                                backend::Backend::IoUring => run_backend!(io_uring::IoUring, $pace),
+                                backend::Backend::Polling => {
+                                    run_backend!(readiness::Polling, $pace)
+                                }
+                            }
+                        };
                     }
                     if let Some(config) = rate_config {
                         let pace = rate::FixedRate::new(config, connections)?;
@@ -445,3 +469,8 @@ fn main() -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(all(test, target_os = "linux", feature = "io-uring"))]
+type TestWorker = io_uring::IoUring;
+#[cfg(all(test, not(all(target_os = "linux", feature = "io-uring"))))]
+type TestWorker = readiness::Polling;

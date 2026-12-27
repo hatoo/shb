@@ -21,6 +21,7 @@ use axum::routing::any;
 #[path = "support/busy_poll.rs"]
 mod busy_poll;
 
+#[cfg(unix)]
 #[path = "support/wakeup.rs"]
 mod wakeup;
 
@@ -1857,6 +1858,7 @@ fn h3_probes_for_a_handshake_flight_that_does_not_arrive() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn h3_without_kernel_gro_support_preserves_success_and_timeout_accounting() {
     use std::os::unix::process::CommandExt;
     let addr = h3_server_addr();
@@ -1940,3 +1942,36 @@ fn h3_without_kernel_gro_support_preserves_success_and_timeout_accounting() {
 
 #[path = "support/rate.rs"]
 mod rate;
+
+#[test]
+fn polling_runs_all_protocols() {
+    let (tcp, _) = server_addrs();
+    let http = format!("http://{tcp}/");
+    let quic = format!("https://127.0.0.1:{}/", h3_server_addr().port());
+    for (url, options) in [
+        (&http, &[][..]),
+        (&http, &["--disable-keepalive", "--busy-poll"]),
+        (&http, &["--http2", "-p", "4"]),
+        (&quic, &["--http3", "-p", "4"]),
+    ] {
+        for pace in [&[][..], &["-R", "500"]] {
+            if !pace.is_empty() && options.contains(&"--busy-poll") {
+                continue;
+            }
+            let mut args = vec![
+                "--backend",
+                "polling",
+                "-n",
+                "50",
+                "-c",
+                "4",
+                "-t",
+                "2",
+                url,
+            ];
+            args.extend_from_slice(options);
+            args.extend_from_slice(pace);
+            assert_all_ok(&shb_json(&args), 50, "200");
+        }
+    }
+}

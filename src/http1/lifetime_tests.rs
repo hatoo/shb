@@ -167,7 +167,7 @@ fn retirement_completes_a_queued_send_before_clearing_its_storage() {
         f.conn.transport.connect(setup).unwrap();
         {
             let (submitter, mut sq, _) = f.ring.split();
-            queue_and_flush_request::<T>(&submitter, &mut sq, 0, &mut f.conn, request).unwrap();
+            queue_and_flush_request(&submitter, &mut sq, 0, &mut f.conn, request).unwrap();
         }
         let sent = f.conn.outbound(request).to_vec();
         f.retire();
@@ -190,7 +190,7 @@ fn retirement_completes_a_queued_send_before_clearing_its_storage() {
         f.conn.transport.connect(setup).unwrap();
         {
             let (submitter, mut sq, _) = f.ring.split();
-            queue_and_flush_request::<T>(&submitter, &mut sq, 0, &mut f.conn, request).unwrap();
+            queue_and_flush_request(&submitter, &mut sq, 0, &mut f.conn, request).unwrap();
         }
         let expected = f.conn.outbound(request).to_vec();
         let cqes = f.completions();
@@ -512,7 +512,7 @@ fn close_worker(tls: bool, expire_first: bool, disable_keepalive: bool) {
         setup.as_ref(),
         1,
         Budget::Requests(4),
-        crate::uring::BatchConfig::default(),
+        crate::backend::BatchConfig::default(),
         Duration::from_secs(1),
         Some(Duration::from_millis(if expire_first { 500 } else { 5000 })),
         false,
@@ -634,7 +634,7 @@ fn partial_tls_upload_timeout(established: bool) {
         Some(&setup),
         1,
         Budget::Requests(2 + u64::from(established)),
-        crate::uring::BatchConfig::default(),
+        crate::backend::BatchConfig::default(),
         Duration::from_secs(5),
         Some(Duration::from_secs(1)),
         false,
@@ -709,7 +709,7 @@ fn early_responses_preserve_complete_plain_and_tls_upload_order() {
             setup.as_ref(),
             1,
             Budget::Requests(3),
-            crate::uring::BatchConfig::default(),
+            crate::backend::BatchConfig::default(),
             Duration::from_secs(5),
             Some(Duration::from_secs(5)),
             false,
@@ -783,7 +783,7 @@ fn next_tls_request_preserves_pending_send_storage_and_clock() {
         let deadline = f.conn.deadline;
         {
             let (submitter, mut sq, _) = f.ring.split();
-            queue_and_flush_request::<Tls>(&submitter, &mut sq, 0, &mut f.conn, first).unwrap();
+            queue_and_flush_request(&submitter, &mut sq, 0, &mut f.conn, first).unwrap();
         }
         assert!(f.conn.sending && !f.conn.unsent && f.conn.active);
         assert_eq!(f.conn.deadline, deadline);
@@ -807,8 +807,8 @@ fn next_tls_request_preserves_pending_send_storage_and_clock() {
         let next_deadline = f.conn.deadline;
         {
             let (submitter, mut sq, _) = f.ring.split();
-            queue_and_flush_request::<Tls>(&submitter, &mut sq, 0, &mut f.conn, &next).unwrap();
-            flush::<Tls>(&submitter, &mut sq, 0, &mut f.conn, &next).unwrap();
+            queue_and_flush_request(&submitter, &mut sq, 0, &mut f.conn, &next).unwrap();
+            flush(&submitter, &mut sq, 0, &mut f.conn, &next).unwrap();
             assert_eq!(sq.len(), 1);
         }
         assert_eq!(f.conn.transport.out, wire);
@@ -835,7 +835,7 @@ fn next_tls_request_preserves_pending_send_storage_and_clock() {
         f.conn.sending = false;
         {
             let (submitter, mut sq, _) = f.ring.split();
-            flush::<Tls>(&submitter, &mut sq, 0, &mut f.conn, &next).unwrap();
+            flush(&submitter, &mut sq, 0, &mut f.conn, &next).unwrap();
         }
         assert!(!f.conn.unsent && f.conn.sending);
         assert!(f.conn.request_start >= first_start);
@@ -869,7 +869,7 @@ fn next_tls_request_preserves_pending_send_storage_and_clock() {
         f.conn.sending = false;
         {
             let (submitter, mut sq, _) = f.ring.split();
-            flush::<Tls>(&submitter, &mut sq, 0, &mut f.conn, &next).unwrap();
+            flush(&submitter, &mut sq, 0, &mut f.conn, &next).unwrap();
             assert!(sq.is_empty(), "request was submitted twice");
         }
         f.retire();
@@ -924,7 +924,7 @@ fn complete_tls_uploads_preserve_keepalive_bytes_and_every_sample() {
                 Some(&setup),
                 1,
                 Budget::Requests(3),
-                crate::uring::BatchConfig::default(),
+                crate::backend::BatchConfig::default(),
                 Duration::from_secs(5),
                 Some(Duration::from_secs(5)),
                 false,

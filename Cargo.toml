@@ -4,7 +4,7 @@ version = "0.10.0"
 authors = ["hatoo <hato2000@gmail.com>"]
 edition = "2024"
 rust-version = "1.91"
-description = "Simple HTTP Benchmarker: an io_uring based HTTP/1.1, HTTP/2 and HTTP/3 load generator"
+description = "Simple HTTP Benchmarker: a cross-platform HTTP/1.1, HTTP/2 and HTTP/3 load generator"
 documentation = "https://github.com/hatoo/shb"
 repository = "https://github.com/hatoo/shb"
 readme = "README.md"
@@ -21,7 +21,7 @@ categories = [
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
 humantime = "2.4.0"
-io-uring = "0.7.17"
+polling = "3.11.0"
 libc = "0.2.192"
 memchr = "2.8.4"
 minstant = "0.1.7"
@@ -37,6 +37,12 @@ rustls = { version = "0.23.49", default-features = false, features = ["ring", "s
 smallvec = "1.16.7"
 serde_json = "1.0.157"
 socket2 = "0.6.7"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+io-uring = { version = "0.7.17", optional = true }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+ctrlc = "3.5.3"
 
 [dev-dependencies]
 axum = { version = "0.8.9", features = ["http2"] }
@@ -66,7 +72,8 @@ strip = true
 # On by default because it is what makes a musl build worth having: musl's own
 # allocator doubles shb's userspace CPU per request, which costs 36% of HTTP/3
 # throughput. --no-default-features falls back to whatever the platform gives.
-default = ["mimalloc"]
+default = ["mimalloc", "io-uring"]
+io-uring = ["dep:io-uring"]
 mimalloc = ["dep:mimalloc"]
 
 [[example]]

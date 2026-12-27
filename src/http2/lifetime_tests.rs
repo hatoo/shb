@@ -683,7 +683,7 @@ fn goaway_worker(tls: bool) {
         setup.as_ref(),
         1,
         Budget::Requests(4),
-        crate::uring::BatchConfig::default(),
+        crate::backend::BatchConfig::default(),
         false,
         Timeouts {
             connect: Duration::from_secs(1),

@@ -30,7 +30,7 @@ fn deadline_stops_issuing_before_the_timer_cqe_is_seen() {
     assert!(conn.live() == 0);
     control.refresh(std::slice::from_mut(&mut conn), &mut Stats::default());
     assert!(control.draining());
-    assert_eq!(control.wait_timeout(), uring::WAIT_TIMEOUT);
+    assert_eq!(control.wait_timeout(), crate::backend::WAIT_TIMEOUT);
 }
 
 #[test]

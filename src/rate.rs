@@ -221,7 +221,7 @@ impl Pacer for FixedRate {
             // it. A later slot MUST retain its deadline even if it became due
             // during this turn: that is the idle-to-wait race.
             if scheduled > self.attempted_at {
-                next = crate::uring::wait::earlier(next, Some(scheduled));
+                next = crate::backend::earlier(next, Some(scheduled));
             }
         }
         next

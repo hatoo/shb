@@ -266,8 +266,8 @@ fn exhausted_multishot_rearms_once_and_delivers_every_datagram_after_recycling()
     submitter
         .register_files_update(0, &[receiver.as_raw_fd()])
         .unwrap();
-    conn.arm_recv(&submitter, &mut sq, 0, &msg).unwrap();
-    conn.arm_recv(&submitter, &mut sq, 0, &msg).unwrap();
+    conn.arm_recv(&*submitter, &mut sq, 0, &msg).unwrap();
+    conn.arm_recv(&*submitter, &mut sq, 0, &msg).unwrap();
     assert_eq!(sq.len(), 1, "an armed receive is never duplicated");
     for i in 0..5 {
         sender.send(&[i]).unwrap();
@@ -296,7 +296,7 @@ fn exhausted_multishot_rearms_once_and_delivers_every_datagram_after_recycling()
                 for bid in held.drain(..) {
                     buffers.recycle(bid);
                 }
-                conn.arm_recv(&submitter, &mut sq, 0, &msg).unwrap();
+                conn.arm_recv(&*submitter, &mut sq, 0, &msg).unwrap();
             } else {
                 assert!(cqe.result() > 0);
                 let bid = io_uring::cqueue::buffer_select(cqe.flags()).unwrap();
@@ -328,7 +328,7 @@ fn a_queued_old_generation_keeps_its_template_until_submission_and_recycles_stal
     let (submitter, mut sq, mut cq) = ring.split();
     let submitter = uring::register_worker(submitter, 1, &buffers).unwrap();
     submitter.register_files_update(0, &[conn.fd]).unwrap();
-    conn.arm_recv(&submitter, &mut sq, 0, &msg).unwrap();
+    conn.arm_recv(&*submitter, &mut sq, 0, &msg).unwrap();
     conn.close();
     assert_eq!(conn.generation, 1);
     assert_eq!((&*msg) as *const libc::msghdr, address);
@@ -378,7 +378,7 @@ fn a_queued_old_generation_keeps_its_template_until_submission_and_recycles_stal
             cancelled += 1;
         }
     }
-    conn.arm_recv(&submitter, &mut sq, 0, &msg).unwrap();
+    conn.arm_recv(&*submitter, &mut sq, 0, &msg).unwrap();
     sender.send(b"current").unwrap();
     sq.sync();
     uring::submit_and_wait_timeout(
@@ -565,7 +565,7 @@ fn successful_terminal_completions_rearm_after_cq_pressure_without_losing_bytes(
     submitter
         .register_files_update(0, &[receiver.as_raw_fd()])
         .unwrap();
-    conn.arm_recv(&submitter, &mut sq, 0, &msg).unwrap();
+    conn.arm_recv(&*submitter, &mut sq, 0, &msg).unwrap();
     for i in 0..32 {
         sender.send(&[i]).unwrap();
     }
@@ -603,8 +603,8 @@ fn successful_terminal_completions_rearm_after_cq_pressure_without_losing_bytes(
                 false
             ));
         }
-        conn.arm_recv(&submitter, &mut sq, 0, &msg).unwrap();
-        conn.arm_recv(&submitter, &mut sq, 0, &msg).unwrap();
+        conn.arm_recv(&*submitter, &mut sq, 0, &msg).unwrap();
+        conn.arm_recv(&*submitter, &mut sq, 0, &msg).unwrap();
         assert!(sq.len() <= 1, "at most one replacement receive");
     }
     assert_eq!(got, (0..32).collect::<Vec<_>>());
@@ -634,7 +634,7 @@ fn truncated_kernel_completion_returns_its_buffer_without_counting_partial_bytes
     submitter
         .register_files_update(0, &[receiver.as_raw_fd()])
         .unwrap();
-    conn.arm_recv(&submitter, &mut sq, 0, &msg).unwrap();
+    conn.arm_recv(&*submitter, &mut sq, 0, &msg).unwrap();
     sender.send(&[0; 128]).unwrap();
     sender.send(b"next").unwrap();
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -671,7 +671,7 @@ fn truncated_kernel_completion_returns_its_buffer_without_counting_partial_bytes
         }
         // A worker closes on malformed input. The fixture continues to prove
         // that even the rejected completion returned the sole selected buffer.
-        conn.arm_recv(&submitter, &mut sq, 0, &msg).unwrap();
+        conn.arm_recv(&*submitter, &mut sq, 0, &msg).unwrap();
     }
     assert_eq!(rejected, 1);
     assert_eq!(stats.bytes_received, 4);

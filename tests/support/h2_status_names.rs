@@ -183,7 +183,7 @@ fn check(tls: bool, invalid: bool) {
         setup.as_ref(),
         1,
         crate::budget::Budget::Requests(if invalid { 1 } else { 12 }),
-        crate::uring::BatchConfig::default(),
+        crate::backend::BatchConfig::default(),
         false,
         crate::http2::Timeouts {
             connect: WAIT,

@@ -83,7 +83,7 @@ fn check(tls: bool, timeout: Option<Duration>) {
         setup.as_ref(),
         2,
         Budget::Requests(2),
-        crate::uring::BatchConfig::default(),
+        crate::backend::BatchConfig::default(),
         Duration::from_secs(5),
         timeout,
         false,

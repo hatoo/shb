@@ -19,17 +19,17 @@ pub(super) trait Transport: Default + Sized {
         scratch: &mut Self::Scratch,
     ) -> Result<usize>;
     fn peer_closed(&self) -> bool;
-    fn queue_and_flush(
+    fn queue_and_flush<I: Io>(
         conn: &mut Conn<Self>,
-        submitter: &Submitter<'_>,
-        sq: &mut squeue::SubmissionQueue<'_>,
+        submitter: &I,
+        sq: &mut I::Sq,
         idx: usize,
         request: &[u8],
     ) -> Result<()>;
-    fn flush(
+    fn flush<I: Io>(
         conn: &mut Conn<Self>,
-        submitter: &Submitter<'_>,
-        sq: &mut squeue::SubmissionQueue<'_>,
+        submitter: &I,
+        sq: &mut I::Sq,
         idx: usize,
         request: &[u8],
     ) -> Result<()>;
@@ -56,10 +56,10 @@ impl Transport for Plaintext {
     fn peer_closed(&self) -> bool {
         false
     }
-    fn queue_and_flush(
+    fn queue_and_flush<I: Io>(
         conn: &mut Conn<Self>,
-        submitter: &Submitter<'_>,
-        sq: &mut squeue::SubmissionQueue<'_>,
+        submitter: &I,
+        sq: &mut I::Sq,
         idx: usize,
         request: &[u8],
     ) -> Result<()> {
@@ -71,23 +71,17 @@ impl Transport for Plaintext {
         }
         Self::flush(conn, submitter, sq, idx, request)
     }
-    fn flush(
+    fn flush<I: Io>(
         conn: &mut Conn<Self>,
-        submitter: &Submitter<'_>,
-        sq: &mut squeue::SubmissionQueue<'_>,
+        submitter: &I,
+        sq: &mut I::Sq,
         idx: usize,
         request: &[u8],
     ) -> Result<()> {
         if !conn.sending && conn.out_off < request.len() {
             conn.mark_sent();
             conn.sending = true;
-            uring::push_send_slice(
-                submitter,
-                sq,
-                idx,
-                conn.generation,
-                &request[conn.out_off..],
-            )?;
+            submitter.send(sq, idx, conn.generation, &request[conn.out_off..])?;
         }
         Ok(())
     }
@@ -102,10 +96,10 @@ pub(super) struct Tls {
 }
 
 impl Tls {
-    fn submit(
+    fn submit<I: Io>(
         conn: &mut Conn<Self>,
-        submitter: &Submitter<'_>,
-        sq: &mut squeue::SubmissionQueue<'_>,
+        submitter: &I,
+        sq: &mut I::Sq,
         idx: usize,
     ) -> Result<()> {
         if !conn.transport.out.is_empty() {
@@ -120,7 +114,7 @@ impl Tls {
             }
             conn.out_off = 0;
             conn.sending = true;
-            uring::push_send_slice(submitter, sq, idx, conn.generation, &conn.transport.out)?;
+            submitter.send(sq, idx, conn.generation, &conn.transport.out)?;
         }
         Ok(())
     }
@@ -156,14 +150,7 @@ impl Transport for Tls {
         if tls.take_ciphertext_into(&mut self.out).is_err() || self.out.is_empty() {
             return;
         }
-        unsafe {
-            libc::send(
-                fd,
-                self.out.as_ptr().cast(),
-                self.out.len(),
-                libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL,
-            );
-        }
+        backend::socket::send_best_effort(fd, &self.out);
     }
     fn feed(
         &mut self,
@@ -184,10 +171,10 @@ impl Transport for Tls {
     fn peer_closed(&self) -> bool {
         self.session.as_ref().is_some_and(TlsSession::peer_closed)
     }
-    fn queue_and_flush(
+    fn queue_and_flush<I: Io>(
         conn: &mut Conn<Self>,
-        submitter: &Submitter<'_>,
-        sq: &mut squeue::SubmissionQueue<'_>,
+        submitter: &I,
+        sq: &mut I::Sq,
         idx: usize,
         request: &[u8],
     ) -> Result<()> {
@@ -204,10 +191,10 @@ impl Transport for Tls {
             Self::submit(conn, submitter, sq, idx)
         }
     }
-    fn flush(
+    fn flush<I: Io>(
         conn: &mut Conn<Self>,
-        submitter: &Submitter<'_>,
-        sq: &mut squeue::SubmissionQueue<'_>,
+        submitter: &I,
+        sq: &mut I::Sq,
         idx: usize,
         _: &[u8],
     ) -> Result<()> {

@@ -3,9 +3,28 @@
 [![CI](https://github.com/hatoo/shb/actions/workflows/ci.yml/badge.svg)](https://github.com/hatoo/shb/actions/workflows/ci.yml)
 [![Crates.io](https://img.shields.io/crates/v/shb.svg)](https://crates.io/crates/shb)
 
-An HTTP load generator for Linux built on `io_uring`, speaking HTTP/1.1, HTTP/2
-and HTTP/3, with unrestricted throughput and fixed arrival-rate modes.
+shb benchmarks HTTP/1.1, HTTP/2 and HTTP/3 on Linux, macOS and Windows.
+Run at full throughput or set a request rate with `-R`. Each run reports
+response codes, errors, throughput and latency percentiles.
 
+```console
+$ shb -z 10s -c 100 http://127.0.0.1:8080/
+```
+
+[Install](#install) · [Choose a backend](#io-backends) · [Usage](#usage) · [Output](#output)
+
+| Platform | Default backend | Other options |
+| --- | --- | --- |
+| Linux | `io-uring` | `--backend polling` uses epoll |
+| macOS | `polling` via kqueue | |
+| Windows | `polling` via IOCP | |
+
+All three protocols work with either backend. On Linux, use `--backend polling`
+if the kernel or a container policy blocks io_uring.
+
+## Throughput on Linux
+
+The Linux measurements below use the default `io_uring` backend.
 Each client used 16 threads against nginx on the same 16-core machine.
 For each configuration, we tested shb with and without `--busy-poll`
 and used the higher median of three runs per mode.
@@ -22,12 +41,9 @@ results, wrk timeout counts (†), single-thread measurements and
 reproduction commands. See also the
 [best results by client thread count](#best-throughput-by-client-thread-count).
 
-The speed is in the shape of it. Protocol handling is Sans-I/O throughout, so
-the whole client is one completion-driven event loop per thread with no async
-runtime underneath. Every protocol stack is written for this one
-job — HTTP/1.1, HTTP/2, HTTP/3, QPACK, HPACK and the QUIC transport itself —
-see [How it works](#how-it-works). The only thing under them is [rustls], for
-TLS and the QUIC key schedule.
+Each worker runs one event loop. Both backends share the same HTTP and QUIC
+implementations, with [rustls] handling TLS and the QUIC key schedule.
+See [How it works](#how-it-works) for details.
 
 ## Features
 
@@ -43,62 +59,75 @@ TLS and the QUIC key schedule.
 
 [rustls]: https://github.com/rustls/rustls
 
-## Requirements
-
-- **Linux 6.0 or newer.** shb uses io_uring multishot receive (6.0) and provided
-  buffer rings (5.19) on every connection. The tuning flags — `SINGLE_ISSUER`,
-  `COOP_TASKRUN`, `DEFER_TASKRUN` (6.1) and `NO_SQARRAY` (6.6) — are asked for
-  together, and a ring is created without any of them if that fails.
-- **Linux 6.12 gets more throughput.** Waiting for a batch of completions per
-  `io_uring_enter` needs `min_wait_usec` to bound how long the kernel holds out
-  for a batch it cannot fill. Without it each wait returns on the first
-  completion, which is correct but pays a syscall per completion.
-- **Rust 1.91 or newer** to build from source (edition 2024).
-
 ## Install
+
+Download a binary from [Releases](https://github.com/hatoo/shb/releases)
+for your OS and CPU. The Linux binaries are statically linked with musl.
+
+| OS | x64 | ARM64 |
+| --- | --- | --- |
+| Linux | `shb-linux-amd64` | `shb-linux-arm64` |
+| macOS | `shb-macos-amd64` | `shb-macos-arm64` |
+| Windows | `shb-windows-amd64.exe` | `shb-windows-arm64.exe` |
+
+On Linux or macOS, rename the download to `shb` and run `chmod +x shb`.
+On Windows, rename it to `shb.exe`. Run `./shb --version` from the download
+directory, or put the executable on your PATH to use `shb` from anywhere.
+
+### Build from source
+
+Building requires Rust 1.91 or newer and a C compiler. Install the published
+crate or the latest commit from GitHub.
 
 ```console
 $ cargo install shb --locked
-```
-
-Or from git, for the latest commit:
-
-```console
 $ cargo install --git https://github.com/hatoo/shb --locked
 ```
 
-Or build from a checkout:
+From a checkout, use `cargo build --release --locked`. The executable is
+in `target/release/`.
+
+## I/O backends
+
+`--backend polling` uses the [polling](https://docs.rs/polling/) crate.
+On Linux, `--backend epoll` is an alias. The worker sleeps until a socket
+is ready or a deadline expires. The separate [`--busy-poll`](#busy-polling)
+flag keeps workers running continuously and works with either backend.
+
+`--backend io-uring` requires Linux 6.0 or newer for multishot receive.
+Linux 6.12 adds `min_wait_usec`, which lets shb [batch completions](#batching)
+with a bounded delay. On older kernels shb wakes on the first completion.
+If io_uring setup fails, shb reports the error. It never switches backends
+automatically.
+
+To compare both paths against the same Linux server, keep the workload fixed.
 
 ```console
-$ cargo build --release --locked
-$ ./target/release/shb --help
+$ shb --backend io-uring -t 1 -c 100 -z 10s http://127.0.0.1:8080/
+$ shb --backend polling  -t 1 -c 100 -z 10s http://127.0.0.1:8080/
 ```
 
-The [releases](https://github.com/hatoo/shb/releases) also carry prebuilt
-`x86_64` and `aarch64` binaries. They are statically linked against musl, so
-one binary runs whatever glibc the machine has rather than refusing to start on
-anything older than the build machine's.
+### Docker
 
-Or as a container image, which is that same static binary on `scratch` and
-nothing else:
+If your container blocks `io_uring_setup`, select polling in the Linux image.
+This example assumes the server is reachable at `host.docker.internal`.
 
 ```console
-$ docker run --rm --security-opt seccomp=unconfined \
-    ghcr.io/hatoo/shb -z 10s -c 100 http://host.docker.internal:8080/
+$ docker run --rm ghcr.io/hatoo/shb --backend polling -z 10s -c 100 http://host.docker.internal:8080/
 ```
 
-`--security-opt seccomp=unconfined` is not optional. Docker's default seccomp
-profile denies `io_uring_setup`, which is the first thing shb does, and the
-kernel's only way of saying so is `EPERM`; shb prints what to do about it and
-stops.
+### Cargo features
 
-By default, both release and development builds use
-[mimalloc](https://github.com/microsoft/mimalloc). That is what makes a musl
-build worth having: musl's own allocator costs HTTP/2 31 % more userspace CPU
-per request and 13 % of its throughput, and HTTP/3 10 % and 2 %. HTTP/1.1 does
-not notice, since it spends 96 % of its time in the kernel. On glibc it
-measures as no change in either direction. `cargo install shb
---no-default-features` opts out and uses the platform's allocator.
+The portable backend is always available. The default features are
+`io-uring` (Linux only) and [`mimalloc`](https://github.com/microsoft/mimalloc).
+To build without io_uring while keeping mimalloc, run
+
+```console
+$ cargo build --release --locked --no-default-features --features mimalloc
+```
+
+This build defaults to `polling` on every OS. Omit `--features mimalloc` to
+use the system allocator too.
 
 The mimalloc build uses `no_thp` to avoid requesting transparent huge pages on
 Linux. Huge-page allocation or promotion can otherwise introduce pauses while
@@ -130,6 +159,9 @@ Completion still requires END_STREAM (HTTP/2) or QUIC FIN (HTTP/3) and complete
 frames. A response ending on a frame boundary despite promising more body bytes
 can therefore count as successful. Resets and truncated frames remain errors.
 
+On PowerShell, quote file arguments such as `-d '@body.json'` so the shell
+passes the leading `@` to shb.
+
 ### Options
 
 | Flag | Default | Description |
@@ -143,8 +175,9 @@ can therefore count as successful. Resets and truncated frames remain errors.
 | `-p, --parallel` | `1` | Concurrent streams per connection (HTTP/2 and HTTP/3) |
 | `-t, --threads` | physical cores | Worker threads, capped at `--connections` |
 | `--busy-poll` | off | Continuously poll completions for any protocol; keeps worker CPUs busy, even with an idle server |
-| `--batch-size` | worked out | How many completions a worker holds out for; see below |
-| `--batch-linger` | `500` | Microseconds to wait for a partial batch to fill |
+| `--backend` | `io-uring` if built, otherwise `polling` | Worker I/O backend |
+| `--batch-size` | worked out | Target completion count for io_uring |
+| `--batch-linger` | `500` | Microseconds to wait for a partial io_uring batch |
 | `-m, --method` | `GET` (`POST` with `-d`) | HTTP method |
 | `-H, --header` | — | Extra header, repeatable: `-H 'Name: Value'` |
 | `-d, --data` | — | Request body; `@file` reads a file, `@-` reads stdin |
@@ -192,11 +225,11 @@ same setting when comparing runs. `--drain` requires `-z` and conflicts
 with `-n`.
 
 <details>
-<summary><code>shb -h</code></summary>
+<summary><code>shb --help</code> on Linux with default features</summary>
 
 ```console
 $ shb --help
-io_uring HTTP/1.1 / HTTP/2 / HTTP/3 benchmarker
+HTTP/1.1 / HTTP/2 / HTTP/3 benchmarker
 
 Usage: shb [OPTIONS] <URL>
 
@@ -205,6 +238,12 @@ Arguments:
           HTTP or HTTPS target URL. TLS certificate verification is disabled
 
 Options:
+      --backend <BACKEND>
+          Worker I/O backend (batch options only apply to io-uring)
+
+          [default: io-uring]
+          [possible values: io-uring, polling]
+
   -c, --connections <CONNECTIONS>
           Number of concurrent connections
 
@@ -458,6 +497,10 @@ throughput and CPU tradeoff; results depend on the server and environment.
 
 ### Batching
 
+Both `--batch-size` and `--batch-linger` apply only to `io-uring`.
+The polling backend processes ready sockets immediately. It supports
+`--busy-poll` and `--rate` with the same restrictions as the default backend.
+
 A worker can collect several completions in one `io_uring_enter` call.
 `--batch-size` sets the target number of completions. `--batch-linger` sets
 how long to wait for a partial batch to fill, in microseconds. A full batch
@@ -597,7 +640,7 @@ run; it does not expose individual samples or change timestamp collection.
 
 ## Comparison with wrk and h2load
 
-Each value is the median requests per second over three 10-second runs on
+These runs used io_uring on Linux. Each value is the median requests per second over three 10-second runs on
 2026-12-14 against nginx 1.31.8 serving a 13-byte body. Each client in
 the first table used 16 threads. We ran clients sequentially in rotating
 order for the [54 baseline runs](benchmarks/2026-12-14.json)
@@ -822,15 +865,17 @@ Compare the `median.shb` values for each matching case in the two
 
 ## How it works
 
-Each worker thread owns one `io_uring` and its own set of connections, and
-shares no mutable state with the others; the per-thread stats are merged once at
-the end. Requests and connections are split evenly across threads, and the
-thread count is clamped to the connection count so every thread gets at least
-one connection.
+shb divides connections and requests among worker threads, with at least one
+connection per worker. Each worker selects its backend once, owns its sockets
+and records its own statistics. shb merges those statistics at the end.
 
-Within a thread the loop is: submit, wait for completions, feed the bytes to the
-protocol state machine, submit whatever it produced. A few things make that
-cheap:
+### Socket I/O
+
+The [polling worker](src/readiness.rs) connects sockets in nonblocking mode
+and reads into local buffers. It attempts sends immediately and watches for
+writability only while connecting or retrying a blocked write.
+
+The [io_uring worker](src/uring/driver.rs) uses a dedicated ring per thread.
 
 - **Connections are established through io_uring** (`Connect` linked to a
   `LinkTimeout`), so a slow peer never blocks the loop.
@@ -845,7 +890,10 @@ cheap:
   every stream shares one socket and completions arrive together — for half of
   `-p`, capped at 32. Both halves of that are settable; see
   [Batching](#batching).
-- **HTTP/1.1 responses are scanned, not parsed**: a load generator only needs
+
+### Shared protocol handling
+
+- **HTTP/1.1 scans response boundaries.** A load generator only needs
   to know where one response ends and the next begins, so the scanner reads the
   status line, `Content-Length`, `Transfer-Encoding` and `Connection`, and
   steps over every other header without looking at it. Lines are found with
@@ -885,25 +933,26 @@ cheap:
   userspace CPU per request and 11 % more throughput. rustls still does the
   TLS handshake, the QUIC key schedule and the packet protection — that part
   is not worth anyone rewriting.
-- **HTTP/3 sends with UDP GSO**, batching up to 64 QUIC packets into one
-  `sendmsg` when the kernel supports it.
-- **Rate-limited workers use io_uring deadline events** for rate schedules,
-  request timeouts and QUIC timers. They wait for I/O or a deadline,
-  without a fixed polling interval. Overdue arrivals blocked by connection
-  or stream capacity wait for I/O rather than spinning. Without `--rate`,
-  workers retain their original wait path and its 100 ms upper bound;
-  QUIC timers and the issuing deadline can shorten that bound. The pacing timer and
-  notification handling are compiled out of the unlimited worker.
+- **HTTP/3 on Linux** can batch up to 64 QUIC packets per `sendmsg` with UDP
+  GSO and receive coalesced packets with GRO. macOS and Windows send and
+  receive individual UDP datagrams.
 
-Ctrl-C sets an atomic flag. Rate-limited workers also watch a shared eventfd
-so idle waits wake immediately; unlimited workers retain their bounded waits.
-Workers return their statistics normally, so an interrupted run still prints
-its report. A second Ctrl-C aborts immediately.
+### Deadlines and shutdown
+
+With `--rate`, workers wait for I/O or the next scheduled arrival, request
+timeout or QUIC timer. The polling backend bounds its wait by the nearest
+deadline. The io_uring backend queues a timer event. Without pacing, workers
+wait up to 100 ms, shortened by QUIC timers and the run deadline.
+
+Ctrl-C asks every worker to return its statistics. Linux wakes paced workers
+through a shared eventfd. On macOS and Windows the Ctrl-C handler notifies
+each waiting poller. A second Ctrl-C aborts immediately.
 
 ## Development
 
 ```console
-$ cargo test          # end-to-end tests: the binary against local axum/quinn servers
+$ cargo test --locked
+$ cargo test --locked --no-default-features --test e2e polling_runs_all_protocols -- --exact
 $ cargo clippy --all-targets -- -D warnings
 $ cargo fmt
 ```

@@ -218,7 +218,7 @@ fn tls_reconnects_preserve_every_status_and_latency_sample() {
         Some(&setup),
         8,
         crate::budget::Budget::Requests(256),
-        crate::uring::BatchConfig::default(),
+        crate::backend::BatchConfig::default(),
         false,
         crate::http2::Timeouts {
             connect: WAIT,
@@ -385,7 +385,7 @@ fn final_flight(mode: FinalFlight) {
         Some(&setup),
         2,
         crate::budget::Budget::Requests(2),
-        crate::uring::BatchConfig::default(),
+        crate::backend::BatchConfig::default(),
         false,
         crate::http2::Timeouts {
             connect: WAIT,

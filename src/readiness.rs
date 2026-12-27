@@ -1,0 +1,511 @@
+//! Level-triggered readiness through polling (epoll, kqueue or IOCP).
+//! Monitor writability only for pending connects and blocked sends.
+#[cfg(target_os = "linux")]
+use crate::backend::SHUTDOWN;
+use crate::backend::{
+    RawFd,
+    socket::{into_raw, with_socket},
+};
+use crate::{
+    backend::{self, Batch, OP_CONNECT, OP_RECV, OP_SEND, user_data},
+    backend::{Completions, Io, Receive, Wait, Worker},
+    buf_ring::BufRing,
+    clock::Instant,
+};
+use anyhow::{Context, Result};
+use polling::{Event as Interest, Events, PollMode, Poller};
+use std::{
+    collections::{BTreeSet, VecDeque},
+    io,
+    net::SocketAddr,
+    time::Duration,
+};
+use std::{num::NonZeroUsize, sync::Arc};
+
+pub struct Polling(Arc<Poller>);
+type Event = (u64, i32, u32);
+pub struct State {
+    slots: Vec<Slot>,
+    connecting: BTreeSet<(Instant, usize)>,
+    deadline: Option<Instant>,
+    pending: VecDeque<Event>,
+    events: Events,
+    poller: Arc<Poller>,
+}
+#[derive(Default)]
+struct Slot {
+    registered: bool,
+    fd: RawFd,
+    generation: u64,
+    connect: Option<Instant>,
+    receive: Option<Receive>,
+    blocked: Option<Write>,
+}
+
+// Same lifetime as a submitted send in the worker contract. Retirement
+// discards a blocked write before the connection reuses its storage.
+#[derive(Clone, Copy)]
+enum Write {
+    Bytes(*const u8, usize),
+    #[cfg(target_os = "linux")]
+    Message(*const libc::msghdr),
+}
+
+#[cfg(target_os = "linux")]
+fn result(n: isize) -> i32 {
+    if n < 0 {
+        -io::Error::last_os_error().raw_os_error().unwrap()
+    } else {
+        n as i32
+    }
+}
+impl Write {
+    fn attempt(self, fd: RawFd) -> i32 {
+        loop {
+            // The worker keeps the bytes and GSO metadata pinned until
+            // OP_SEND or retirement, and only this thread accesses them.
+            let n = match self {
+                Self::Bytes(p, len) => {
+                    let data = unsafe { std::slice::from_raw_parts(p, len) };
+                    socket_result(with_socket(fd, |socket| socket.send(data)))
+                }
+                #[cfg(target_os = "linux")]
+                Self::Message(msg) => result(unsafe {
+                    libc::sendmsg(fd, msg, libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL)
+                }),
+            };
+            if n != -libc::EINTR {
+                return n;
+            }
+        }
+    }
+}
+
+fn socket_result(r: io::Result<usize>) -> i32 {
+    match r {
+        Ok(n) => n as i32,
+        Err(e) if e.kind() == io::ErrorKind::WouldBlock => -libc::EAGAIN,
+        Err(e) if e.kind() == io::ErrorKind::Interrupted => -libc::EINTR,
+        #[cfg(windows)]
+        Err(e) if e.raw_os_error() == Some(10040) => -libc::EMSGSIZE, // WSAEMSGSIZE
+        Err(e) => -e.raw_os_error().unwrap_or(libc::EIO),
+    }
+}
+
+impl State {
+    fn unregister(&mut self, i: usize) -> io::Result<()> {
+        let slot = &mut self.slots[i];
+        if slot.registered {
+            with_socket(slot.fd, |socket| self.poller.delete(socket))?;
+            slot.registered = false;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for State {
+    fn drop(&mut self) {
+        // On early return, state drops before the worker's connections.
+        for i in 0..self.slots.len() {
+            let _ = self.unregister(i);
+        }
+    }
+}
+
+impl Completions for VecDeque<Event> {
+    fn sync(&mut self) {}
+    fn next_event(&mut self) -> Option<Event> {
+        self.pop_front()
+    }
+}
+impl Worker for Polling {
+    type Timer = ();
+    type Driver<'a> = Self;
+    type Guard<'a> = &'a Self;
+    fn batching(&self) -> bool {
+        false
+    }
+    fn new(_: usize) -> Result<Self> {
+        Ok(Self(Arc::new(Poller::new()?)))
+    }
+    fn buffers(entries: u16, size: usize) -> Result<BufRing> {
+        Ok(BufRing::local(entries, size))
+    }
+    fn split(&mut self, n: usize, buffers: &BufRing) -> Result<crate::backend::Parts<'_, Self>> {
+        let count = n.min(buffers.entries as usize);
+        Ok((
+            self,
+            State {
+                slots: (0..n).map(|_| Slot::default()).collect(),
+                connecting: BTreeSet::new(),
+                deadline: None,
+                pending: VecDeque::with_capacity(count),
+                events: Events::with_capacity(NonZeroUsize::new(count).unwrap()),
+                poller: self.0.clone(),
+            },
+            VecDeque::with_capacity(count * 2),
+        ))
+    }
+}
+impl Polling {
+    fn register(&self, fd: RawFd, key: usize, write: bool) -> Result<()> {
+        // SAFETY: each registered socket is removed before the worker closes
+        // it, including the error path via State::drop.
+        with_socket(fd, |socket| unsafe {
+            self.0
+                .add_with_mode(socket, Interest::new(key, true, write), PollMode::Level)
+        })
+        .context("register socket")
+    }
+    fn modify(&self, fd: RawFd, key: usize, write: bool) -> Result<()> {
+        with_socket(fd, |socket| {
+            self.0
+                .modify_with_mode(socket, Interest::new(key, true, write), PollMode::Level)
+        })
+        .context("modify socket interest")
+    }
+    fn write(&self, s: &mut State, i: usize, g: u64, w: Write) -> Result<()> {
+        let slot = &mut s.slots[i];
+        let n = w.attempt(slot.fd);
+        if n == -libc::EAGAIN {
+            self.modify(slot.fd, i, true)?;
+            slot.blocked = Some(w);
+        } else {
+            s.pending.push_back((user_data(i, g, OP_SEND), n, 0));
+        }
+        Ok(())
+    }
+}
+
+impl Io for Polling {
+    type Sq = State;
+    type Cq = VecDeque<Event>;
+    type Timer = ();
+    type Timeout = Duration;
+    fn subscribe(&self, _: &mut State, _: &()) -> Result<()> {
+        #[cfg(target_os = "linux")]
+        {
+            // The shared eventfd remains open for the process lifetime.
+            unsafe {
+                self.0.add_with_mode(
+                    crate::shutdown::notification_fd()?,
+                    Interest::readable(SHUTDOWN as usize),
+                    PollMode::Level,
+                )
+            }?;
+        }
+        #[cfg(not(target_os = "linux"))]
+        crate::shutdown::subscribe(&self.0)?;
+        Ok(())
+    }
+    fn control(&self, _: &mut (), _: u64, _: i32) -> Result<()> {
+        Ok(())
+    }
+    fn deadline(&self, s: &mut State, after: Duration) -> Result<Box<Duration>> {
+        s.deadline = Some(Instant::now() + after);
+        Ok(Box::new(after))
+    }
+    fn connect(
+        &self,
+        s: &mut State,
+        i: usize,
+        g: u64,
+        addr: &SocketAddr,
+        raw: &socket2::SockAddr,
+        timeout: &Duration,
+    ) -> Result<RawFd> {
+        let socket = backend::make_socket(addr)?;
+        socket.set_nonblocking(true)?;
+        #[cfg(unix)]
+        let fd = std::os::fd::AsRawFd::as_raw_fd(&socket);
+        #[cfg(windows)]
+        let fd = std::os::windows::io::AsRawSocket::as_raw_socket(&socket) as RawFd;
+        let mut slot = Slot {
+            fd,
+            generation: g,
+            ..Slot::default()
+        };
+        match socket.connect(raw) {
+            Err(e)
+                if e.raw_os_error() == Some(libc::EINPROGRESS)
+                    || e.kind() == io::ErrorKind::WouldBlock =>
+            {
+                let until = Instant::now() + *timeout;
+                self.register(fd, i, true)?;
+                slot.registered = true;
+                s.connecting.insert((until, i));
+                slot.connect = Some(until);
+            }
+            r => {
+                if r.is_ok() {
+                    self.register(fd, i, false)?;
+                    slot.registered = true;
+                }
+                s.pending.push_back((
+                    user_data(i, g, OP_CONNECT),
+                    r.err().map_or(0, |e| -e.raw_os_error().unwrap()),
+                    0,
+                ));
+            }
+        }
+        s.slots[i] = slot;
+        Ok(into_raw(socket))
+    }
+    fn send(&self, s: &mut State, i: usize, g: u64, data: &[u8]) -> Result<()> {
+        self.write(s, i, g, Write::Bytes(data.as_ptr(), data.len()))
+    }
+    #[cfg(target_os = "linux")]
+    fn send_msg(&self, s: &mut State, i: usize, g: u64, msg: &libc::msghdr) -> Result<()> {
+        self.write(s, i, g, Write::Message(msg))
+    }
+    fn receive(
+        &self,
+        s: &mut State,
+        i: usize,
+        g: u64,
+        kind: Receive,
+        _: Option<&backend::MsgHdr>,
+    ) -> Result<()> {
+        let slot = &mut s.slots[i];
+        slot.generation = g;
+        slot.receive = Some(kind);
+        Ok(())
+    }
+    fn retire(&self, s: &mut State, i: usize, _: bool) -> Result<()> {
+        s.unregister(i)?;
+        if let Some(t) = s.slots[i].connect {
+            s.connecting.remove(&(t, i));
+        }
+        s.slots[i] = Slot::default();
+        Ok(())
+    }
+    fn udp_socket(&self, s: &mut State, i: usize, fd: RawFd) -> Result<()> {
+        if fd != -1 {
+            with_socket(fd, |s| s.set_nonblocking(true))?;
+            self.register(fd, i, false)?;
+            s.slots[i].registered = true;
+            s.slots[i].fd = fd;
+        }
+        Ok(())
+    }
+    fn retire_udp(&self, s: &mut State, i: usize, _: u64, _: bool) -> Result<()> {
+        self.retire(s, i, true)
+    }
+    fn cancel_all(&self, s: &mut State) -> Result<()> {
+        for i in 0..s.slots.len() {
+            s.unregister(i)?;
+            let slot = &mut s.slots[i];
+            slot.receive = None;
+            if slot.blocked.take().is_some() {
+                s.pending
+                    .push_back((user_data(i, slot.generation, OP_SEND), -libc::ECANCELED, 0));
+            }
+        }
+        Ok(())
+    }
+    fn wait(
+        &self,
+        s: &mut State,
+        cq: &mut Self::Cq,
+        buffers: &mut BufRing,
+        mode: Wait,
+        _: Batch,
+        _: Option<&mut ()>,
+    ) -> Result<()> {
+        // Shutdown may have left part of the last batch unread. Do not
+        // overwrite its buffers. Pending sends still need to be accounted.
+        if !cq.is_empty() {
+            cq.append(&mut s.pending);
+            return Ok(());
+        }
+        std::mem::swap(cq, &mut s.pending);
+        let mut until = backend::earlier(s.deadline, s.connecting.first().map(|e| e.0));
+        let mut timeout = match mode {
+            Wait::Poll => Some(Duration::ZERO),
+            Wait::Timeout(d) => Some(d),
+            Wait::Paced(t) => {
+                until = backend::earlier(until, t);
+                None
+            }
+        };
+        if !cq.is_empty() {
+            timeout = Some(Duration::ZERO);
+        } else if let Some(t) = until {
+            let remaining = t.saturating_duration_since(Instant::now());
+            timeout = Some(timeout.map_or(remaining, |d| d.min(remaining)));
+        }
+        s.events.clear();
+        self.0.wait(&mut s.events, timeout)?;
+        for (bid, event) in s.events.iter().enumerate() {
+            #[cfg(target_os = "linux")]
+            if event.key == SHUTDOWN as usize {
+                cq.push_back((SHUTDOWN, 0, 0));
+                continue;
+            }
+            let i = event.key;
+            let slot = &mut s.slots[i];
+            let g = slot.generation;
+            let fd = slot.fd;
+            if let Some(t) = slot.connect.take() {
+                s.connecting.remove(&(t, i));
+                let error = with_socket(fd, |socket| socket.take_error())?
+                    .map_or(0, |e| e.raw_os_error().unwrap_or(libc::EIO));
+                if error == 0 {
+                    self.modify(fd, i, false)?;
+                }
+                cq.push_back((user_data(i, g, OP_CONNECT), -error, 0));
+                continue;
+            }
+            let closed = event.is_interrupt() || event.is_err() == Some(true);
+            if let Some(w) = slot.blocked
+                && (event.writable || closed)
+            {
+                let n = w.attempt(fd);
+                if n != -libc::EAGAIN {
+                    self.modify(fd, i, false)?;
+                    slot.blocked = None;
+                    cq.push_back((user_data(i, g, OP_SEND), n, 0));
+                }
+            }
+            if let Some(kind) = &slot.receive
+                && (event.readable || closed)
+            {
+                let buf = buffers.slot(bid as u16);
+                let n = match kind {
+                    #[cfg(target_os = "linux")]
+                    Receive::Datagram => recv_datagram(fd, buf),
+                    _ => socket_result(with_socket(fd, |mut socket| {
+                        std::io::Read::read(&mut socket, buf)
+                    })),
+                };
+                if n == -libc::EAGAIN || n == -libc::EINTR {
+                    continue;
+                }
+                // Shared completion encoding: selected buffer in the upper
+                // half, bit 0 for buffer presence and bit 1 for MORE.
+                let mut flags = 0;
+                if n > 0 {
+                    flags = 1 | ((bid as u32) << 16);
+                }
+                if n > 0 && !matches!(kind, Receive::Once) {
+                    flags |= 2;
+                } else {
+                    slot.receive = None;
+                }
+                cq.push_back((user_data(i, g, OP_RECV), n, flags));
+            }
+        }
+        if s.deadline.is_some() || !s.connecting.is_empty() {
+            let now = Instant::now();
+            if s.deadline.is_some_and(|t| t <= now) {
+                s.deadline = None;
+                cq.push_back((backend::TIMEOUT_USER_DATA, -libc::ETIME, 0));
+            }
+            while let Some(&(t, i)) = s.connecting.first()
+                && t <= now
+            {
+                s.connecting.pop_first();
+                let slot = &mut s.slots[i];
+                slot.connect = None;
+                cq.push_back((
+                    user_data(i, slot.generation, OP_CONNECT),
+                    -libc::ETIMEDOUT,
+                    0,
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+// Lay out the same four native u32 fields consumed by the shared GRO
+// decoder. recvmsg writes control and payload in place, without a copy.
+#[cfg(target_os = "linux")]
+fn recv_datagram(fd: RawFd, buf: &mut [u8]) -> i32 {
+    let (header, rest) = buf.split_at_mut(16);
+    let (control, payload) = rest.split_at_mut(unsafe { libc::CMSG_SPACE(4) } as usize);
+    let mut iov = libc::iovec {
+        iov_base: payload.as_mut_ptr().cast(),
+        iov_len: payload.len(),
+    };
+    let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
+    msg.msg_iov = &mut iov;
+    msg.msg_iovlen = 1;
+    msg.msg_control = control.as_mut_ptr().cast();
+    msg.msg_controllen = control.len() as _;
+    let n = result(unsafe { libc::recvmsg(fd, &mut msg, libc::MSG_DONTWAIT) });
+    if n < 0 {
+        return n;
+    }
+    let fields = [0, msg.msg_controllen as u32, n as u32, msg.msg_flags as u32];
+    for (dst, v) in header.as_chunks_mut::<4>().0.iter_mut().zip(fields) {
+        dst.copy_from_slice(&v.to_ne_bytes());
+    }
+    16 + control.len() as i32 + n
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::os::fd::AsRawFd;
+    use std::os::unix::net::UnixStream;
+
+    #[test]
+    fn blocked_send_resumes_once_and_retirement_drops_the_next_retry() {
+        let mut driver = Polling::new(1).unwrap();
+        let mut buffers = Polling::buffers(1, 64).unwrap();
+        let (io, mut state, mut cq) = driver.split(1, &buffers).unwrap();
+        let (mut socket, mut peer) = UnixStream::pair().unwrap();
+        socket.set_nonblocking(true).unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        io.udp_socket(&mut state, 0, socket.as_raw_fd()).unwrap();
+        io.receive(&mut state, 0, 7, Receive::Stream, None).unwrap();
+        for retire in [false, true] {
+            let mut filled = 0;
+            loop {
+                match socket.write(&[0; 4096]) {
+                    Ok(n) => filled += n,
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(e) => panic!("{e}"),
+                }
+            }
+            io.send(&mut state, 0, 7, b"retry").unwrap();
+            assert!(state.slots[0].blocked.is_some());
+            if retire {
+                io.retire(&mut state, 0, true).unwrap();
+                drop(socket);
+                let mut bytes = Vec::new();
+                peer.read_to_end(&mut bytes).unwrap();
+                assert_eq!(bytes.len(), filled);
+                assert!(state.slots[0].blocked.is_none());
+                break;
+            }
+            peer.read_exact(&mut vec![0; filled]).unwrap();
+            io.wait(
+                &mut state,
+                &mut cq,
+                &mut buffers,
+                Wait::Timeout(Duration::from_secs(1)),
+                Batch::SINGLE,
+                None,
+            )
+            .unwrap();
+            assert_eq!(cq.next_event(), Some((user_data(0, 7, OP_SEND), 5, 0)));
+            assert!(state.slots[0].blocked.is_none());
+            let mut received = [0; 5];
+            peer.read_exact(&mut received).unwrap();
+            assert_eq!(&received, b"retry");
+            io.wait(
+                &mut state,
+                &mut cq,
+                &mut buffers,
+                Wait::Poll,
+                Batch::SINGLE,
+                None,
+            )
+            .unwrap();
+            assert!(cq.is_empty());
+        }
+    }
+}
