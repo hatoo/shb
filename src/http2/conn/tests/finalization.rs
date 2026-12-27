@@ -221,3 +221,63 @@ fn adjacent_data_matches_split_delivery_at_window_refresh() {
         assert_eq!(run(false), run(true));
     }
 }
+
+#[test]
+fn unpadded_data_waits_for_last_byte_without_staging_payload() {
+    for cut in 1..=9 {
+        let mut c = connected();
+        let id = c.start_stream(&[0x82], b"").unwrap();
+        c.take_output();
+        let mut events = Vec::new();
+        c.feed(&frame(HEADERS, FLAG_END_HEADERS, id, &[0x88]), &mut events)
+            .unwrap();
+        events.clear();
+        let data = frame(DATA, FLAG_END_STREAM, id, &[42; 16384]);
+        c.recv_consumed = WINDOW_REFRESH - 1;
+        c.feed(&data[..cut], &mut events).unwrap();
+        for part in data[cut..data.len() - 1].chunks(53) {
+            c.feed(part, &mut events).unwrap();
+        }
+        assert!(events.is_empty());
+        assert_eq!(c.recv_consumed, WINDOW_REFRESH - 1);
+        assert!(c.take_output().is_none());
+        assert!(c.pending.capacity() <= 16);
+        let mut rest = vec![42];
+        rest.extend(frame(PING, 0, 0, b"12345678"));
+        c.feed(&rest, &mut events).unwrap();
+        assert!(matches!(
+            events.as_slice(),
+            [Event::End { status: 200, .. }]
+        ));
+        let mut expected = frame(WINDOW_UPDATE, 0, 0, &(WINDOW_REFRESH + 16383).to_be_bytes());
+        expected.extend(frame(PING, FLAG_ACK, 0, b"12345678"));
+        assert_eq!(c.take_output().unwrap(), expected);
+        assert!(c.data_tail.is_none());
+    }
+}
+
+#[test]
+fn split_nonfinal_data_can_be_followed_by_split_padded_data() {
+    let mut c = connected();
+    let id = c.start_stream(&[0x82], b"").unwrap();
+    let mut events = Vec::new();
+    c.feed(&frame(HEADERS, FLAG_END_HEADERS, id, &[0x88]), &mut events)
+        .unwrap();
+    events.clear();
+
+    let first = frame(DATA, 0, id, b"abc");
+    let last = frame(DATA, FLAG_PADDED | FLAG_END_STREAM, id, &[1, b'd', 0]);
+    c.feed(&first[..10], &mut events).unwrap();
+    assert_eq!(c.recv_consumed, 0);
+    let mut middle = first[10..].to_vec();
+    middle.extend_from_slice(&last[..10]);
+    c.feed(&middle, &mut events).unwrap();
+    assert_eq!(c.recv_consumed, 3);
+    assert!(events.is_empty());
+    c.feed(&last[10..], &mut events).unwrap();
+    assert_eq!(c.recv_consumed, 6);
+    assert!(matches!(
+        events.as_slice(),
+        [Event::End { status: 200, .. }]
+    ));
+}
