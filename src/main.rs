@@ -173,9 +173,11 @@ pub struct Args {
 
     /// Target completions per wait, or 0 for automatic sizing
     ///
-    /// HTTP/2 uses half of -p (1 to 32). HTTP/1.1 and HTTP/3 use a quarter
-    /// of the connections per worker (1 to 8). Kernels without min_wait_usec
-    /// support always wait for one completion.
+    /// HTTP/2 uses half of -p (1 to 32). Single-threaded h2c with 4 to 8
+    /// connections, 8 to 32 streams per connection and no --rate uses a
+    /// quarter of the connections (1 or 2). HTTP/1.1 and HTTP/3 use a
+    /// quarter of the connections per worker (1 to 8). Kernels without
+    /// min_wait_usec support always wait for one completion.
     #[arg(long, value_name = "COMPLETIONS", default_value_t = 0, value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(0..=4096))]
     pub batch_size: usize,
 
@@ -235,6 +237,30 @@ pub struct Args {
     pub parallel: usize,
 }
 
+impl Args {
+    fn batch_config(&self, tls: bool) -> backend::BatchConfig {
+        // Small h2c runs can refill streams sooner with a lower target.
+        // Keep the stream-based target for larger batches and multiple
+        // workers, where the extra wakeups can cost throughput.
+        let size = if self.batch_size == 0
+            && self.http2
+            && !tls
+            && self.rate.is_none()
+            && self.threads == 1
+            && (4..=8).contains(&self.connections)
+            && (8..=32).contains(&self.parallel)
+        {
+            self.connections / 4
+        } else {
+            self.batch_size
+        };
+        backend::BatchConfig {
+            size,
+            linger: self.batch_linger,
+        }
+    }
+}
+
 /// Default number of threads (number of physical CPU cores)
 fn default_threads() -> usize {
     num_cpus::get_physical().max(1)
@@ -270,10 +296,6 @@ fn strip_body_newlines(data: &mut Vec<u8>) {
 
 fn main() -> Result<()> {
     let args = Args::parse();
-    let batch_config = backend::BatchConfig {
-        size: args.batch_size,
-        linger: args.batch_linger,
-    };
     // curl semantics: -d implies POST unless a method was given explicitly
     let method = args
         .method
@@ -317,6 +339,7 @@ fn main() -> Result<()> {
 
     // Each thread gets at least one connection
     let threads = args.threads.min(args.connections);
+    let batch_config = args.batch_config(target.tls);
 
     // Distribute connections across threads; the remainder goes to the first
     let conns_per_thread: Vec<usize> = (0..threads)
