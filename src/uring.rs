@@ -382,6 +382,56 @@ mod tests {
     }
 
     #[test]
+    fn automatic_h2c_batches_only_cap_small_single_worker_runs() {
+        use clap::Parser;
+
+        let resolve = |options: &str, tls| {
+            let args = crate::Args::parse_from(
+                ["shb", "http://localhost/"]
+                    .into_iter()
+                    .chain(options.split_ascii_whitespace()),
+            );
+            args.batch_config(tls)
+        };
+        for (connections, expected) in [(1, 16), (3, 16), (4, 1), (7, 1), (8, 2), (9, 16)] {
+            let config = resolve(&format!("--http2 -t 1 -c {connections} -p 32"), false);
+            assert_eq!(
+                config.for_streams(32, true).completions,
+                expected,
+                "-c {connections}"
+            );
+        }
+        for (streams, expected) in [(7, 3), (8, 1), (32, 1), (33, 16), (128, 32)] {
+            let config = resolve(&format!("--http2 -t 1 -c 4 -p {streams}"), false);
+            assert_eq!(
+                config.for_streams(streams, true).completions,
+                expected,
+                "-p {streams}"
+            );
+        }
+        for (options, tls) in [
+            ("--http2 -t 1 -c 4 -p 32", true),
+            ("--http2 -t 1 -c 4 -p 32 --rate 100", false),
+            ("--http2 -t 2 -c 4 -p 32", false),
+            ("-t 1 -c 4", false),
+        ] {
+            assert_eq!(resolve(options, tls).size, 0, "{options}");
+        }
+        let config = resolve(
+            "--http2 -t 1 -c 4 -p 32 --batch-size 16 --batch-linger 25",
+            false,
+        );
+        assert_eq!(
+            config.for_streams(32, true),
+            Batch {
+                completions: 16,
+                linger: 25
+            }
+        );
+        assert_eq!(config.for_streams(32, false), Batch::SINGLE);
+    }
+
+    #[test]
     fn unsupported_rings_use_single_completion_even_with_an_override() {
         for size in [0, 1, 8, 4096] {
             let config = BatchConfig { size, linger: 123 };

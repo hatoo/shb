@@ -291,7 +291,7 @@ Options:
       --batch-size <COMPLETIONS>
           Target completions per wait, or 0 for automatic sizing
 
-          HTTP/2 uses half of -p (1 to 32). HTTP/1.1 and HTTP/3 use a quarter of the connections per worker (1 to 8). Kernels without min_wait_usec support always wait for one completion.
+          HTTP/2 uses half of -p (1 to 32). Single-threaded h2c with 4 to 8 connections, 8 to 32 streams per connection and no --rate uses a quarter of the connections (1 or 2). HTTP/1.1 and HTTP/3 use a quarter of the connections per worker (1 to 8). Kernels without min_wait_usec support always wait for one completion.
 
           [default: 0]
 
@@ -509,6 +509,12 @@ how long to wait for a partial batch to fill, in microseconds. A full batch
 can return immediately. After the interval, a single completion suffices.
 If none are ready, the worker can keep waiting. A longer interval can save
 wakeups but adds latency when batches fill slowly.
+
+For h2c with `-t 1 -c 4 -p 32` and no `--rate`, the worker waits for one
+completion and processes all available completions together. This lets it
+refill streams sooner. With 8 connections under the same conditions, the
+target is two completions. An explicit nonzero `--batch-size` overrides
+automatic sizing.
 
 For HTTP/2 (h2c) with `-t 16 -c 32 -p 32`, the automatic batch size is 16.
 The table shows medians from three 3-second runs per setting on the
