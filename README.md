@@ -93,6 +93,10 @@ in `target/release/`.
 On Linux, `--backend epoll` is an alias. The worker sleeps until a socket
 is ready or a deadline expires. The separate [`--busy-poll`](#busy-polling)
 flag keeps workers running continuously and works with either backend.
+On Linux, a polling worker with up to eight established TCP connections
+can check for incoming data directly while processing local send completions.
+This applies to unpaced HTTP/1.1 keep-alive and HTTP/2 when all sockets have
+ongoing reads and no blocked writes. Idle workers still wait in epoll by default.
 On Linux, HTTP/3 workers use `recvmmsg` to receive up to eight queued UDP
 datagrams per socket in one call, without waiting for a full batch.
 
