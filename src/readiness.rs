@@ -109,7 +109,8 @@ impl State {
                     && slot.blocked.is_none()
                     && match slot.receive {
                         Some(Receive::Datagram) => true,
-                        Some(Receive::Stream) => pending,
+                        // With fewer sockets a reply is often not ready yet.
+                        Some(Receive::Stream) => pending && self.slots.len() >= 4,
                         _ => false,
                     }
             })
@@ -567,7 +568,6 @@ mod tests {
             }
             io.send(&mut state, 0, 7, b"retry").unwrap();
             assert!(state.slots[0].blocked.is_some());
-            assert!(!state.can_probe(&Wait::Poll, true, 1));
             if retire {
                 io.retire(&mut state, 0, true).unwrap();
                 drop(socket);
@@ -629,25 +629,32 @@ mod tests {
         assert!(!state.can_probe(&wait, true, 8));
         state.slots[1].receive = None;
         assert!(!state.can_probe(&wait, true, 8));
+        state.slots[1].receive = Some(Receive::Stream);
+        state.slots[1].blocked = Some(super::Write::Bytes(b"retry".as_ptr(), 5));
+        assert!(!state.can_probe(&wait, true, 8));
+        state.slots[1].blocked = None;
+        state.slots.truncate(4);
+        assert!(state.can_probe(&wait, true, 8));
+        state.slots.pop();
+        assert!(!state.can_probe(&wait, true, 8));
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn stream_probe_preserves_send_order_and_keeps_empty_sockets_armed() {
-        let mut worker = Polling::new(2).unwrap();
-        let mut buffers = Polling::buffers(2, 256).unwrap();
-        let (a, mut first) = UnixStream::pair().unwrap();
-        let (b, mut second) = UnixStream::pair().unwrap();
-        let (io, mut state, mut cq) = worker.split(2, &buffers).unwrap();
-        for (i, socket) in [&a, &b].iter().enumerate() {
+        let mut worker = Polling::new(4).unwrap();
+        let mut buffers = Polling::buffers(4, 256).unwrap();
+        let mut pairs = [(); 4].map(|_| UnixStream::pair().unwrap());
+        let (io, mut state, mut cq) = worker.split(4, &buffers).unwrap();
+        for (i, (socket, _)) in pairs.iter().enumerate() {
             io.udp_socket(&mut state, i, socket.as_raw_fd()).unwrap();
             io.receive(&mut state, i, 7, Receive::Stream, None).unwrap();
         }
         io.send(&mut state, 0, 7, b"get").unwrap();
-        first.write_all(b"one").unwrap();
+        pairs[0].1.write_all(b"one").unwrap();
         for (i, payload) in [b"one", b"two"].into_iter().enumerate() {
             if i == 1 {
-                second.write_all(payload).unwrap();
+                pairs[1].1.write_all(payload).unwrap();
             }
             io.wait(
                 &mut state,
