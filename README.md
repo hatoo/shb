@@ -510,6 +510,13 @@ can return immediately. After the interval, a single completion suffices.
 If none are ready, the worker can keep waiting. A longer interval can save
 wakeups but adds latency when batches fill slowly.
 
+For plain HTTP/1.1 with keep-alive, an unpaced worker using automatic
+io_uring batches of two or more completions and the default linger first
+checks for completions without sleeping. It starts with eight checks and
+resets the count after each active I/O completion. After eight empty checks
+it resumes normal batch waits. Set a nonzero `--batch-size` to skip these
+checks, or use `--busy-poll` to keep polling indefinitely.
+
 For h2c with `-t 1 -c 4 -p 32` and no `--rate`, the worker waits for one
 completion and processes all available completions together. This lets it
 refill streams sooner. With 8 connections under the same conditions, the

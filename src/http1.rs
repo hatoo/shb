@@ -363,6 +363,43 @@ fn run_worker_with_transport<W: Worker, P: Pacer, T: Transport>(
     }
 }
 
+// After a burst, check for more completions before entering a batch wait.
+// Limit empty polls so slow or idle peers still let the worker sleep.
+struct AdaptivePoll {
+    limit: u8,
+    remaining: u8,
+}
+
+impl AdaptivePoll {
+    fn new(config: backend::BatchConfig, batch: backend::Batch, enabled: bool) -> Self {
+        let limit = if enabled
+            && batch.completions > 1
+            && config.size == 0
+            && config.linger == backend::DEFAULT_BATCH_LINGER
+        {
+            8
+        } else {
+            0
+        };
+        Self {
+            limit,
+            remaining: limit,
+        }
+    }
+
+    fn take(&mut self) -> bool {
+        if self.remaining == 0 {
+            return false;
+        }
+        self.remaining -= 1;
+        true
+    }
+
+    fn on_completion(&mut self) {
+        self.remaining = self.limit;
+    }
+}
+
 // Keep each budget/pacer specialization out of the dispatcher so their
 // event loops have independent stack/register allocation.
 #[inline(never)]
@@ -421,6 +458,11 @@ fn run_worker_with_budget<W: Worker, P: Pacer, B: RunBudget, T: Transport>(
     let mut wait_timer = P::ENABLED.then(W::Timer::default);
     let mut ring = W::new(connections)?;
     let batch = batch_config.for_connections(connections, ring.batching());
+    let mut adaptive = AdaptivePoll::new(
+        batch_config,
+        batch,
+        !P::ENABLED && !busy_poll && !target.tls && !target.disable_keepalive,
+    );
     let (guard, mut sq, mut cq) = ring.split(connections, &buf_ring)?;
     let submitter = &*guard;
     if let Some(timer) = &wait_timer {
@@ -523,7 +565,7 @@ fn run_worker_with_budget<W: Worker, P: Pacer, B: RunBudget, T: Transport>(
                 );
             }
             Wait::Paced(deadline)
-        } else if busy_poll {
+        } else if busy_poll || adaptive.take() {
             Wait::Poll
         } else {
             Wait::Timeout(control.wait_timeout())
@@ -607,6 +649,7 @@ fn run_worker_with_budget<W: Worker, P: Pacer, B: RunBudget, T: Transport>(
                 continue;
             }
 
+            adaptive.on_completion();
             observe_trace(&mut pace, conn_idx, &conns[conn_idx]);
             let mut request_finished = false;
             let mut keep_conn = true;
@@ -831,4 +874,44 @@ fn run_worker_with_budget<W: Worker, P: Pacer, B: RunBudget, T: Transport>(
     }
 
     Ok(stats)
+}
+
+#[test]
+fn adaptive_poll_exhausts_and_replenishes_after_activity() {
+    let config = backend::BatchConfig::default();
+    let mut poll = AdaptivePoll::new(config, config.for_connections(64, true), true);
+    for _ in 0..2 {
+        for _ in 0..8 {
+            assert!(poll.take());
+        }
+        assert!(!poll.take());
+        assert!(!poll.take());
+        poll.on_completion();
+    }
+}
+
+#[test]
+fn adaptive_poll_requires_automatic_multi_completion_waits() {
+    let config = backend::BatchConfig::default();
+    for (config, batching, enabled, connections) in [
+        (config, false, true, 64),
+        (config, true, false, 64),
+        (config, true, true, 1),
+        (backend::BatchConfig { size: 8, ..config }, true, true, 64),
+        (
+            backend::BatchConfig {
+                linger: 1,
+                ..config
+            },
+            true,
+            true,
+            64,
+        ),
+    ] {
+        let batch = config.for_connections(connections, batching);
+        let mut poll = AdaptivePoll::new(config, batch, enabled);
+        assert!(!poll.take());
+        poll.on_completion();
+        assert!(!poll.take());
+    }
 }
