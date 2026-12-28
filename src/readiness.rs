@@ -95,6 +95,27 @@ fn socket_result(r: io::Result<usize>) -> i32 {
 }
 
 impl State {
+    // A local send completion already makes this wait nonblocking. Probe
+    // small TCP sets once, then let epoll sleep if no more work arrives.
+    // Keep busy polling without local completions specific to UDP.
+    fn can_probe(&self, mode: &Wait, pending: bool, buffers: usize) -> bool {
+        cfg!(target_os = "linux")
+            && self.slots.len() <= 8
+            && self.slots.len() <= buffers
+            && !matches!(mode, Wait::Paced(_))
+            && (pending || matches!(mode, Wait::Poll))
+            && self.slots.iter().all(|slot| {
+                slot.connect.is_none()
+                    && slot.blocked.is_none()
+                    && match slot.receive {
+                        Some(Receive::Datagram) => true,
+                        // With fewer sockets a reply is often not ready yet.
+                        Some(Receive::Stream) => pending && self.slots.len() >= 4,
+                        _ => false,
+                    }
+            })
+    }
+
     fn unregister(&mut self, i: usize) -> io::Result<()> {
         let slot = &mut self.slots[i];
         if slot.registered {
@@ -338,17 +359,7 @@ impl Io for Polling {
             let remaining = t.saturating_duration_since(Instant::now());
             timeout = Some(timeout.map_or(remaining, |d| d.min(remaining)));
         }
-        // With a small set of established sockets we can check them directly
-        // while processing local sends or busy polling. Never skip a blocking
-        // wait, connection progress, a blocked write or a paced wakeup.
-        let probe = cfg!(target_os = "linux")
-            && s.slots.len() <= 8
-            && s.slots.len() <= buffers.entries as usize
-            && !matches!(mode, Wait::Paced(_))
-            && (matches!(mode, Wait::Poll) || !cq.is_empty())
-            && s.slots.iter().all(|slot| {
-                matches!(slot.receive, Some(Receive::Datagram)) && slot.blocked.is_none()
-            });
+        let probe = s.can_probe(&mode, !cq.is_empty(), buffers.entries as usize);
         s.events.clear();
         if !probe {
             self.0.wait(&mut s.events, timeout)?;
@@ -590,6 +601,78 @@ mod tests {
                 None,
             )
             .unwrap();
+            assert!(cq.is_empty());
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn stream_probes_require_a_small_ready_set_and_local_work() {
+        let mut worker = Polling::new(9).unwrap();
+        let buffers = Polling::buffers(16, 256).unwrap();
+        let (_, mut state, _) = worker.split(9, &buffers).unwrap();
+        let wait = Wait::Timeout(Duration::from_secs(1));
+        for slot in &mut state.slots {
+            slot.receive = Some(Receive::Stream);
+        }
+        assert!(!state.can_probe(&wait, true, 16));
+        state.slots.pop();
+        assert!(state.can_probe(&wait, true, 8));
+        assert!(!state.can_probe(&wait, true, 7));
+        assert!(!state.can_probe(&wait, false, 8));
+        assert!(!state.can_probe(&Wait::Poll, false, 8));
+        assert!(!state.can_probe(&Wait::Paced(None), true, 8));
+        state.slots[1].connect = Some(Instant::now());
+        assert!(!state.can_probe(&wait, true, 8));
+        state.slots[1].connect = None;
+        state.slots[1].receive = Some(Receive::Once);
+        assert!(!state.can_probe(&wait, true, 8));
+        state.slots[1].receive = None;
+        assert!(!state.can_probe(&wait, true, 8));
+        state.slots[1].receive = Some(Receive::Stream);
+        state.slots[1].blocked = Some(super::Write::Bytes(b"retry".as_ptr(), 5));
+        assert!(!state.can_probe(&wait, true, 8));
+        state.slots[1].blocked = None;
+        state.slots.truncate(4);
+        assert!(state.can_probe(&wait, true, 8));
+        state.slots.pop();
+        assert!(!state.can_probe(&wait, true, 8));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn stream_probe_preserves_send_order_and_keeps_empty_sockets_armed() {
+        let mut worker = Polling::new(4).unwrap();
+        let mut buffers = Polling::buffers(4, 256).unwrap();
+        let mut pairs = [(); 4].map(|_| UnixStream::pair().unwrap());
+        let (io, mut state, mut cq) = worker.split(4, &buffers).unwrap();
+        for (i, (socket, _)) in pairs.iter().enumerate() {
+            io.udp_socket(&mut state, i, socket.as_raw_fd()).unwrap();
+            io.receive(&mut state, i, 7, Receive::Stream, None).unwrap();
+        }
+        io.send(&mut state, 0, 7, b"get").unwrap();
+        pairs[0].1.write_all(b"one").unwrap();
+        for (i, payload) in [b"one", b"two"].into_iter().enumerate() {
+            if i == 1 {
+                pairs[1].1.write_all(payload).unwrap();
+            }
+            io.wait(
+                &mut state,
+                &mut cq,
+                &mut buffers,
+                Wait::Timeout(Duration::from_secs(1)),
+                Batch::SINGLE,
+                None,
+            )
+            .unwrap();
+            if i == 0 {
+                assert_eq!(cq.next_event(), Some((user_data(0, 7, OP_SEND), 3, 0)));
+            }
+            let (tag, n, flags) = cq.next_event().unwrap();
+            assert_eq!(tag, user_data(i, 7, OP_RECV));
+            assert!(backend::cqueue::more(flags));
+            let bid = backend::cqueue::buffer_select(flags).unwrap();
+            assert_eq!(buffers.data(bid, n as usize), payload);
             assert!(cq.is_empty());
         }
     }
