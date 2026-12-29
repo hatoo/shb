@@ -288,3 +288,15 @@ fn first_settings_lifts_assumption_only_after_valid_prefix_succeeds() {
         assert_eq!(c.max_concurrent_assumed, invalid);
     }
 }
+
+#[test]
+fn stream_limit_tracks_peer_settings_and_local_parallelism() {
+    let mut c = connected();
+    for limit in [100, 0, 64, 512] {
+        let settings = payload(&[(SETTINGS_MAX_CONCURRENT_STREAMS, limit)]);
+        c.feed(&frame(SETTINGS, 0, 0, &settings), &mut Vec::new())
+            .unwrap();
+        assert_eq!(c.stream_limit(256), (limit as usize).min(256));
+        assert_eq!(c.stream_limit(4), (limit as usize).min(4));
+    }
+}

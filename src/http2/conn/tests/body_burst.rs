@@ -223,3 +223,53 @@ fn body_scan_hint_clears_after_a_reset_or_the_last_write() {
     c.pump_bodies(body);
     assert!(!c.pending_bodies);
 }
+
+#[test]
+fn complete_upload_batches_match_individual_requests_and_credit() {
+    let block = [0x83, 0x86];
+    for len in [1, 2, 13, 128, 1024, 4076] {
+        let body: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
+        let template = RequestHeaders::for_request(block.to_vec(), &body, 5);
+        let mut c = connected();
+        let mut individual = connected();
+        for conn in [&mut c, &mut individual] {
+            conn.send_window = 31 * len as i64;
+            conn.peer_initial_window = len as u32 + 1;
+            conn.next_id = 0x01ff_fffd;
+            conn.window_update(0, 42);
+        }
+        assert_eq!(c.start_batch(&template, 100, 31), Some(31));
+        for i in 0..31 {
+            let id = individual.start_stream(&block, &body).unwrap();
+            let s = c.open.slot(i).unwrap();
+            assert_eq!((s.id, s.sent, s.window), (id, len, 1));
+        }
+        assert_eq!(c.out, individual.out);
+        assert_eq!(c.next_id, individual.next_id);
+        assert_eq!(c.send_window, 0);
+        assert_eq!(drain(&mut c).len(), 31);
+        c.send_window = 65535;
+        c.pump_bodies(&body);
+        assert!(drain(&mut c).is_empty());
+    }
+}
+
+#[test]
+fn split_uploads_fall_back_before_reserving_streams_or_credit() {
+    for (len, conn_credit, stream_credit) in [(13, 25, 13), (13, 26, 12), (4077, 65535, 65535)] {
+        let mut c = connected();
+        let body = vec![7; len];
+        let block = [0x83, 0x86];
+        let template = RequestHeaders::for_request(block.to_vec(), &body, 2);
+        c.send_window = conn_credit;
+        c.peer_initial_window = stream_credit;
+        assert_eq!(c.start_batch(&template, 2, 2), None);
+        assert_eq!(c.next_id, 1);
+        assert_eq!(c.open.len(), 0);
+        assert_eq!(c.send_window, conn_credit);
+        assert!(c.take_output().is_none());
+        assert_eq!(c.start_stream(&block, &body), Some(1));
+        let sent = len.min(stream_credit as usize);
+        assert_eq!(drain(&mut c), vec![(1, sent == len, body[..sent].to_vec())]);
+    }
+}
