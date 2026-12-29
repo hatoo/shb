@@ -183,7 +183,7 @@ passes the leading `@` to shb.
 | `--busy-poll` | off | Continuously poll completions for any protocol; keeps worker CPUs busy, even with an idle server |
 | `--backend` | `io-uring` if built, otherwise `polling` | Worker I/O backend |
 | `--batch-size` | worked out | Target completion count for io_uring |
-| `--batch-linger` | `500` | Microseconds to wait for a partial io_uring batch |
+| `--batch-linger` | `500` (see below for HTTP/2) | Microseconds to wait for a partial io_uring batch |
 | `-m, --method` | `GET` (`POST` with `-d`) | HTTP method |
 | `-H, --header` | — | Extra header, repeatable: `-H 'Name: Value'` |
 | `-d, --data` | — | Request body; `@file` reads a file, `@-` reads stdin |
@@ -302,9 +302,7 @@ Options:
       --batch-linger <MICROSECONDS>
           Time to collect a partial batch, in microseconds
 
-          A full batch can return immediately. After this interval, one completion is enough to wake the worker. With none ready, the worker can keep waiting. This setting has no effect when the batch size is one.
-
-          [default: 500]
+          A full batch can return immediately. After this interval, one completion is enough to wake the worker. With none ready, the worker can keep waiting. This setting has no effect when the batch size is one. The default is 500 µs, or 50 µs for HTTP/2 with one connection, 8 to 32 streams, automatic batch size and no --rate or --request-trace.
 
       --busy-poll
           Poll continuously for completions instead of sleeping
@@ -528,6 +526,12 @@ caps its automatic target at its connection count. For example, with
 `-t 1 -c 4 -p 100`, the target falls from 32 to four. A receive that
 completes fewer streams restores the usual target. Send completions alone
 leave the target unchanged.
+
+With one HTTP/2 connection (cleartext or TLS) and `-p` from 8 to 32,
+responses can arrive across several reads without filling a batch.
+To refill streams sooner, shb defaults to a 50 µs linger in this case
+when using automatic batch sizing without `--rate` or `--request-trace`.
+Otherwise the default is 500 µs. An explicit `--batch-linger` always wins.
 
 For h2c with `-t 1 -c 4 -p 32` and no `--rate`, the worker waits for one
 completion and processes all available completions together. This lets it

@@ -188,8 +188,10 @@ pub struct Args {
     /// A full batch can return immediately. After this interval, one completion
     /// is enough to wake the worker. With none ready, the worker can keep waiting.
     /// This setting has no effect when the batch size is one.
-    #[arg(long, value_name = "MICROSECONDS", default_value_t = backend::DEFAULT_BATCH_LINGER, value_parser = clap::builder::RangedU64ValueParser::<u32>::new().range(1..=1_000_000))]
-    pub batch_linger: u32,
+    /// The default is 500 µs, or 50 µs for HTTP/2 with one connection,
+    /// 8 to 32 streams, automatic batch size and no --rate or --request-trace.
+    #[arg(long, value_name = "MICROSECONDS", value_parser = clap::builder::RangedU64ValueParser::<u32>::new().range(1..=1_000_000))]
+    pub batch_linger: Option<u32>,
 
     /// Poll continuously for completions instead of sleeping
     ///
@@ -244,21 +246,25 @@ impl Args {
         // Small h2c runs can refill streams sooner with a lower target.
         // Keep the stream-based target for larger batches and multiple
         // workers, where the extra wakeups can cost throughput.
-        let size = if self.batch_size == 0
+        let small_h2 = self.batch_size == 0
             && self.http2
-            && !tls
             && self.rate.is_none()
-            && self.threads == 1
-            && (4..=8).contains(&self.connections)
-            && (8..=32).contains(&self.parallel)
-        {
+            && (8..=32).contains(&self.parallel);
+        let size = if small_h2 && !tls && self.threads == 1 && (4..=8).contains(&self.connections) {
             self.connections / 4
         } else {
             self.batch_size
         };
+        // On a lone socket, split responses can leave a partial batch
+        // waiting for the timer with no other connection to wake it.
+        let default_linger = if small_h2 && self.connections == 1 && self.request_trace.is_none() {
+            50
+        } else {
+            backend::DEFAULT_BATCH_LINGER
+        };
         backend::BatchConfig {
             size,
-            linger: self.batch_linger,
+            linger: self.batch_linger.unwrap_or(default_linger),
         }
     }
 }
