@@ -77,35 +77,58 @@ impl<B: RunBudget> RunControl<B> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct WorkerBatchConfig {
+    pub batch: backend::BatchConfig,
+    pub workers: usize,
+}
+
 /// One receive can finish every stream on a connection. In that case a
 /// worker may have too few completions to reach the stream-based target
-/// before the linger expires. Keep the usual target for fragmented replies.
+/// before the linger expires. Large bursts can also span multiple reads.
 struct StreamBatches {
     regular: backend::Batch,
     full: backend::Batch,
+    burst: backend::Batch,
 }
 
 impl StreamBatches {
+    const LARGE_BURST: usize = 512;
+
     fn new(
         config: backend::BatchConfig,
         parallel: usize,
         connections: usize,
         batching: bool,
+        workers: usize,
     ) -> Self {
         let regular = config.for_streams(parallel, batching);
-        let full = if config.size == 0 && connections < regular.completions {
-            if connections == 1 {
+        let cap = |target: usize| {
+            if config.size != 0 || target >= regular.completions {
+                regular
+            } else if target == 1 {
                 backend::Batch::SINGLE
             } else {
                 backend::Batch {
-                    completions: connections,
+                    completions: target,
                     ..regular
                 }
             }
-        } else {
-            regular
         };
-        Self { regular, full }
+        let full = cap(connections);
+        // A single worker with few sockets can run out of completions
+        // after refilling many streams at once. More workers or sockets
+        // benefit from keeping the usual cap to amortize wakeups.
+        let burst = if workers == 1 && connections <= 4 && parallel >= Self::LARGE_BURST {
+            cap(connections.div_ceil(2))
+        } else {
+            full
+        };
+        Self {
+            regular,
+            full,
+            burst,
+        }
     }
 
     fn after_receive(&self, completed: u64, limit: usize) -> backend::Batch {
@@ -113,6 +136,20 @@ impl StreamBatches {
             self.full
         } else {
             self.regular
+        }
+    }
+
+    fn after_drain(&self, current: backend::Batch, completed: u64) -> backend::Batch {
+        // A short final read can hide a burst split across buffers.
+        // Require a substantial amount of work before reducing the wait
+        // target, so small, fragmented responses still benefit from batching.
+        const BURST_RESPONSES: u64 = 128;
+        if completed >= Self::LARGE_BURST as u64 {
+            self.burst
+        } else if completed >= BURST_RESPONSES {
+            self.full
+        } else {
+            current
         }
     }
 }
@@ -674,7 +711,10 @@ pub fn run_worker(
         tls_setup,
         connections,
         budget,
-        batch_config,
+        WorkerBatchConfig {
+            batch: batch_config,
+            workers: 1,
+        },
         busy_poll,
         timeouts,
         parallel,
@@ -692,7 +732,7 @@ pub fn run_worker_paced<W: Worker, P: Pacer>(
     tls_setup: Option<&TlsSetup>,
     connections: usize,
     budget: Budget,
-    batch_config: backend::BatchConfig,
+    batch_config: WorkerBatchConfig,
     busy_poll: bool,
     timeouts: Timeouts,
     parallel: usize,
@@ -754,7 +794,7 @@ fn run_worker_with_transport<W: Worker, P: Pacer, T: Transport, D: Table>(
     setup: &T::Setup,
     connections: usize,
     budget: Budget,
-    batch_config: backend::BatchConfig,
+    batch_config: WorkerBatchConfig,
     busy_poll: bool,
     timeouts: Timeouts,
     parallel: usize,
@@ -795,7 +835,7 @@ fn run_worker_with_budget<W: Worker, P: Pacer, B: RunBudget, T: Transport, D: Ta
     setup: &T::Setup,
     connections: usize,
     budget: B,
-    batch_config: backend::BatchConfig,
+    batch_config: WorkerBatchConfig,
     busy_poll: bool,
     timeouts: Timeouts,
     parallel: usize,
@@ -833,7 +873,13 @@ fn run_worker_with_budget<W: Worker, P: Pacer, B: RunBudget, T: Transport, D: Ta
     let mut ready = P::ENABLED.then(|| ReadySlots::new(connections));
     let mut wait_timer = P::ENABLED.then(W::Timer::default);
     let mut ring = W::new(connections)?;
-    let batches = StreamBatches::new(batch_config, parallel, connections, ring.batching());
+    let batches = StreamBatches::new(
+        batch_config.batch,
+        parallel,
+        connections,
+        ring.batching(),
+        batch_config.workers,
+    );
     let mut batch = batches.regular;
     let (guard, mut sq, mut cq) = ring.split(connections, &buf_ring)?;
     let submitter = &*guard;
@@ -1037,6 +1083,7 @@ fn run_worker_with_budget<W: Worker, P: Pacer, B: RunBudget, T: Transport, D: Ta
             }
         }
 
+        let before_drain = stats.completed;
         while let Some((ud, res, flags)) = cq.next_event() {
             control.refresh(&mut conns, &mut stats);
             if ud == TIMEOUT_USER_DATA {
@@ -1318,6 +1365,10 @@ fn run_worker_with_budget<W: Worker, P: Pacer, B: RunBudget, T: Transport, D: Ta
             }
         }
 
+        if !P::ENABLED && !P::TRACE {
+            batch = batches.after_drain(batch, stats.completed - before_drain);
+        }
+
         // One send per connection for everything this batch produced. Sending
         // from each completion instead put a request on the wire on its own,
         // and TCP_NODELAY made each one its own segment.
@@ -1375,7 +1426,7 @@ fn full_receives_only_lower_the_automatic_stream_target() {
         size: 0,
         linger: 25,
     };
-    let batches = StreamBatches::new(config, 100, 4, true);
+    let batches = StreamBatches::new(config, 100, 4, true, 1);
     assert_eq!(
         batches.regular,
         Batch {
@@ -1397,11 +1448,48 @@ fn full_receives_only_lower_the_automatic_stream_target() {
         assert_eq!(batches.after_receive(completed, 100), batches.regular);
     }
     for (connections, parallel, expected) in [(1, 100, 1), (8, 64, 8), (16, 8, 4), (64, 400, 32)] {
-        let batches = StreamBatches::new(config, parallel, connections, true);
+        let batches = StreamBatches::new(config, parallel, connections, true, 1);
         let full = batches.after_receive(parallel as u64, parallel);
         assert_eq!(full.completions, expected);
         assert_eq!(full.linger, if expected == 1 { 0 } else { 25 });
     }
+}
+
+#[test]
+fn split_bursts_cap_the_next_wait_until_a_small_receive() {
+    let batches = StreamBatches::new(backend::BatchConfig::default(), 512, 4, true, 1);
+    let tail = batches.after_receive(1, 512);
+    assert_eq!(tail.completions, 32);
+    assert_eq!(batches.after_drain(tail, 127), tail);
+    let capped = batches.after_drain(tail, 128);
+    assert_eq!(capped.completions, 4);
+    assert_eq!(batches.after_drain(capped, 0), capped);
+    assert_eq!(batches.after_drain(batches.after_receive(1, 512), 1), tail);
+}
+
+#[test]
+fn large_bursts_only_halve_the_cap_for_small_single_worker_runs() {
+    use backend::{Batch, BatchConfig};
+
+    let config = BatchConfig {
+        size: 0,
+        linger: 25,
+    };
+    for (connections, expected) in [(1, 1), (2, 1), (3, 2), (4, 2), (5, 5)] {
+        let batches = StreamBatches::new(config, 512, connections, true, 1);
+        assert_eq!(batches.after_drain(batches.regular, 511), batches.full);
+        let burst = batches.after_drain(batches.regular, 512);
+        assert_eq!(burst.completions, expected);
+        assert_eq!(burst.linger, if expected == 1 { 0 } else { 25 });
+        assert_eq!(batches.after_drain(burst, 0), burst);
+        assert_eq!(batches.after_drain(burst, 128), batches.full);
+    }
+    for (parallel, workers) in [(511, 1), (1024, 2)] {
+        let batches = StreamBatches::new(config, parallel, 4, true, workers);
+        assert_eq!(batches.after_drain(batches.regular, 1024).completions, 4);
+    }
+    let batches = StreamBatches::new(config, 512, 4, false, 1);
+    assert_eq!(batches.after_drain(batches.regular, 512), Batch::SINGLE);
 }
 
 #[test]
@@ -1410,13 +1498,14 @@ fn full_receives_preserve_overrides_and_unsupported_rings() {
 
     for size in [1, 2, 16, 128] {
         let config = BatchConfig { size, linger: 25 };
-        let batches = StreamBatches::new(config, 100, 4, true);
+        let batches = StreamBatches::new(config, 512, 4, true, 1);
+        assert_eq!(batches.after_drain(batches.regular, 512), batches.regular);
         assert_eq!(
             batches.after_receive(100, 100),
             config.for_streams(100, true)
         );
     }
-    let batches = StreamBatches::new(BatchConfig::default(), 100, 4, false);
+    let batches = StreamBatches::new(BatchConfig::default(), 100, 4, false, 1);
     assert_eq!(batches.regular, Batch::SINGLE);
     assert_eq!(batches.after_receive(100, 100), Batch::SINGLE);
 }
