@@ -83,7 +83,6 @@ impl<B: RunBudget> RunControl<B> {
 struct StreamBatches {
     regular: backend::Batch,
     full: backend::Batch,
-    parallel: u64,
 }
 
 impl StreamBatches {
@@ -106,15 +105,11 @@ impl StreamBatches {
         } else {
             regular
         };
-        Self {
-            regular,
-            full,
-            parallel: parallel as u64,
-        }
+        Self { regular, full }
     }
 
-    fn after_receive(&self, completed: u64) -> backend::Batch {
-        if completed == self.parallel {
+    fn after_receive(&self, completed: u64, limit: usize) -> backend::Batch {
+        if completed != 0 && completed == limit as u64 {
             self.full
         } else {
             self.regular
@@ -313,7 +308,7 @@ fn fill_streams<B: RunBudget, T: Transport, D: Table>(
 ) {
     fill_streams_paced(
         conn,
-        &RequestHeaders::new(header_block.to_vec(), parallel),
+        &RequestHeaders::for_request(header_block.to_vec(), body, parallel),
         body,
         parallel,
         started,
@@ -355,7 +350,7 @@ fn fill_streams_paced<P: Pacer, B: RunBudget, T: Transport, D: Table>(
     }
     // Only unlimited, untraced batches share a start time. Draining
     // duration runs must still check their deadline before each admission.
-    if !P::ENABLED && !P::TRACE && !control.drain && body.is_empty() && parallel > 1 {
+    if !P::ENABLED && !P::TRACE && !control.drain && parallel > 1 {
         let remaining = control
             .budget
             .expected_requests()
@@ -818,7 +813,7 @@ fn run_worker_with_budget<W: Worker, P: Pacer, B: RunBudget, T: Transport, D: Ta
         );
     }
 
-    let headers = RequestHeaders::new(build_header_block(target), parallel);
+    let headers = RequestHeaders::for_request(build_header_block(target), &target.body, parallel);
     // Reused across receives so events never allocate on the hot path
     let mut events: Vec<Event> = Vec::with_capacity(64);
 
@@ -1205,6 +1200,12 @@ fn run_worker_with_budget<W: Worker, P: Pacer, B: RunBudget, T: Transport, D: Ta
                                 },
                             )
                         };
+                        // SETTINGS may have changed the limit in this receive.
+                        // Send-only waits keep the most recent receive decision.
+                        if !P::ENABLED && !P::TRACE {
+                            batch = batches
+                                .after_receive(stats.completed - before, h2.stream_limit(parallel));
+                        }
                         if matches!(fed, Ok(FeedStatus::AlpnRejected)) {
                             warn_once(NO_H2);
                             control.fail_connect(&mut stats, &mut started, &mut pace, conn_idx);
@@ -1234,10 +1235,6 @@ fn run_worker_with_budget<W: Worker, P: Pacer, B: RunBudget, T: Transport, D: Ta
                                 &mut pace,
                                 conn_idx,
                             );
-                        }
-                        // Keep the most recent receive decision across send-only waits.
-                        if !P::ENABLED && !P::TRACE {
-                            batch = batches.after_receive(stats.completed - before);
                         }
                         match fed {
                             Err(e) => {
@@ -1387,18 +1384,21 @@ fn full_receives_only_lower_the_automatic_stream_target() {
         }
     );
     assert_eq!(
-        batches.after_receive(100),
+        batches.after_receive(100, 100),
         Batch {
             completions: 4,
             linger: 25
         }
     );
+    assert_eq!(batches.after_receive(64, 64), batches.full);
+    assert_eq!(batches.after_receive(0, 0), batches.regular);
+    assert_eq!(batches.after_receive(63, 64), batches.regular);
     for completed in [0, 1, 99] {
-        assert_eq!(batches.after_receive(completed), batches.regular);
+        assert_eq!(batches.after_receive(completed, 100), batches.regular);
     }
     for (connections, parallel, expected) in [(1, 100, 1), (8, 64, 8), (16, 8, 4), (64, 400, 32)] {
         let batches = StreamBatches::new(config, parallel, connections, true);
-        let full = batches.after_receive(parallel as u64);
+        let full = batches.after_receive(parallel as u64, parallel);
         assert_eq!(full.completions, expected);
         assert_eq!(full.linger, if expected == 1 { 0 } else { 25 });
     }
@@ -1411,11 +1411,14 @@ fn full_receives_preserve_overrides_and_unsupported_rings() {
     for size in [1, 2, 16, 128] {
         let config = BatchConfig { size, linger: 25 };
         let batches = StreamBatches::new(config, 100, 4, true);
-        assert_eq!(batches.after_receive(100), config.for_streams(100, true));
+        assert_eq!(
+            batches.after_receive(100, 100),
+            config.for_streams(100, true)
+        );
     }
     let batches = StreamBatches::new(BatchConfig::default(), 100, 4, false);
     assert_eq!(batches.regular, Batch::SINGLE);
-    assert_eq!(batches.after_receive(100), Batch::SINGLE);
+    assert_eq!(batches.after_receive(100, 100), Batch::SINGLE);
 }
 
 #[test]

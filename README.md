@@ -295,7 +295,7 @@ Options:
       --batch-size <COMPLETIONS>
           Target completions per wait, or 0 for automatic sizing
 
-          HTTP/2 uses half of -p (1 to 32). Without --rate or --request-trace, a receive completing all -p streams caps the next target at the worker's connection count. Single-threaded h2c with 4 to 8 connections, 8 to 32 streams per connection and no --rate uses a quarter of the connections (1 or 2). HTTP/1.1 and HTTP/3 use a quarter of the connections per worker (1 to 8). Kernels without min_wait_usec support always wait for one completion.
+          HTTP/2 uses half of -p (1 to 32). Without --rate or --request-trace, a receive completing the full stream limit caps the next target at the worker's connection count. Single-threaded h2c with 4 to 8 connections, 8 to 32 streams per connection and no --rate uses a quarter of the connections (1 or 2). HTTP/1.1 and HTTP/3 use a quarter of the connections per worker (1 to 8). Kernels without min_wait_usec support always wait for one completion.
 
           [default: 0]
 
@@ -522,7 +522,8 @@ it resumes normal batch waits. Set a nonzero `--batch-size` to skip these
 checks, or use `--busy-poll` to keep polling indefinitely.
 
 For HTTP/2 without `--rate` or `--request-trace`, a single receive can
-complete all `-p` streams on a connection. When this happens, the worker
+complete the full stream limit on a connection (the smaller of `-p` and
+the server’s concurrent stream limit). When this happens, the worker
 caps its automatic target at its connection count. For example, with
 `-t 1 -c 4 -p 100`, the target falls from 32 to four. A receive that
 completes fewer streams restores the usual target. Send completions alone

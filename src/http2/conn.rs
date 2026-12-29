@@ -127,11 +127,12 @@ fn frame_header_bytes(len: usize, kind: u8, flags: u8, stream: u32) -> [u8; FRAM
     header
 }
 
-/// One worker's HPACK block, plus a small batch of complete bodyless
-/// HEADERS frames. Only the stream IDs change between sends.
+/// One worker's HPACK block and a bounded template of complete requests.
+/// Each request is one HEADERS frame and optionally one final DATA frame.
 pub(super) struct RequestHeaders {
     block: Vec<u8>,
     frames: Vec<u8>,
+    body_len: usize,
 }
 
 impl RequestHeaders {
@@ -139,22 +140,51 @@ impl RequestHeaders {
         &self.block
     }
 
-    pub(super) fn new(block: Vec<u8>, parallel: usize) -> Self {
+    #[cfg(test)]
+    fn new(block: Vec<u8>, parallel: usize) -> Self {
+        Self::for_request(block, &[], parallel)
+    }
+
+    pub(super) fn for_request(block: Vec<u8>, body: &[u8], parallel: usize) -> Self {
         // Bound the copy source per worker, independent of the stream limit.
         const TEMPLATE_BYTES: usize = 4096;
-        let len = FRAME_HEADER_LEN + block.len();
+        let body_len = body.len();
         let mut frames = Vec::new();
+        let len = FRAME_HEADER_LEN
+            + block.len()
+            + if body.is_empty() {
+                0
+            } else {
+                FRAME_HEADER_LEN + body_len
+            };
         if parallel > 1 && len <= TEMPLATE_BYTES {
-            let prefix =
-                frame_header_bytes(block.len(), HEADERS, FLAG_END_HEADERS | FLAG_END_STREAM, 0);
+            let flags = if body.is_empty() {
+                FLAG_END_HEADERS | FLAG_END_STREAM
+            } else {
+                FLAG_END_HEADERS
+            };
+            let prefix = frame_header_bytes(block.len(), HEADERS, flags, 0);
             let count = parallel.min(TEMPLATE_BYTES / len);
             frames.reserve_exact(count * len);
             for _ in 0..count {
                 frames.extend_from_slice(&prefix);
                 frames.extend_from_slice(&block);
+                if !body.is_empty() {
+                    frames.extend_from_slice(&frame_header_bytes(
+                        body_len,
+                        DATA,
+                        FLAG_END_STREAM,
+                        0,
+                    ));
+                    frames.extend_from_slice(body);
+                }
             }
         }
-        Self { block, frames }
+        Self {
+            block,
+            frames,
+            body_len,
+        }
     }
 }
 
@@ -191,7 +221,7 @@ impl OpenStream {
     }
 }
 
-/// Ordered bodyless requests share one initial state per send. The first
+/// Ordered requests with all body bytes queued share one initial state per send. The first
 /// operation needing individual state expands the outstanding batches into
 /// the ring. Keep using the ring until all those requests have finished.
 pub(super) struct OpenStreams {
@@ -528,6 +558,10 @@ impl<D: hpack::Table> Connection<D> {
         self.out.extend_from_slice(&peer_drew);
     }
 
+    pub(super) fn stream_limit(&self, parallel: usize) -> usize {
+        parallel.min(self.max_concurrent as usize)
+    }
+
     /// Whether another stream may be opened right now
     pub fn can_open(&self) -> bool {
         !self.goaway
@@ -546,7 +580,7 @@ impl<D: hpack::Table> Connection<D> {
         self.start_stream_with(block, body, |_| Instant::ZERO)
     }
 
-    /// Emit complete HEADERS frames in one reservation. None asks
+    /// Emit complete requests in one reservation. None asks
     /// the caller to use the general path, including HPACK size updates.
     pub(super) fn start_batch(
         &mut self,
@@ -560,21 +594,34 @@ impl<D: hpack::Table> Connection<D> {
         {
             return None;
         }
-        let len = FRAME_HEADER_LEN + headers.block.len();
+        let head_len = FRAME_HEADER_LEN + headers.block.len();
         if !self.can_open() {
             return Some(0);
         }
         let ids = (MAX_STREAM_ID - self.next_id) / 2 + 1;
-        let slots = parallel
-            .min(self.max_concurrent as usize)
-            .saturating_sub(self.open.len());
+        let slots = self.stream_limit(parallel).saturating_sub(self.open.len());
         let count = slots.min(remaining.min(u64::from(ids)) as usize);
         if count < 2 {
             return None;
         }
+        // A template fits in 4 KiB, below the minimum peer frame size.
+        // Fall back before changing any state if even one body would split.
+        let body = headers.body_len;
+        let len = if body == 0 {
+            head_len
+        } else {
+            let total = body.checked_mul(count)?;
+            if self.pending_bodies
+                || body > self.peer_initial_window as usize
+                || total > self.send_window.max(0) as usize
+            {
+                return None;
+            }
+            head_len + FRAME_HEADER_LEN + body
+        };
         let bytes = len.checked_mul(count)?;
         let offset = self.out.len();
-        if offset == 0 {
+        if body == 0 && offset == 0 {
             self.batch_prefix = bytes;
             // A recycled batch contains copies of a single frame. Check the
             // first one except for its ID before reusing any of its bytes.
@@ -600,6 +647,20 @@ impl<D: hpack::Table> Connection<D> {
         let mut id = self.next_id;
         let window = self.peer_initial_window;
         let no_body = self.is_head;
+        if body != 0 {
+            let mut first = OpenStream::new(id, start, window, no_body);
+            first.sent = body;
+            first.window -= body as i64;
+            self.send_window -= (body * count) as i64;
+            self.open.append(first, count);
+            for request in self.out[offset..].chunks_exact_mut(len) {
+                request[5..9].copy_from_slice(&id.to_be_bytes());
+                request[head_len + 5..head_len + 9].copy_from_slice(&id.to_be_bytes());
+                id += 2;
+            }
+            self.next_id = id;
+            return Some(count);
+        }
         // Unroll the strided ID writes so several frames share one loop branch.
         const GROUP: usize = 8;
         let mut groups = self.out[offset..].chunks_exact_mut(len * GROUP);
