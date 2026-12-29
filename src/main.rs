@@ -174,8 +174,9 @@ pub struct Args {
     /// Target completions per wait, or 0 for automatic sizing
     ///
     /// HTTP/2 uses half of -p (1 to 32). Without --rate or --request-trace,
-    /// a receive completing the full stream limit caps the next target at the
-    /// worker's connection count. Single-threaded h2c with 4 to 8
+    /// the next target is capped at the worker's connection count when a
+    /// receive completes the full stream limit or the worker completes 128
+    /// or more responses in one batch. Single-threaded h2c with 4 to 8
     /// connections, 8 to 32 streams per connection and no --rate uses a
     /// quarter of the connections (1 or 2). HTTP/1.1 and HTTP/3 use a
     /// quarter of the connections per worker (1 to 8). Kernels without

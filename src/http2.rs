@@ -79,7 +79,7 @@ impl<B: RunBudget> RunControl<B> {
 
 /// One receive can finish every stream on a connection. In that case a
 /// worker may have too few completions to reach the stream-based target
-/// before the linger expires. Keep the usual target for fragmented replies.
+/// before the linger expires. Large bursts can also span multiple reads.
 struct StreamBatches {
     regular: backend::Batch,
     full: backend::Batch,
@@ -113,6 +113,18 @@ impl StreamBatches {
             self.full
         } else {
             self.regular
+        }
+    }
+
+    fn after_drain(&self, current: backend::Batch, completed: u64) -> backend::Batch {
+        // A short final read can hide a burst split across buffers.
+        // Require a substantial amount of work before reducing the wait
+        // target, so small, fragmented responses still benefit from batching.
+        const BURST_RESPONSES: u64 = 128;
+        if completed >= BURST_RESPONSES {
+            self.full
+        } else {
+            current
         }
     }
 }
@@ -1037,6 +1049,7 @@ fn run_worker_with_budget<W: Worker, P: Pacer, B: RunBudget, T: Transport, D: Ta
             }
         }
 
+        let before_drain = stats.completed;
         while let Some((ud, res, flags)) = cq.next_event() {
             control.refresh(&mut conns, &mut stats);
             if ud == TIMEOUT_USER_DATA {
@@ -1318,6 +1331,10 @@ fn run_worker_with_budget<W: Worker, P: Pacer, B: RunBudget, T: Transport, D: Ta
             }
         }
 
+        if !P::ENABLED && !P::TRACE {
+            batch = batches.after_drain(batch, stats.completed - before_drain);
+        }
+
         // One send per connection for everything this batch produced. Sending
         // from each completion instead put a request on the wire on its own,
         // and TCP_NODELAY made each one its own segment.
@@ -1405,12 +1422,25 @@ fn full_receives_only_lower_the_automatic_stream_target() {
 }
 
 #[test]
+fn split_bursts_cap_the_next_wait_until_a_small_receive() {
+    let batches = StreamBatches::new(backend::BatchConfig::default(), 512, 4, true);
+    let tail = batches.after_receive(1, 512);
+    assert_eq!(tail.completions, 32);
+    assert_eq!(batches.after_drain(tail, 127), tail);
+    let capped = batches.after_drain(tail, 128);
+    assert_eq!(capped.completions, 4);
+    assert_eq!(batches.after_drain(capped, 0), capped);
+    assert_eq!(batches.after_drain(batches.after_receive(1, 512), 1), tail);
+}
+
+#[test]
 fn full_receives_preserve_overrides_and_unsupported_rings() {
     use backend::{Batch, BatchConfig};
 
     for size in [1, 2, 16, 128] {
         let config = BatchConfig { size, linger: 25 };
         let batches = StreamBatches::new(config, 100, 4, true);
+        assert_eq!(batches.after_drain(batches.regular, 512), batches.regular);
         assert_eq!(
             batches.after_receive(100, 100),
             config.for_streams(100, true)
