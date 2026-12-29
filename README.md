@@ -295,7 +295,7 @@ Options:
       --batch-size <COMPLETIONS>
           Target completions per wait, or 0 for automatic sizing
 
-          HTTP/2 uses half of -p (1 to 32). Single-threaded h2c with 4 to 8 connections, 8 to 32 streams per connection and no --rate uses a quarter of the connections (1 or 2). HTTP/1.1 and HTTP/3 use a quarter of the connections per worker (1 to 8). Kernels without min_wait_usec support always wait for one completion.
+          HTTP/2 uses half of -p (1 to 32). Without --rate or --request-trace, a receive completing all -p streams caps the next target at the worker's connection count. Single-threaded h2c with 4 to 8 connections, 8 to 32 streams per connection and no --rate uses a quarter of the connections (1 or 2). HTTP/1.1 and HTTP/3 use a quarter of the connections per worker (1 to 8). Kernels without min_wait_usec support always wait for one completion.
 
           [default: 0]
 
@@ -521,14 +521,22 @@ resets the count after each active I/O completion. After eight empty checks
 it resumes normal batch waits. Set a nonzero `--batch-size` to skip these
 checks, or use `--busy-poll` to keep polling indefinitely.
 
+For HTTP/2 without `--rate` or `--request-trace`, a single receive can
+complete all `-p` streams on a connection. When this happens, the worker
+caps its automatic target at its connection count. For example, with
+`-t 1 -c 4 -p 100`, the target falls from 32 to four. A receive that
+completes fewer streams restores the usual target. Send completions alone
+leave the target unchanged.
+
 For h2c with `-t 1 -c 4 -p 32` and no `--rate`, the worker waits for one
 completion and processes all available completions together. This lets it
 refill streams sooner. With 8 connections under the same conditions, the
 target is two completions. An explicit nonzero `--batch-size` overrides
 automatic sizing.
 
-For HTTP/2 (h2c) with `-t 16 -c 32 -p 32`, the automatic batch size is 16.
-The table shows medians from three 3-second runs per setting on the
+For HTTP/2 (h2c) with `-t 16 -c 32 -p 32`, the initial automatic target is 16.
+The table below predates the adaptive cap. It shows medians from three
+3-second runs per setting on the
 [comparison machine](#comparison-with-wrk-and-h2load). shb CPU per request
 includes user and system time for the client process divided by the number
 of successful requests.
