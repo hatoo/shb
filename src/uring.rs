@@ -381,18 +381,40 @@ mod tests {
         }
     }
 
+    fn resolve(options: &str, tls: bool) -> BatchConfig {
+        use clap::Parser;
+        crate::Args::parse_from(
+            ["shb", "http://localhost/"]
+                .into_iter()
+                .chain(options.split_ascii_whitespace()),
+        )
+        .batch_config(tls)
+    }
+
+    #[test]
+    fn automatic_h2_linger_for_one_connection() {
+        let default = crate::backend::DEFAULT_BATCH_LINGER;
+        for tls in [false, true] {
+            for (options, expected) in [
+                ("--http2 -c 1 -p 7", default),
+                ("--http2 -c 1 -p 8", 50),
+                ("--http2 -c 1 -p 32 -t 1", 50),
+                ("--http2 -c 1 -p 33", default),
+                ("--http2 -c 2 -p 16", default),
+                ("--http2 -c 1 -p 16 --rate 100", default),
+                ("--http2 -c 1 -p 16 --request-trace trace.parquet", default),
+                ("--http2 -c 1 -p 16 --batch-size 4", default),
+                ("--http2 -c 1 -p 16 --batch-linger 500", 500),
+                ("--http2 -c 1 -p 16 --batch-linger 25", 25),
+                ("--http3 -c 1 -p 16", default),
+            ] {
+                assert_eq!(resolve(options, tls).linger, expected, "{options}");
+            }
+        }
+    }
+
     #[test]
     fn automatic_h2c_batches_only_cap_small_single_worker_runs() {
-        use clap::Parser;
-
-        let resolve = |options: &str, tls| {
-            let args = crate::Args::parse_from(
-                ["shb", "http://localhost/"]
-                    .into_iter()
-                    .chain(options.split_ascii_whitespace()),
-            );
-            args.batch_config(tls)
-        };
         for (connections, expected) in [(1, 16), (3, 16), (4, 1), (7, 1), (8, 2), (9, 16)] {
             let config = resolve(&format!("--http2 -t 1 -c {connections} -p 32"), false);
             assert_eq!(
