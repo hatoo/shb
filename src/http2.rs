@@ -77,6 +77,51 @@ impl<B: RunBudget> RunControl<B> {
     }
 }
 
+/// One receive can finish every stream on a connection. In that case a
+/// worker may have too few completions to reach the stream-based target
+/// before the linger expires. Keep the usual target for fragmented replies.
+struct StreamBatches {
+    regular: backend::Batch,
+    full: backend::Batch,
+    parallel: u64,
+}
+
+impl StreamBatches {
+    fn new(
+        config: backend::BatchConfig,
+        parallel: usize,
+        connections: usize,
+        batching: bool,
+    ) -> Self {
+        let regular = config.for_streams(parallel, batching);
+        let full = if config.size == 0 && connections < regular.completions {
+            if connections == 1 {
+                backend::Batch::SINGLE
+            } else {
+                backend::Batch {
+                    completions: connections,
+                    ..regular
+                }
+            }
+        } else {
+            regular
+        };
+        Self {
+            regular,
+            full,
+            parallel: parallel as u64,
+        }
+    }
+
+    fn after_receive(&self, completed: u64) -> backend::Batch {
+        if completed == self.parallel {
+            self.full
+        } else {
+            self.regular
+        }
+    }
+}
+
 // Estimate a burst of small responses (about 50 bytes each including framing).
 // Round up in 8 KiB steps so intermediate stream counts fit without doubling
 // every buffer in the ring. Larger responses can span multiple receives.
@@ -793,7 +838,8 @@ fn run_worker_with_budget<W: Worker, P: Pacer, B: RunBudget, T: Transport, D: Ta
     let mut ready = P::ENABLED.then(|| ReadySlots::new(connections));
     let mut wait_timer = P::ENABLED.then(W::Timer::default);
     let mut ring = W::new(connections)?;
-    let batch = batch_config.for_streams(parallel, ring.batching());
+    let batches = StreamBatches::new(batch_config, parallel, connections, ring.batching());
+    let mut batch = batches.regular;
     let (guard, mut sq, mut cq) = ring.split(connections, &buf_ring)?;
     let submitter = &*guard;
     if let Some(timer) = &wait_timer {
@@ -1189,6 +1235,10 @@ fn run_worker_with_budget<W: Worker, P: Pacer, B: RunBudget, T: Transport, D: Ta
                                 conn_idx,
                             );
                         }
+                        // Keep the most recent receive decision across send-only waits.
+                        if !P::ENABLED && !P::TRACE {
+                            batch = batches.after_receive(stats.completed - before);
+                        }
                         match fed {
                             Err(e) => {
                                 let e = format!("{e:#}");
@@ -1318,6 +1368,54 @@ fn run_worker_with_budget<W: Worker, P: Pacer, B: RunBudget, T: Transport, D: Ta
     }
 
     Ok(stats)
+}
+
+#[test]
+fn full_receives_only_lower_the_automatic_stream_target() {
+    use backend::{Batch, BatchConfig};
+
+    let config = BatchConfig {
+        size: 0,
+        linger: 25,
+    };
+    let batches = StreamBatches::new(config, 100, 4, true);
+    assert_eq!(
+        batches.regular,
+        Batch {
+            completions: 32,
+            linger: 25
+        }
+    );
+    assert_eq!(
+        batches.after_receive(100),
+        Batch {
+            completions: 4,
+            linger: 25
+        }
+    );
+    for completed in [0, 1, 99] {
+        assert_eq!(batches.after_receive(completed), batches.regular);
+    }
+    for (connections, parallel, expected) in [(1, 100, 1), (8, 64, 8), (16, 8, 4), (64, 400, 32)] {
+        let batches = StreamBatches::new(config, parallel, connections, true);
+        let full = batches.after_receive(parallel as u64);
+        assert_eq!(full.completions, expected);
+        assert_eq!(full.linger, if expected == 1 { 0 } else { 25 });
+    }
+}
+
+#[test]
+fn full_receives_preserve_overrides_and_unsupported_rings() {
+    use backend::{Batch, BatchConfig};
+
+    for size in [1, 2, 16, 128] {
+        let config = BatchConfig { size, linger: 25 };
+        let batches = StreamBatches::new(config, 100, 4, true);
+        assert_eq!(batches.after_receive(100), config.for_streams(100, true));
+    }
+    let batches = StreamBatches::new(BatchConfig::default(), 100, 4, false);
+    assert_eq!(batches.regular, Batch::SINGLE);
+    assert_eq!(batches.after_receive(100), Batch::SINGLE);
 }
 
 #[test]
