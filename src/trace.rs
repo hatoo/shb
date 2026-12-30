@@ -424,11 +424,20 @@ impl<P: Pacer> Pacer for Traced<P> {
     ) {
         // Use the existing start, including H1's post-handshake start. A
         // completion clock is shared by the trace and aggregate statistics.
-        if let Some(record) = self.active[conn].get_mut(&stream) {
-            record.start = actual.saturating_duration_since(self.epoch).as_nanos() as u64;
-        }
+        let start = actual.saturating_duration_since(self.epoch).as_nanos() as u64;
         let end = Instant::now();
-        self.end(conn, stream, Outcome::Success, status, end);
+        // Take the record once instead of looking it up to overwrite the
+        // start and then hashing the stream again to remove it.
+        if let Some(mut record) = self.active[conn].remove(&stream) {
+            record.start = start;
+            record.observed = self.ns(end);
+            record.end = record.observed;
+            if status != 0 {
+                record.status = status;
+            }
+            record.outcome = Outcome::Success;
+            self.data.push(record);
+        }
         self.inner
             .record_at(stats, status, actual, conn, stream, end);
     }
@@ -560,6 +569,39 @@ mod tests {
         assert_eq!(rows[1].outcome, Outcome::Timeout);
         assert_ne!(rows[1].end, MISSING);
         assert_eq!(stats.completed, 1);
+    }
+
+    #[test]
+    fn success_replaces_start_and_uses_one_completion_for_trace_and_stats() {
+        let slot = Arc::new(Mutex::new(None));
+        let epoch = Instant::now();
+        let mut stats = Stats::default();
+        {
+            let mut pace = Traced::new(rate::Unlimited, epoch, slot.clone(), 1);
+            pace.claim(0, 7);
+            pace.claim(0, 9);
+            let first = Instant::now();
+            pace.trace_start(0, 7, first, 3);
+            pace.trace_status(0, 7, 204);
+            pace.trace_start(0, 9, first, 3);
+            let actual = Instant::now();
+            pace.record(&mut stats, 200, actual, 0, 9);
+            pace.record(&mut stats, 0, actual, 0, 7);
+            pace.finish(&mut stats);
+        }
+        let data = slot.lock().unwrap().take().unwrap();
+        let rows = &data.chunks[0];
+        assert_eq!(rows.len(), 2);
+        assert_eq!((rows[0].stream, rows[1].stream), (9, 7));
+        assert_eq!((rows[0].status, rows[1].status), (200, 204));
+        assert_eq!(rows[0].start, rows[1].start);
+        for (row, sample) in rows.iter().zip(stats.latencies_ns.iter()) {
+            assert_eq!(row.end, row.observed);
+            assert_eq!(row.outcome, Outcome::Success);
+            // Conversion from absolute ticks to ns can round independently.
+            assert!((row.end - row.start).abs_diff(*sample) <= 2);
+        }
+        assert_eq!(stats.completed, 2);
     }
 
     #[test]
