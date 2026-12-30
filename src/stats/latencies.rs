@@ -163,7 +163,28 @@ impl LatencySamples {
     pub fn make_contiguous(&mut self) -> &mut Vec<u64> {
         if self.extra != 0 {
             let mut expanded = Vec::with_capacity(self.len());
-            expanded.extend(self.iter().copied());
+            // Repeats are sparse indices into the stored samples. Copy the
+            // singleton spans in bulk and fill only the repeated values.
+            let mut repeats = self.repeats.iter().peekable();
+            let mut offset = 0;
+            for chunk in self.sealed.iter().chain(std::iter::once(&self.current)) {
+                let end = offset + chunk.len();
+                let mut from = 0;
+                while let Some(&&(index, extra)) = repeats.peek() {
+                    if index >= end {
+                        break;
+                    }
+                    let at = index - offset;
+                    expanded.extend_from_slice(&chunk[from..at]);
+                    expanded.resize(expanded.len() + extra + 1, chunk[at]);
+                    from = at + 1;
+                    repeats.next();
+                }
+                expanded.extend_from_slice(&chunk[from..]);
+                offset = end;
+            }
+            debug_assert!(repeats.next().is_none());
+            debug_assert_eq!(expanded.len(), self.len());
             *self = expanded.into();
         }
         debug_assert!(self.capacity() >= self.len());
@@ -440,6 +461,50 @@ mod tests {
             [u64::MAX as f64 / 1e9; 9]
         );
         assert_eq!(samples.stored_len(), 1);
+    }
+
+    #[test]
+    fn bulk_expansion_preserves_order_at_chunk_and_worker_boundaries() {
+        for spacing in [1, 7, 97, CHUNK_SAMPLES] {
+            let mut samples = LatencySamples::default();
+            let mut expected = Vec::new();
+            for (worker, first_chunk, size) in [
+                (0, 3, 2 * CHUNK_SAMPLES + 7),
+                (1, 1, CHUNK_SAMPLES + 3),
+                (2, CHUNK_SAMPLES, 0),
+                (3, CHUNK_SAMPLES, CHUNK_SAMPLES + 1),
+            ] {
+                let mut part = LatencySamples::default();
+                part.reserve_first_chunk(first_chunk);
+                for i in 0..size {
+                    // Runs at the first/last positions, on chunk boundaries
+                    // and consecutive indices, interspersed with singletons.
+                    let count = if i == 0
+                        || i + 1 == size
+                        || i == first_chunk - 1
+                        || i == first_chunk
+                        || i % spacing == 0
+                    {
+                        4 + i % 11
+                    } else {
+                        1
+                    };
+                    let value = u64::MAX - (i + worker) as u64;
+                    part.push_repeated(value, count);
+                    expected.extend(std::iter::repeat_n(value, count));
+                }
+                samples.append(part);
+            }
+            assert_eq!(samples.make_contiguous(), &expected);
+            let pointer = samples.current.as_ptr();
+            assert_eq!(samples.make_contiguous().as_ptr(), pointer);
+            assert!(samples.repeats.is_empty());
+            assert_eq!(samples.extra, 0);
+            assert!(samples.sealed.is_empty());
+            samples.push_repeated(73, 5);
+            expected.extend([73; 5]);
+            assert_eq!(samples.make_contiguous(), &expected);
+        }
     }
 
     #[test]
