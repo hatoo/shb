@@ -8,7 +8,7 @@ use anyhow::{Result, bail};
 
 /// Decode a three-digit status value
 ///
-/// Only the ten digit symbols can appear here, and all of them are 5 to 7 bits
+/// Only the ten digit symbols can appear here, and all of them are 5 to 6 bits
 /// long, so the Huffman case needs a handful of codes rather than the whole
 /// 256-entry table (RFC 7541 Appendix B).
 pub fn status_value(s: &[u8], huffman: bool) -> Result<u16> {
@@ -18,41 +18,29 @@ pub fn status_value(s: &[u8], huffman: bool) -> Result<u16> {
         }
         return Ok((s[0] - b'0') as u16 * 100 + (s[1] - b'0') as u16 * 10 + (s[2] - b'0') as u16);
     }
-    // Three digit codes occupy 15..=18 bits. Bound the input before shifting
-    // into the accumulator, including on malformed peer input.
-    if !(2..=3).contains(&s.len()) {
-        bail!("malformed Huffman :status length");
+    // Decode the bounded value from a single accumulator: three digit codes
+    // occupy 15..=18 bits, followed by at most seven EOS-prefix padding bits.
+    let (mut bits, mut nbits) = match s {
+        [a, b] => ((u32::from(*a) << 8) | u32::from(*b), 16),
+        [a, b, c] => (
+            (u32::from(*a) << 16) | (u32::from(*b) << 8) | u32::from(*c),
+            24,
+        ),
+        _ => bail!("malformed Huffman :status length"),
+    };
+    let mut status = 0;
+    for _ in 0..3 {
+        let Some((digit, used)) = huffman_digit(bits, nbits) else {
+            bail!("malformed :status");
+        };
+        status = status * 10 + u16::from(digit - b'0');
+        nbits -= used;
+        bits &= (1u32 << nbits) - 1;
     }
-    let mut bits: u32 = 0;
-    let mut nbits: u32 = 0;
-    let mut digits = [0u8; 3];
-    let mut n = 0;
-    for &byte in s {
-        bits = (bits << 8) | byte as u32;
-        nbits += 8;
-        // Decode while the accumulated bits are enough to identify a symbol.
-        // Stopping early is normal: the tail is the all-ones padding, which
-        // matches no digit.
-        while n < 3 {
-            let Some((digit, used)) = huffman_digit(bits, nbits) else {
-                break;
-            };
-            digits[n] = digit;
-            n += 1;
-            nbits -= used;
-            bits &= (1u32 << nbits) - 1;
-        }
-    }
-    // RFC 7541 Section 5.2: padding is at most seven bits and must be the
-    // prefix of EOS (all ones). Extra symbols are not padding.
-    if n != 3 || nbits > 7 || bits != (1u32 << nbits) - 1 {
+    if nbits > 7 || bits != (1u32 << nbits) - 1 {
         bail!("malformed :status");
     }
-    Ok(
-        (digits[0] - b'0') as u16 * 100
-            + (digits[1] - b'0') as u16 * 10
-            + (digits[2] - b'0') as u16,
-    )
+    Ok(status)
 }
 
 /// Match the next Huffman code against the ten digit symbols
@@ -101,6 +89,70 @@ mod tests {
             &[0x10, 0x01, 0xff, 0xff, 0xff, 0xff],
         ] {
             assert!(status_value(bytes, true).is_err(), "{bytes:?}");
+        }
+    }
+
+    #[test]
+    fn every_three_digit_huffman_status_has_one_valid_encoding() {
+        // RFC 7541 Appendix B's ten digit codewords, independently packed
+        // from left to right. Only EOS-prefix padding is allowed.
+        let codes: [(u32, u32); 10] = [
+            (0x0, 5),
+            (0x1, 5),
+            (0x2, 5),
+            (0x19, 6),
+            (0x1a, 6),
+            (0x1b, 6),
+            (0x1c, 6),
+            (0x1d, 6),
+            (0x1e, 6),
+            (0x1f, 6),
+        ];
+        let mut valid_two = std::collections::HashMap::new();
+        let mut valid_three = std::collections::HashMap::new();
+        for status in 0..1000u16 {
+            let mut bits = 0u32;
+            let mut len = 0;
+            for digit in [status / 100, status / 10 % 10, status % 10] {
+                let (code, width) = codes[usize::from(digit)];
+                bits = (bits << width) | code;
+                len += width;
+            }
+            let padding = (8 - len % 8) % 8;
+            bits = (bits << padding) | ((1 << padding) - 1);
+            let bytes = bits.to_be_bytes();
+            let encoded = &bytes[4 - ((len + padding) / 8) as usize..];
+            assert_eq!(status_value(encoded, true).unwrap(), status);
+            if encoded.len() == 2 {
+                assert!(valid_two.insert(bits, status).is_none());
+            } else {
+                assert!(valid_three.insert(bits, status).is_none());
+            }
+            if padding != 0 {
+                let mut malformed = encoded.to_vec();
+                *malformed.last_mut().unwrap() &= 0xfe;
+                assert!(status_value(&malformed, true).is_err());
+            }
+            let mut extra = encoded.to_vec();
+            extra.push(0xff);
+            assert!(status_value(&extra, true).is_err());
+        }
+        for bits in 0..=u16::MAX {
+            assert_eq!(
+                status_value(&bits.to_be_bytes(), true).ok(),
+                valid_two.get(&u32::from(bits)).copied(),
+            );
+        }
+        // Exercise malformed longer prefixes without a 16-million-case
+        // debug test. All valid longer encodings were already covered.
+        let mut state = 0x9e3779b9u32;
+        for _ in 0..65_536 {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let bits = state & 0x00ff_ffff;
+            assert_eq!(
+                status_value(&bits.to_be_bytes()[1..], true).ok(),
+                valid_three.get(&bits).copied(),
+            );
         }
     }
 
