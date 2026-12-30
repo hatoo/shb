@@ -136,6 +136,9 @@ impl LatencySamples {
             sum += ns as u128 * count as u128;
             groups.push((ns, count));
         }
+        if prefer_weighted_selection(&groups) {
+            return Some(weighted_selection_summary(&mut groups, self.len(), sum));
+        }
         groups.sort_unstable_by_key(|&(ns, _)| ns);
         let mut i = 0;
         let mut end = groups[0].1;
@@ -175,6 +178,94 @@ impl LatencySamples {
         }
         &mut self.current
     }
+}
+
+// Choose between two exact algorithms. Sorting wins for small slices, ordered
+// runs and low-cardinality values; a bounded sample detects those cases without
+// scanning the full array. Sampling is solely a performance heuristic and
+// never changes the rank or weight arithmetic.
+#[inline(never)]
+fn prefer_weighted_selection(groups: &[(u64, usize)]) -> bool {
+    const PROBE: usize = 64;
+    if groups.len() < PROBE * PROBE {
+        return false;
+    }
+    let stride = groups.len() / PROBE + 1;
+    let mut keys: [u64; PROBE] = std::array::from_fn(|i| groups[i * stride].0);
+    if keys.is_sorted() || keys.is_sorted_by(|a, b| a >= b) {
+        return false;
+    }
+    keys.sort_unstable();
+    keys.windows(2).filter(|w| w[0] != w[1]).count() >= 47
+}
+
+#[inline(never)]
+fn weighted_selection_summary(
+    groups: &mut [(u64, usize)],
+    len: usize,
+    sum: u128,
+) -> super::LatencySummary {
+    let ranks = super::percentile_ranks(len);
+    let (min, max) = groups.iter().fold((u64::MAX, 0), |(min, max), &(ns, _)| {
+        (min.min(ns), max.max(ns))
+    });
+    let mut values = [0; 9];
+    select_weighted_ranks(groups, &ranks, 0, &mut values);
+    super::LatencySummary {
+        min: min as f64 / 1e9,
+        mean: sum as f64 / len as f64 / 1e9,
+        max: max as f64 / 1e9,
+        percentiles: values.map(|ns| ns as f64 / 1e9),
+    }
+}
+
+// Resolve expanded-sample ranks in a sorted slice of weighted observations.
+fn sorted_weighted_ranks<'a>(
+    mut groups: impl Iterator<Item = &'a (u64, usize)>,
+    ranks: &[usize],
+    offset: usize,
+    values: &mut [u64],
+) {
+    let (mut ns, count) = *groups.next().unwrap();
+    let mut end = offset + count;
+    for (&rank, value) in ranks.iter().zip(values) {
+        while rank >= end {
+            let (next_ns, count) = *groups.next().unwrap();
+            ns = next_ns;
+            end += count;
+        }
+        *value = ns;
+    }
+}
+
+// Split by the median observation, not the median expanded sample. The
+// weights of lower observations determine which requested expanded ranks
+// fall in each child. A pivot can satisfy several ranks (including equal
+// ranks). Balancing by stored observations bounds recursion irrespective
+// of their weights; sorting the short leaves avoids repeated tiny scans.
+fn select_weighted_ranks(
+    groups: &mut [(u64, usize)],
+    ranks: &[usize],
+    offset: usize,
+    values: &mut [u64],
+) {
+    if ranks.is_empty() {
+        return;
+    }
+    if groups.len() <= 1024 {
+        groups.sort_unstable_by_key(|&(ns, _)| ns);
+        sorted_weighted_ranks(groups.iter(), ranks, offset, values);
+        return;
+    }
+    let middle = groups.len() / 2;
+    let (lower, pivot, upper) = groups.select_nth_unstable_by_key(middle, |&(ns, _)| ns);
+    let first = offset + lower.iter().map(|&(_, count)| count).sum::<usize>();
+    let end = first + pivot.1;
+    let lo = ranks.partition_point(|&rank| rank < first);
+    let hi = ranks.partition_point(|&rank| rank < end);
+    values[lo..hi].fill(pivot.0);
+    select_weighted_ranks(lower, &ranks[..lo], offset, &mut values[..lo]);
+    select_weighted_ranks(upper, &ranks[hi..], end, &mut values[hi..]);
 }
 
 impl From<Vec<u64>> for LatencySamples {
@@ -234,6 +325,107 @@ mod tests {
             if large_run > 4 {
                 assert!(combined.stored_len() < combined.len() / 2);
             }
+        }
+    }
+
+    #[test]
+    fn weighted_selection_matches_full_sort_with_wide_values_and_skewed_weights() {
+        // Compare expanded ranks directly without materializing prohibitively
+        // large weights. An equal-key pivot may cover any subset of its value.
+        for distinct in [3, 32, 8193] {
+            let mut rng = 0x8173_a3df_3e29_68bdu64;
+            let mut groups: Vec<_> = (0..8193)
+                .map(|i| {
+                    rng ^= rng << 13;
+                    rng ^= rng >> 7;
+                    rng ^= rng << 17;
+                    let ns = u64::MAX - rng % distinct;
+                    let count = if i % 23 == 0 {
+                        usize::MAX / 8193 / 4
+                    } else {
+                        1 + (rng as usize % 19)
+                    };
+                    (ns, count)
+                })
+                .collect();
+            let total = groups.iter().map(|&(_, count)| count).sum::<usize>();
+            let mut ranks = super::super::percentile_ranks(total).to_vec();
+            ranks.extend([0, 0, total / 2, total - 1, total - 1]);
+            ranks.sort_unstable();
+            let mut sorted = groups.clone();
+            sorted.sort_unstable_by_key(|&(ns, _)| ns);
+            let expected: Vec<_> = ranks
+                .iter()
+                .map(|&rank| {
+                    let mut cumulative = 0;
+                    for &(ns, count) in &sorted {
+                        cumulative += count;
+                        if rank < cumulative {
+                            return ns;
+                        }
+                    }
+                    unreachable!()
+                })
+                .collect();
+            let mut actual = vec![0; ranks.len()];
+            select_weighted_ranks(&mut groups, &ranks, 0, &mut actual);
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[test]
+    fn large_compressed_worker_report_matches_expanded_sort_without_mutating_samples() {
+        let mut rng = 0x71b5_f551_28a2_c88du64;
+        let mut combined = LatencySamples::default();
+        let mut expanded = Vec::new();
+        for _ in 0..3 {
+            let mut part = LatencySamples::default();
+            for i in 0..8193 {
+                rng ^= rng << 13;
+                rng ^= rng >> 7;
+                rng ^= rng << 17;
+                let ns = if i % 31 == 0 { u64::MAX } else { rng };
+                let count = if i % 7 == 0 { 1 } else { 4 + rng as usize % 17 };
+                part.push_repeated(ns, count);
+                expanded.extend(std::iter::repeat_n(ns, count));
+            }
+            combined.append(part);
+        }
+        let groups: Vec<_> = combined.groups().map(|(&ns, count)| (ns, count)).collect();
+        assert!(prefer_weighted_selection(&groups));
+        assert!(combined.extra > combined.stored_len());
+        let mut sorted = expanded.clone();
+        sorted.sort_unstable();
+        let len = sorted.len();
+        let expected_mean =
+            sorted.iter().map(|&ns| u128::from(ns)).sum::<u128>() as f64 / len as f64 / 1e9;
+        let expected_ranks = super::super::percentile_ranks(len);
+        for _ in 0..2 {
+            let actual = combined.summary().unwrap();
+            assert_eq!(actual.min.to_bits(), (sorted[0] as f64 / 1e9).to_bits());
+            assert_eq!(
+                actual.max.to_bits(),
+                (sorted[len - 1] as f64 / 1e9).to_bits()
+            );
+            assert_eq!(actual.mean.to_bits(), expected_mean.to_bits());
+            assert_eq!(
+                actual.percentiles.map(f64::to_bits),
+                expected_ranks.map(|rank| (sorted[rank] as f64 / 1e9).to_bits())
+            );
+            assert_eq!(combined, expanded);
+        }
+        assert_eq!(combined.stored_len(), groups.len());
+    }
+
+    #[test]
+    fn weighted_strategy_keeps_sort_for_ordered_and_low_cardinality_inputs() {
+        for size in [4095, 4096, 8193] {
+            let sorted: Vec<_> = (0..size).map(|i| (i as u64, 4)).collect();
+            assert!(!prefer_weighted_selection(&sorted));
+            let reversed: Vec<_> = sorted.iter().rev().copied().collect();
+            assert!(!prefer_weighted_selection(&reversed));
+            let duplicates: Vec<_> = (0..size).map(|i| ((i * 17 % 32) as u64, 4)).collect();
+            assert!(!prefer_weighted_selection(&duplicates));
         }
     }
 
