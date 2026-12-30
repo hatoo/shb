@@ -565,25 +565,47 @@ fn connection_tokens(mut value: &[u8]) -> (bool, bool) {
     (close, keep_alive)
 }
 
-/// Case-insensitive equality over ASCII
-///
-/// `a | 0x20` rather than [`u8::eq_ignore_ascii_case`], which the three of
-/// these could otherwise be written with. It only folds case for the letters,
-/// and the names compared against here are all lower-case ASCII, so the two
-/// agree on everything this is asked. The standard one costs a range check a
-/// byte and these run over most of a header line: measured at 1,526
-/// instructions a request against 1,387.
-fn ci_eq(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x | 0x20 == *y)
+/// Case-insensitive equality for the fixed lower-case framing tokens.
+#[inline]
+fn ci_eq<const N: usize>(a: &[u8], b: &[u8; N]) -> bool {
+    a.len() == N && ci_prefix(a, b)
 }
 
-/// Case-insensitive prefix test over ASCII
-fn ci_prefix(line: &[u8], name: &[u8]) -> bool {
-    line.len() >= name.len()
-        && line[..name.len()]
+/// Compare the fixed-length prefix a word at a time. The overlapping final
+/// word stays inside the validated prefix, avoiding a byte-wise tail loop.
+/// Preserve the existing ASCII bit-folding semantics for every input byte;
+/// the known names/tokens are already lower case, with `-` and `:`.
+#[inline]
+fn ci_prefix<const N: usize>(line: &[u8], name: &[u8; N]) -> bool {
+    let Some(prefix) = line.first_chunk::<N>() else {
+        return false;
+    };
+    if N >= 8 {
+        const FOLD: u64 = u64::from_ne_bytes([0x20; 8]);
+        let mut difference = 0;
+        for (a, b) in prefix
+            .as_chunks::<8>()
+            .0
             .iter()
-            .zip(name)
-            .all(|(a, b)| a | 0x20 == *b)
+            .zip(name.as_chunks::<8>().0)
+        {
+            difference |= (u64::from_ne_bytes(*a) | FOLD) ^ u64::from_ne_bytes(*b);
+        }
+        if !N.is_multiple_of(8) {
+            difference |= (u64::from_ne_bytes(*prefix.last_chunk::<8>().unwrap()) | FOLD)
+                ^ u64::from_ne_bytes(*name.last_chunk::<8>().unwrap());
+        }
+        return difference == 0;
+    }
+    if N >= 4 {
+        const FOLD: u32 = u32::from_ne_bytes([0x20; 4]);
+        let first = (u32::from_ne_bytes(*prefix.first_chunk::<4>().unwrap()) | FOLD)
+            ^ u32::from_ne_bytes(*name.first_chunk::<4>().unwrap());
+        let last = (u32::from_ne_bytes(*prefix.last_chunk::<4>().unwrap()) | FOLD)
+            ^ u32::from_ne_bytes(*name.last_chunk::<4>().unwrap());
+        return first | last == 0;
+    }
+    prefix.iter().zip(name).all(|(a, b)| a | 0x20 == *b)
 }
 
 /// Find the last nonempty coding, honoring quoted commas in parameters.
@@ -629,6 +651,36 @@ mod tests {
 
     fn resp(s: &str) -> Vec<u8> {
         s.replace('\n', "\r\n").into_bytes()
+    }
+
+    #[test]
+    fn fixed_prefix_matches_old_byte_folding_for_every_byte_and_length() {
+        fn check<const N: usize>(name: &[u8; N]) {
+            for offset in 0..16 {
+                let mut storage = vec![b'x'; offset + N + 2];
+                let bytes = &mut storage[offset..];
+                bytes[..N].copy_from_slice(name);
+                for index in 0..N {
+                    for byte in 0..=u8::MAX {
+                        bytes[index] = byte;
+                        for len in 0..=bytes.len() {
+                            let input = &bytes[..len];
+                            let expected = input.len() >= N
+                                && input[..N].iter().zip(name).all(|(a, b)| a | 0x20 == *b);
+                            assert_eq!(ci_prefix(input, name), expected, "{input:?} {name:?}");
+                            assert_eq!(ci_eq(input, name), expected && len == N);
+                        }
+                    }
+                    bytes[index] = name[index];
+                }
+            }
+        }
+        check(b"content-length:");
+        check(b"connection:");
+        check(b"transfer-encoding:");
+        check(b"close");
+        check(b"keep-alive");
+        check(b"chunked");
     }
 
     #[test]
