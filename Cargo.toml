@@ -107,3 +107,7 @@ path = "benchmarks/h2-goaway-peer.rs"
 [[example]]
 name = "h3-header-peer"
 path = "benchmarks/h3-header-peer.rs"
+
+[[example]]
+name = "status-huffman"
+path = "benchmarks/status-huffman.rs"
