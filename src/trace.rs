@@ -144,8 +144,17 @@ impl Output {
         let mut properties = WriterProperties::builder()
             .set_compression(Compression::SNAPPY)
             .set_key_value_metadata(Some(metadata));
-        // The timestamp and request ID columns usually have high cardinality.
-        // Delta coding avoids building dictionaries of almost unique values.
+        // Delta coding avoids building dictionaries of almost unique request
+        // IDs and timestamps. In multiplexed protocols the stream IDs also
+        // advance or recur in nearby cohorts; use delta for those IDs and
+        // their worker/generation fields. Keep the H1 constant-stream columns
+        // on the existing dictionary path, as well as connection slots,
+        // status and outcome for all protocols.
+        let multiplexed = if args.http2 || args.http3 {
+            &["worker_id", "connection_generation", "stream_id"][..]
+        } else {
+            &[]
+        };
         for name in [
             "request_id",
             "scheduled_ns",
@@ -156,7 +165,10 @@ impl Output {
             "latency_ns",
             "scheduled_latency_ns",
             "queue_ns",
-        ] {
+        ]
+        .into_iter()
+        .chain(multiplexed.iter().copied())
+        {
             let path = ColumnPath::from(name);
             properties = properties
                 .set_column_dictionary_enabled(path.clone(), false)
@@ -772,6 +784,19 @@ mod tests {
                 _ => (MISSING, MISSING),
             };
             let scheduled = if i % 3 == 0 { MISSING } else { 8 };
+            let stream = match i % 4 {
+                0 => 0,
+                1 => (1 << 62) - 4,
+                2 => MISSING,
+                _ => i * 4,
+            };
+            let generation = match i % 5 {
+                0 => 0,
+                1 => 1 << 63,
+                2 => u64::MAX - 1,
+                3 => MISSING,
+                _ => i,
+            };
             let status = if end == MISSING { 0 } else { 200 };
             let outcome = if end == MISSING {
                 Outcome::Queued
@@ -783,8 +808,8 @@ mod tests {
             data.push(Record {
                 id,
                 connection: 1,
-                stream: i * 4,
-                generation: 2,
+                stream,
+                generation,
                 scheduled,
                 admitted: start,
                 start,
@@ -811,8 +836,8 @@ mod tests {
                 Field::ULong(0),
                 Field::ULong(id),
                 Field::ULong(1),
-                Field::ULong(2),
-                Field::ULong(i * 4),
+                optional(generation),
+                optional(stream),
                 optional(scheduled),
                 optional(start),
                 optional(start),
@@ -830,14 +855,14 @@ mod tests {
             ]);
         }
         *output.slots[0].lock().unwrap() = Some(data);
-        let args = Args::parse_from(["shb", "http://127.0.0.1/"]);
+        let args = Args::parse_from(["shb", "--http2", "http://127.0.0.1/"]);
         output
             .write(&args, UNIX_EPOCH, Duration::ZERO, true)
             .unwrap();
         let reader = SerializedFileReader::new(File::open(&path).unwrap()).unwrap();
         assert_eq!(reader.num_row_groups(), 2);
         for group in reader.metadata().row_groups() {
-            for index in [1, 5, 6, 7, 8, 9, 10, 11, 12] {
+            for index in [0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] {
                 assert!(
                     group
                         .column(index)
