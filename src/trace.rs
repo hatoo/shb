@@ -8,12 +8,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
-use parquet::basic::Compression;
+use parquet::basic::{Compression, Encoding};
 use parquet::data_type::{ByteArray, ByteArrayType, Int64Type};
 use parquet::file::metadata::KeyValue;
 use parquet::file::properties::WriterProperties;
 use parquet::file::writer::SerializedFileWriter;
 use parquet::schema::parser::parse_message_type;
+use parquet::schema::types::ColumnPath;
 
 use crate::{Args, budget::Budget, clock::Instant, rate, rate::Pacer, stats::Stats};
 
@@ -140,12 +141,28 @@ impl Output {
             ),
         ];
         let schema = Arc::new(parse_message_type(SCHEMA)?);
-        let properties = Arc::new(
-            WriterProperties::builder()
-                .set_compression(Compression::SNAPPY)
-                .set_key_value_metadata(Some(metadata))
-                .build(),
-        );
+        let mut properties = WriterProperties::builder()
+            .set_compression(Compression::SNAPPY)
+            .set_key_value_metadata(Some(metadata));
+        // The timestamp and request ID columns usually have high cardinality.
+        // Delta coding avoids building dictionaries of almost unique values.
+        for name in [
+            "request_id",
+            "scheduled_ns",
+            "admitted_ns",
+            "start_ns",
+            "end_ns",
+            "observed_ns",
+            "latency_ns",
+            "scheduled_latency_ns",
+            "queue_ns",
+        ] {
+            let path = ColumnPath::from(name);
+            properties = properties
+                .set_column_dictionary_enabled(path.clone(), false)
+                .set_column_encoding(path, Encoding::DELTA_BINARY_PACKED);
+        }
+        let properties = Arc::new(properties.build());
         let mut writer = SerializedFileWriter::new(self.file, schema, properties)?;
         for (worker, slot) in self.slots.into_iter().enumerate() {
             let data = slot.lock().unwrap_or_else(|p| p.into_inner()).take();
@@ -602,6 +619,121 @@ mod tests {
             assert!((row.end - row.start).abs_diff(*sample) <= 2);
         }
         assert_eq!(stats.completed, 2);
+    }
+
+    #[test]
+    fn delta_encoded_trace_preserves_unsigned_values_nulls_and_row_order() {
+        use parquet::file::reader::{FileReader, SerializedFileReader};
+        use parquet::record::Field;
+
+        let path =
+            std::env::temp_dir().join(format!("shb-trace-delta-{}.parquet", std::process::id()));
+        let output = Output::new(&path, 1).unwrap();
+        let mut data = Data::default();
+        let mut expected = Vec::new();
+        for i in 0..(CHUNK + 13) as u64 {
+            // Deliberately nonmonotonic values crossing the signed boundary,
+            // including the largest non-null value and gaps in optional clocks.
+            let (start, end) = match i % 4 {
+                0 => (1, u64::MAX - 1),
+                1 => (1 << 63, (1 << 63) + 7),
+                2 => (12, 10),
+                _ => (MISSING, MISSING),
+            };
+            let scheduled = if i % 3 == 0 { MISSING } else { 8 };
+            let status = if end == MISSING { 0 } else { 200 };
+            let outcome = if end == MISSING {
+                Outcome::Queued
+            } else {
+                Outcome::Success
+            };
+            let id = (CHUNK + 13) as u64 - i;
+            let observed = if end == MISSING { 13 } else { end };
+            data.push(Record {
+                id,
+                connection: 1,
+                stream: i * 4,
+                generation: 2,
+                scheduled,
+                admitted: start,
+                start,
+                end,
+                observed,
+                status,
+                outcome,
+            });
+            let optional = |n| {
+                if n == MISSING {
+                    Field::Null
+                } else {
+                    Field::ULong(n)
+                }
+            };
+            let elapsed = |a, b| {
+                if a == MISSING || b == MISSING {
+                    Field::Null
+                } else {
+                    Field::ULong(u64::saturating_sub(a, b))
+                }
+            };
+            expected.push(vec![
+                Field::ULong(0),
+                Field::ULong(id),
+                Field::ULong(1),
+                Field::ULong(2),
+                Field::ULong(i * 4),
+                optional(scheduled),
+                optional(start),
+                optional(start),
+                optional(end),
+                Field::ULong(observed),
+                elapsed(end, start),
+                elapsed(end, scheduled),
+                elapsed(start, scheduled),
+                if status == 0 {
+                    Field::Null
+                } else {
+                    Field::ULong(200)
+                },
+                Field::Str(outcome.name().to_owned()),
+            ]);
+        }
+        *output.slots[0].lock().unwrap() = Some(data);
+        let args = Args::parse_from(["shb", "http://127.0.0.1/"]);
+        output
+            .write(&args, UNIX_EPOCH, Duration::ZERO, true)
+            .unwrap();
+        let reader = SerializedFileReader::new(File::open(&path).unwrap()).unwrap();
+        assert_eq!(reader.num_row_groups(), 2);
+        for group in reader.metadata().row_groups() {
+            for index in [1, 5, 6, 7, 8, 9, 10, 11, 12] {
+                assert!(
+                    group
+                        .column(index)
+                        .encodings()
+                        .any(|e| e == Encoding::DELTA_BINARY_PACKED)
+                );
+                assert!(
+                    !group
+                        .column(index)
+                        .encodings()
+                        .any(|e| e == Encoding::RLE_DICTIONARY)
+                );
+            }
+        }
+        let actual: Vec<Vec<Field>> = reader
+            .get_row_iter(None)
+            .unwrap()
+            .map(|row| {
+                row.unwrap()
+                    .get_column_iter()
+                    .map(|(_, field)| field.clone())
+                    .collect()
+            })
+            .collect();
+        assert_eq!(actual, expected);
+        drop(reader);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
