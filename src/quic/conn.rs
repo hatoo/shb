@@ -84,8 +84,7 @@ use super::crypto::initial_keys;
 use super::frame::{self, AckRanges, Frame};
 use super::header::{self, Incoming, LongHeader};
 use super::packet::{
-    ConnectionId, Space, decode_packet_number, encode_packet_number, protect_header,
-    unprotect_header,
+    ConnectionId, Space, decode_packet_number, packet_number_len, protect_header, unprotect_header,
 };
 use super::received::ReceivedPackets;
 use super::recovery::{Congestion, Rtt, SentFrame, SentPacket, SentPackets, pto_deadline};
@@ -1090,8 +1089,7 @@ impl Connection {
         }
 
         let pn = self.spaces[space as usize].next_packet_number;
-        let (truncated_pn, pn_len) =
-            encode_packet_number(pn, self.spaces[space as usize].sent.largest_acked);
+        let pn_len = packet_number_len(pn, self.spaces[space as usize].sent.largest_acked);
 
         let header_start = out.len();
         let long = match space {
@@ -1113,7 +1111,7 @@ impl Connection {
         }
         let length_field = long.as_ref().map(|_| out.len() - 4);
         let pn_offset = out.len();
-        out.extend_from_slice(&truncated_pn.to_be_bytes()[8 - pn_len..]);
+        header::put_packet_number(out, pn, pn_len);
 
         let payload_start = out.len();
         // A padded datagram has to come out exactly the requested size, so the
