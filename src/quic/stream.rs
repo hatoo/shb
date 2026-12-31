@@ -568,8 +568,9 @@ struct Reassembly {
     /// Only ever appended to and taken whole, so a Vec beats a VecDeque: both
     /// halves of the operation become a memcpy.
     ready: Vec<u8>,
-    /// Data that arrived early, sorted by offset
-    pending: Vec<(u64, Vec<u8>)>,
+    /// Data that arrived early, sorted by offset. Pop the contiguous prefix
+    /// without shifting every later fragment; only sort an out-of-order append.
+    pending: std::collections::VecDeque<(u64, Vec<u8>)>,
 }
 
 impl Default for RecvStream {
@@ -590,7 +591,7 @@ impl RecvStream {
             buffers: (ready.capacity() != 0).then(|| {
                 Box::new(Reassembly {
                     ready,
-                    pending: Vec::new(),
+                    pending: std::collections::VecDeque::new(),
                 })
             }),
             read_offset: 0,
@@ -606,7 +607,7 @@ impl RecvStream {
         if let Some(buffers) = &mut self.buffers {
             buffers.ready.clear();
             buffers.ready.shrink_to(POOLED_CAPACITY);
-            buffers.pending = Vec::new();
+            buffers.pending = std::collections::VecDeque::new();
         }
         self.read_offset = 0;
         self.size_known = false;
@@ -760,6 +761,7 @@ impl RecvStream {
 }
 
 impl Reassembly {
+    #[inline(never)]
     fn insert(&mut self, read_offset: u64, offset: u64, data: &[u8]) {
         if offset <= read_offset + self.ready.len() as u64 {
             // In order, or overlapping what we already have: the common case,
@@ -770,19 +772,24 @@ impl Reassembly {
             }
             self.drain_pending(read_offset);
         } else {
-            self.pending.push((offset, data.to_vec()));
-            self.pending.sort_unstable_by_key(|(o, _)| *o);
+            let sorted = self.pending.back().is_none_or(|(last, _)| *last <= offset);
+            self.pending.push_back((offset, data.to_vec()));
+            if !sorted {
+                self.pending
+                    .make_contiguous()
+                    .sort_unstable_by_key(|(o, _)| *o);
+            }
         }
     }
 
     /// Move anything that has become contiguous out of `pending`
     fn drain_pending(&mut self, read_offset: u64) {
-        while let Some((offset, _)) = self.pending.first() {
+        while let Some((offset, _)) = self.pending.front() {
             let head = read_offset + self.ready.len() as u64;
             if *offset > head {
                 break;
             }
-            let (offset, data) = self.pending.remove(0);
+            let (offset, data) = self.pending.pop_front().unwrap();
             let skip = (head - offset) as usize;
             if skip < data.len() {
                 self.ready.extend_from_slice(&data[skip..]);
@@ -872,6 +879,74 @@ mod tests {
         assert_eq!(r.push(6, b"world", true).unwrap(), 5);
         assert_eq!(read_all(&mut r), b"hello world");
         assert!(r.is_finished());
+    }
+
+    #[test]
+    fn pending_queue_preserves_vec_reassembly_across_drains_and_insertions() {
+        fn reference(
+            ready: &mut Vec<u8>,
+            pending: &mut Vec<(u64, Vec<u8>)>,
+            read_offset: u64,
+            offset: u64,
+            data: &[u8],
+        ) {
+            if offset <= read_offset + ready.len() as u64 {
+                let skip = (read_offset + ready.len() as u64 - offset) as usize;
+                if skip < data.len() {
+                    ready.extend_from_slice(&data[skip..]);
+                }
+                while let Some((offset, _)) = pending.first() {
+                    let head = read_offset + ready.len() as u64;
+                    if *offset > head {
+                        break;
+                    }
+                    let (offset, data) = pending.remove(0);
+                    let skip = (head - offset) as usize;
+                    if skip < data.len() {
+                        ready.extend_from_slice(&data[skip..]);
+                    }
+                }
+            } else {
+                pending.push((offset, data.to_vec()));
+                pending.sort_unstable_by_key(|(o, _)| *o);
+            }
+        }
+        for seed in [1_u64, 0x1234, 0x5eed] {
+            let mut r = Reassembly::default();
+            let mut ready = Vec::new();
+            let mut pending = Vec::new();
+            let mut read_offset = 0;
+            let mut rng = seed;
+            for step in 0..4096 {
+                rng ^= rng << 13;
+                rng ^= rng >> 7;
+                rng ^= rng << 17;
+                let head = read_offset + ready.len() as u64;
+                let offset = match step % 8 {
+                    0 => head,
+                    1 => head.saturating_sub(3),
+                    2 => head + 512,
+                    3 => head + 512, // duplicate or overlapping span
+                    _ => head + rng % 1024,
+                };
+                let len = (rng >> 16) as usize % 128 + 1;
+                let data = (offset..offset + len as u64)
+                    .map(|i| (i * 31 + i / 7) as u8)
+                    .collect::<Vec<_>>();
+                reference(&mut ready, &mut pending, read_offset, offset, &data);
+                r.insert(read_offset, offset, &data);
+                assert_eq!(r.ready, ready, "seed {seed}, step {step}");
+                assert!(
+                    r.pending.iter().eq(pending.iter()),
+                    "seed {seed}, step {step}"
+                );
+                if step % 5 == 0 {
+                    read_offset += ready.len() as u64;
+                    r.ready.clear();
+                    ready.clear();
+                }
+            }
+        }
     }
 
     #[test]

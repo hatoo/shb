@@ -46,7 +46,7 @@ def run(case, variant):
                     assert r['bytesReceived'] == n * info['wire_bytes']
                     deadline = time.monotonic() + 4
                     while True:
-                        records = [json.loads(s)['served'] for s in err.read_text().splitlines() if s.startswith('{"served":')]
+                        records = [json.loads(s)['served'] for s in err.read_text().splitlines(keepends=True) if s.startswith('{"served":') and s.endswith('\n')]
                         if sum(records) == n:
                             break
                         assert time.monotonic() < deadline, (sum(records), n, err.read_text())
