@@ -63,7 +63,7 @@ fn cpu_ns() -> u64 {
 fn run(conns: usize, parallel: usize, requests: usize, reverse: bool) -> (f64, f64) {
     let slot = Arc::new(Mutex::new(None));
     let epoch = clock::Instant::now();
-    let mut paced = trace::Traced::new(rate::Unlimited, epoch, slot.clone(), conns);
+    let mut paced = trace::Traced::<_>::new(rate::Unlimited, epoch, slot.clone(), conns);
     let mut stats = stats::Stats::default();
     let mut complete_cpu = 0;
     let total_start = cpu_ns();
