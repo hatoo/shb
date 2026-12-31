@@ -231,21 +231,25 @@ impl Parser {
                 }
                 State::Body(Body::Chunk(n)) => {
                     let avail = (buf.len() - pos) as u64;
-                    let take = n.min(avail);
-                    pos += take as usize;
-                    let left = n - take;
-                    if left < 2 && take != 0 {
-                        // Validate only the terminator bytes in this receive,
-                        // including a receive split between CR and LF.
-                        let end = (2 - left) as usize;
-                        let len = take.min(end as u64) as usize;
-                        if buf[pos - len..pos] != b"\r\n"[end - len..end] {
+                    if n > avail {
+                        // At most the CR of the trailing CRLF is present in
+                        // a partial chunk; defer LF to the next receive.
+                        let left = n - avail;
+                        if left == 1 && avail != 0 && buf.last() != Some(&b'\r') {
                             bail!("invalid chunk terminator");
                         }
+                        self.state = State::Body(Body::Chunk(left));
+                        return Ok((buf.len(), done));
                     }
-                    if take < n {
-                        self.state = State::Body(Body::Chunk(n - take));
-                        return Ok((pos, done));
+                    pos += n as usize;
+                    // A receive can begin at the final LF, or contain both
+                    // delimiter bytes. Do not inspect bytes from earlier reads.
+                    if n >= 2 {
+                        if &buf[pos - 2..pos] != b"\r\n" {
+                            bail!("invalid chunk terminator");
+                        }
+                    } else if n == 1 && buf[pos - 1] != b'\n' {
+                        bail!("invalid chunk terminator");
                     }
                     self.state = State::Body(Body::ChunkSize);
                 }
@@ -777,6 +781,34 @@ mod tests {
                 let mut p = Parser::new();
                 let result = p.feed(&data[..split]).and_then(|_| p.feed(&data[split..]));
                 assert!(result.is_err(), "{ending:?}, split {split}");
+            }
+        }
+    }
+
+    #[test]
+    fn chunk_terminator_is_validated_as_soon_as_each_byte_arrives() {
+        let prefix = resp("HTTP/1.1 200 OK\nTransfer-Encoding: chunked\n\n3\nxyz");
+        for byte in 0..=u8::MAX {
+            let mut p = Parser::new();
+            assert_eq!(p.feed(&prefix).unwrap(), 0);
+            assert_eq!(p.feed(b"").unwrap(), 0);
+            let cr = p.feed(&[byte]);
+            if byte == b'\r' {
+                assert_eq!(cr.unwrap(), 0);
+                assert_eq!(p.feed(b"").unwrap(), 0);
+                assert_eq!(p.feed(b"\n0\r\n\r\n").unwrap(), 1);
+            } else {
+                assert_eq!(cr.unwrap_err().to_string(), "invalid chunk terminator");
+            }
+            let mut p = Parser::new();
+            assert_eq!(p.feed(&prefix).unwrap(), 0);
+            assert_eq!(p.feed(b"\r").unwrap(), 0);
+            let lf = p.feed(&[byte]);
+            if byte == b'\n' {
+                assert_eq!(lf.unwrap(), 0);
+                assert_eq!(p.feed(b"0\r\n\r\n").unwrap(), 1);
+            } else {
+                assert_eq!(lf.unwrap_err().to_string(), "invalid chunk terminator");
             }
         }
     }
