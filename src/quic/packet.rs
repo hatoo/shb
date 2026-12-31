@@ -90,20 +90,19 @@ impl Space {
 /// The peer decodes against the largest packet number it has *received*, so
 /// the window has to cover everything that might still be in flight: twice the
 /// range between the largest acknowledged packet and this one.
-pub fn encode_packet_number(pn: u64, largest_acked: Option<u64>) -> (u64, usize) {
+pub fn packet_number_len(pn: u64, largest_acked: Option<u64>) -> usize {
     let range = match largest_acked {
         Some(acked) => (pn - acked) * 2,
         // Nothing acknowledged yet, so the peer has no history to decode
         // against and the full number has to be spelled out
         None => pn + 1,
     };
-    let len = match range {
+    match range {
         0..=0xff => 1,
         0x100..=0xffff => 2,
         0x10000..=0xff_ffff => 3,
         _ => 4,
-    };
-    (pn & (u64::MAX >> (64 - len * 8)), len)
+    }
 }
 
 /// Recover the full packet number from the truncated one on the wire
@@ -177,6 +176,50 @@ pub fn unprotect_header(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Read the actual production wire encoding as an independent big-endian
+    // integer, so the original example tests cover both width and bytes.
+    fn encode_packet_number(pn: u64, largest_acked: Option<u64>) -> (u64, usize) {
+        let len = packet_number_len(pn, largest_acked);
+        let mut wire = Vec::new();
+        crate::quic::header::put_packet_number(&mut wire, pn, len);
+        let value = wire.iter().fold(0u64, |n, &b| (n << 8) | u64::from(b));
+        assert_eq!(wire.len(), len);
+        (value, len)
+    }
+
+    #[test]
+    fn packet_number_width_and_bytes_match_independent_oracle_at_boundaries() {
+        // At most four bytes. Exercise each transition with and without an
+        // ACK, large packet numbers near the QUIC limit, and zero.
+        for pn in [
+            0u64,
+            1,
+            127,
+            128,
+            255,
+            256,
+            65534,
+            65535,
+            65536,
+            (1 << 24) - 1,
+            1 << 24,
+            (1 << 62) - 1,
+        ] {
+            for gap in [0, 1, 127, 128, 32767, 32768, (1 << 23) - 1, 1 << 23, pn] {
+                for ack in [None, pn.checked_sub(gap)] {
+                    let range = ack.map_or(u128::from(pn) + 1, |a| 2 * u128::from(pn - a));
+                    let expected_len = (1..4).find(|n| range < (1u128 << (8 * n))).unwrap_or(4);
+                    assert_eq!(packet_number_len(pn, ack), expected_len);
+                    let mut actual = vec![0xab];
+                    crate::quic::header::put_packet_number(&mut actual, pn, expected_len);
+                    let mut expected = vec![0xab];
+                    expected.extend((0..expected_len).rev().map(|i| (pn >> (8 * i)) as u8));
+                    assert_eq!(actual, expected);
+                }
+            }
+        }
+    }
 
     /// RFC 9000 Appendix A.2
     #[test]

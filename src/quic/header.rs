@@ -200,6 +200,22 @@ pub fn put_short_header(out: &mut Vec<u8>, dcid: &ConnectionId, pn_len: usize, k
     out.extend_from_slice(dcid.as_slice());
 }
 
+/// Write the low bytes selected by the packet-number encoding window.
+/// Most packet numbers occupy only one or two bytes.
+#[inline]
+pub fn put_packet_number(out: &mut Vec<u8>, pn: u64, len: usize) {
+    debug_assert!((1..=4).contains(&len));
+    if len == 1 {
+        out.push(pn as u8);
+    } else if len == 2 {
+        out.extend_from_slice(&(pn as u16).to_be_bytes());
+    } else if len == 3 {
+        out.extend_from_slice(&(pn as u32).to_be_bytes()[1..]);
+    } else {
+        out.extend_from_slice(&(pn as u32).to_be_bytes());
+    }
+}
+
 /// Write a length as a four-byte varint whatever its value
 ///
 /// The length has to be written before the payload is encrypted but its value
