@@ -19,7 +19,7 @@ fn snapshot(recv: &RecvStream) -> Snapshot {
     Snapshot {
         ready: buffers.ready.clone(),
         ready_capacity: buffers.ready.capacity(),
-        pending: buffers.pending.clone(),
+        pending: buffers.pending.iter().cloned().collect(),
         pending_capacity: buffers.pending.capacity(),
         read_offset: recv.read_offset,
         received: recv.received,
