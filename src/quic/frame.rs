@@ -192,6 +192,11 @@ impl<'a> Iter<'a> {
                 // Padding is a run of zero bytes; swallow it in one go rather
                 // than emitting a frame per byte, which is what makes a
                 // 1200-byte Initial cheap to parse
+                // Most application packets carry little or no padding. Keep
+                // the larger scan out of the frame parser's hot path.
+                if let Some(rest) = self.buf.strip_prefix(&[0; 32]) {
+                    self.buf = skip_long_padding(rest);
+                }
                 while let Some(rest) = self.buf.strip_prefix(&[0]) {
                     self.buf = rest;
                 }
@@ -345,6 +350,18 @@ impl<'a> Iter<'a> {
             other => bail!("unknown frame type {other:#x}"),
         })
     }
+}
+
+/// Consume complete zero chunks before the scalar tail in the caller.
+#[inline(never)]
+fn skip_long_padding(mut buf: &[u8]) -> &[u8] {
+    while let Some(rest) = buf.strip_prefix(&[0; 32]) {
+        buf = rest;
+    }
+    while let Some(rest) = buf.strip_prefix(&[0; 8]) {
+        buf = rest;
+    }
+    buf
 }
 
 impl<'a> Iterator for Iter<'a> {
@@ -729,6 +746,36 @@ mod tests {
         buf.push(PING as u8);
         let f = frames(&buf);
         assert_eq!(f, vec![Frame::Padding, Frame::Ping]);
+    }
+
+    #[test]
+    fn padding_preserves_the_next_frame_at_every_word_boundary() {
+        for offset in 0..8 {
+            for count in 1..=1500 {
+                let mut buf = vec![0u8; offset + count];
+                buf.extend_from_slice(&[PING as u8, 0x0b, 4, 1, 0x80]);
+                assert_eq!(
+                    frames(&buf[offset..]),
+                    vec![
+                        Frame::Padding,
+                        Frame::Ping,
+                        Frame::Stream {
+                            id: 4,
+                            offset: 0,
+                            fin: true,
+                            data: &[0x80]
+                        },
+                    ],
+                    "offset {offset}, count {count}"
+                );
+                assert_eq!(frames(&buf[offset..offset + count]), vec![Frame::Padding]);
+            }
+        }
+        // Preserve the general decoder's nonminimal padding representation.
+        assert_eq!(
+            frames(&[0x40, 0, 0, 0, 1]),
+            vec![Frame::Padding, Frame::Ping]
+        );
     }
 
     /// RFC 9000 Section 19.3.1, worked by hand: largest 20, first range 2
