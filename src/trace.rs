@@ -56,7 +56,7 @@ impl Outcome {
 /// 80 bytes per attempt, before chunk slack and the live-request index.
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
-struct Record {
+pub(crate) struct Record {
     id: u64,
     connection: u64,
     stream: u64,
@@ -285,26 +285,104 @@ fn write_chunk(
     Ok(())
 }
 
+// HTTP/1 workers have exactly one outstanding attempt per connection (stream
+// zero). Keep that record directly in the connection-indexed vector instead
+// of hashing a stream ID. Multiplexed protocols retain the sparse map,
+// including their special connection-attempt IDs. Select the storage at the
+// worker entry point so neither protocol pays a run-time dispatch cost.
+pub(crate) trait Active {
+    fn new(connections: usize) -> Self;
+    fn insert(&mut self, conn: usize, stream: u64, record: Record) -> Option<Record>;
+    fn get_mut(&mut self, conn: usize, stream: u64) -> Option<&mut Record>;
+    fn remove(&mut self, conn: usize, stream: u64) -> Option<Record>;
+    fn is_empty(&self, conn: usize) -> bool;
+    fn drain(&mut self, conn: usize) -> impl Iterator<Item = Record>;
+    fn drain_all(&mut self) -> impl Iterator<Item = Record>;
+}
+
+pub(crate) struct SingleActive(Vec<Option<Record>>);
+
+impl Active for SingleActive {
+    fn new(connections: usize) -> Self {
+        Self(vec![None; connections])
+    }
+    fn insert(&mut self, conn: usize, stream: u64, record: Record) -> Option<Record> {
+        assert_eq!(stream, 0, "HTTP/1 trace stream must be zero");
+        self.0[conn].replace(record)
+    }
+    fn get_mut(&mut self, conn: usize, stream: u64) -> Option<&mut Record> {
+        if stream == 0 {
+            self.0[conn].as_mut()
+        } else {
+            None
+        }
+    }
+    fn remove(&mut self, conn: usize, stream: u64) -> Option<Record> {
+        if stream == 0 {
+            self.0[conn].take()
+        } else {
+            None
+        }
+    }
+    fn is_empty(&self, conn: usize) -> bool {
+        self.0[conn].is_none()
+    }
+    fn drain(&mut self, conn: usize) -> impl Iterator<Item = Record> {
+        self.0[conn].take().into_iter()
+    }
+    fn drain_all(&mut self) -> impl Iterator<Item = Record> {
+        self.0.iter_mut().filter_map(Option::take)
+    }
+}
+
+pub(crate) struct MultiActive(Vec<HashMap<u64, Record>>);
+
+impl Active for MultiActive {
+    fn new(connections: usize) -> Self {
+        Self((0..connections).map(|_| HashMap::new()).collect())
+    }
+    fn insert(&mut self, conn: usize, stream: u64, record: Record) -> Option<Record> {
+        self.0[conn].insert(stream, record)
+    }
+    fn get_mut(&mut self, conn: usize, stream: u64) -> Option<&mut Record> {
+        self.0[conn].get_mut(&stream)
+    }
+    fn remove(&mut self, conn: usize, stream: u64) -> Option<Record> {
+        self.0[conn].remove(&stream)
+    }
+    fn is_empty(&self, conn: usize) -> bool {
+        self.0[conn].is_empty()
+    }
+    fn drain(&mut self, conn: usize) -> impl Iterator<Item = Record> {
+        self.0[conn].drain().map(|(_, r)| r)
+    }
+    fn drain_all(&mut self) -> impl Iterator<Item = Record> {
+        self.0
+            .iter_mut()
+            .flat_map(|map| map.drain().map(|(_, r)| r))
+    }
+}
+
 /// Wrap the existing admission policy only when tracing was requested. The
 /// ordinary Unlimited/FixedRate instantiations contain no history or callbacks.
-pub struct Traced<P> {
+pub struct Traced<P, A: Active = MultiActive> {
     inner: P,
     epoch: Instant,
     slot: Slot,
-    active: Vec<HashMap<u64, Record>>,
+    active: A,
     data: Data,
     next: u64,
     finished: Cell<Option<Instant>>,
     queued: Cell<Option<(rate::Config, u64, u64)>>,
 }
 
-impl<P: Pacer> Traced<P> {
+impl<P: Pacer, A: Active> Traced<P, A> {
     pub fn new(inner: P, epoch: Instant, slot: Slot, connections: usize) -> Self {
         Self {
             inner,
             epoch,
             slot,
-            active: (0..connections).map(|_| HashMap::new()).collect(),
+            active: A::new(connections),
             data: Data::default(),
             next: 0,
             finished: Cell::new(None),
@@ -319,7 +397,7 @@ impl<P: Pacer> Traced<P> {
     }
 
     fn end(&mut self, conn: usize, stream: u64, outcome: Outcome, status: u16, now: Instant) {
-        if let Some(mut record) = self.active[conn].remove(&stream) {
+        if let Some(mut record) = self.active.remove(conn, stream) {
             record.observed = self.ns(now);
             record.end = record.observed;
             if status != 0 {
@@ -331,7 +409,7 @@ impl<P: Pacer> Traced<P> {
     }
 }
 
-impl<P: Pacer> Pacer for Traced<P> {
+impl<P: Pacer, A: Active> Pacer for Traced<P, A> {
     const ENABLED: bool = P::ENABLED;
     const TRACE: bool = true;
     fn budget(&self, original: Budget) -> Budget {
@@ -374,19 +452,19 @@ impl<P: Pacer> Pacer for Traced<P> {
         };
         self.next += 1;
         assert!(
-            self.active[conn].insert(stream, record).is_none(),
+            self.active.insert(conn, stream, record).is_none(),
             "duplicate traced attempt"
         );
     }
     fn trace_start(&mut self, conn: usize, stream: u64, start: Instant, generation: u64) {
         let start = self.ns(start);
-        if let Some(record) = self.active[conn].get_mut(&stream) {
+        if let Some(record) = self.active.get_mut(conn, stream) {
             record.start = start;
             record.generation = generation;
         }
     }
     fn trace_status(&mut self, conn: usize, stream: u64, status: u16) {
-        if let Some(record) = self.active[conn].get_mut(&stream)
+        if let Some(record) = self.active.get_mut(conn, stream)
             && status != 0
         {
             record.status = status;
@@ -397,11 +475,11 @@ impl<P: Pacer> Pacer for Traced<P> {
     }
     fn trace_clear(&mut self, conn: usize, outcome: Outcome) {
         // Successful completions already removed their records in `end`.
-        if self.active[conn].is_empty() {
+        if self.active.is_empty(conn) {
             return;
         }
         let now = self.ns(Instant::now());
-        for (_, mut record) in self.active[conn].drain() {
+        for mut record in self.active.drain(conn) {
             record.observed = now;
             record.end = if matches!(
                 outcome,
@@ -445,7 +523,7 @@ impl<P: Pacer> Pacer for Traced<P> {
         let end = Instant::now();
         // Take the record once instead of looking it up to overwrite the
         // start and then hashing the stream again to remove it.
-        if let Some(mut record) = self.active[conn].remove(&stream) {
+        if let Some(mut record) = self.active.remove(conn, stream) {
             record.start = start;
             record.observed = self.ns(end);
             record.end = record.observed;
@@ -467,7 +545,7 @@ impl<P: Pacer> Pacer for Traced<P> {
     }
 }
 
-impl<P> Drop for Traced<P> {
+impl<P, A: Active> Drop for Traced<P, A> {
     fn drop(&mut self) {
         let at = self.finished.get().unwrap_or_else(Instant::now);
         let observed = at.saturating_duration_since(self.epoch).as_nanos() as u64;
@@ -478,13 +556,11 @@ impl<P> Drop for Traced<P> {
         } else {
             Outcome::Unresolved
         };
-        for active in &mut self.active {
-            for (_, mut record) in active.drain() {
-                record.observed = observed;
-                record.outcome = outcome;
-                // No completion took place: leave end/latency null.
-                self.data.push(record);
-            }
+        for mut record in self.active.drain_all() {
+            record.observed = observed;
+            record.outcome = outcome;
+            // No completion took place: leave end/latency null.
+            self.data.push(record);
         }
         if let Some((config, next, due)) = self.queued.get() {
             for index in next..due {
@@ -516,11 +592,66 @@ mod tests {
     use clap::Parser;
 
     #[test]
+    fn single_stream_trace_preserves_terminal_rows_and_connection_order() {
+        fn test<A: Active>() {
+            let slot = Arc::new(Mutex::new(None));
+            let epoch = Instant::now();
+            let mut stats = Stats::default();
+            {
+                let mut pace = Traced::<_, A>::new(rate::Unlimited, epoch, slot.clone(), 3);
+                pace.claim(0, 0);
+                pace.claim(1, 0);
+                pace.trace_start(1, 0, Instant::now(), 2);
+                pace.trace_status(1, 0, 204);
+                // Unknown stream callbacks must not affect the outstanding row.
+                pace.trace_status(1, 4, 503);
+                pace.trace_failure(1, 4, Outcome::Error);
+                pace.record(&mut stats, 0, Instant::now(), 1, 0);
+                pace.clear(1);
+                pace.trace_failure(0, 0, Outcome::ConnectError);
+                pace.claim(0, 0);
+                pace.trace_start(0, 0, Instant::now(), 3);
+                pace.trace_clear(0, Outcome::Timeout);
+                pace.clear(0);
+                pace.claim(2, 0);
+                pace.claim(0, 0);
+                pace.finish(&mut stats);
+            }
+            let data = slot.lock().unwrap().take().unwrap();
+            let rows = &data.chunks[0];
+            assert_eq!(rows.len(), 5);
+            assert_eq!(
+                rows.iter().map(|r| r.id).collect::<Vec<_>>(),
+                [1, 0, 2, 4, 3]
+            );
+            assert_eq!(
+                rows.iter().map(|r| r.outcome).collect::<Vec<_>>(),
+                [
+                    Outcome::Success,
+                    Outcome::ConnectError,
+                    Outcome::Timeout,
+                    Outcome::Unresolved,
+                    Outcome::Unresolved,
+                ]
+            );
+            assert_eq!((rows[0].status, rows[0].generation), (204, 2));
+            assert_eq!(rows[1].start, MISSING);
+            assert_eq!(rows[2].generation, 3);
+            assert!(rows[..3].iter().all(|r| r.end == r.observed));
+            assert!(rows[3..].iter().all(|r| r.end == MISSING));
+            assert_eq!(stats.completed, 1);
+            assert_eq!(stats.latencies_ns.len(), 1);
+        }
+        test::<SingleActive>();
+        test::<MultiActive>();
+    }
+
+    #[test]
     fn unwinding_or_early_error_retains_pending_attempts_without_fabricating_completion() {
         let slot = Arc::new(Mutex::new(None));
         let epoch = Instant::now();
         {
-            let mut pace = Traced::new(rate::Unlimited, epoch, slot.clone(), 1);
+            let mut pace = Traced::<_>::new(rate::Unlimited, epoch, slot.clone(), 1);
             pace.claim(0, 7);
             pace.trace_start(0, 7, Instant::now(), 2);
             pace.trace_status(0, 7, 200);
@@ -542,7 +673,7 @@ mod tests {
         let epoch = Instant::now();
         let mut stats = Stats::default();
         {
-            let mut pace = Traced::new(rate::Unlimited, epoch, slot.clone(), 1);
+            let mut pace = Traced::<_>::new(rate::Unlimited, epoch, slot.clone(), 1);
             pace.claim(0, 1);
             pace.trace_start(0, 1, Instant::now(), 0);
             pace.trace_failure(0, 1, Outcome::Rejected);
@@ -567,7 +698,7 @@ mod tests {
         let epoch = Instant::now();
         let mut stats = Stats::default();
         {
-            let mut pace = Traced::new(rate::Unlimited, epoch, slot.clone(), 1);
+            let mut pace = Traced::<_>::new(rate::Unlimited, epoch, slot.clone(), 1);
             pace.trace_clear(0, Outcome::Timeout);
             pace.claim(0, 7);
             pace.record(&mut stats, 200, Instant::now(), 0, 7);
@@ -594,7 +725,7 @@ mod tests {
         let epoch = Instant::now();
         let mut stats = Stats::default();
         {
-            let mut pace = Traced::new(rate::Unlimited, epoch, slot.clone(), 1);
+            let mut pace = Traced::<_>::new(rate::Unlimited, epoch, slot.clone(), 1);
             pace.claim(0, 7);
             pace.claim(0, 9);
             let first = Instant::now();

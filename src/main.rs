@@ -403,8 +403,7 @@ fn main() -> Result<()> {
                 let trace_slot = trace.as_ref().map(|output| output.slots[i].clone());
                 s.spawn(move || {
                     macro_rules! run_backend {
-                        ($worker:ty,$pace:expr) => {{
-                            let pace = $pace;
+                        ($worker:ty,$pace:expr,$h1pace:expr) => {{
                             if http3 {
                                 return http3::run_worker_paced::<$worker, _>(
                                     target,
@@ -414,7 +413,7 @@ fn main() -> Result<()> {
                                     busy_poll,
                                     timeouts,
                                     parallel,
-                                    pace,
+                                    $pace,
                                     narrate,
                                 );
                             } else if http2 {
@@ -431,7 +430,7 @@ fn main() -> Result<()> {
                                     timeouts,
                                     parallel,
                                     h2_dynamic_table,
-                                    pace,
+                                    $pace,
                                 );
                             } else {
                                 return http1::run_worker_paced::<$worker, _>(
@@ -442,18 +441,23 @@ fn main() -> Result<()> {
                                     batch_config,
                                     timeouts,
                                     busy_poll,
-                                    pace,
+                                    $h1pace,
                                 );
                             }
                         }};
                     }
                     macro_rules! run_paced {
                         ($pace:expr) => {
+                            run_paced!($pace, $pace)
+                        };
+                        ($pace:expr, $h1pace:expr) => {
                             match args.backend {
                                 #[cfg(all(target_os = "linux", feature = "io-uring"))]
-                                backend::Backend::IoUring => run_backend!(io_uring::IoUring, $pace),
+                                backend::Backend::IoUring => {
+                                    run_backend!(io_uring::IoUring, $pace, $h1pace)
+                                }
                                 backend::Backend::Polling => {
-                                    run_backend!(readiness::Polling, $pace)
+                                    run_backend!(readiness::Polling, $pace, $h1pace)
                                 }
                             }
                         };
@@ -461,17 +465,33 @@ fn main() -> Result<()> {
                     if let Some(config) = rate_config {
                         let pace = rate::FixedRate::new(config, connections)?;
                         if let Some(slot) = trace_slot {
-                            run_paced!(trace::Traced::new(pace, bench_start, slot, connections));
+                            run_paced!(
+                                trace::Traced::<_>::new(pace, bench_start, slot, connections),
+                                trace::Traced::<_, trace::SingleActive>::new(
+                                    pace,
+                                    bench_start,
+                                    slot,
+                                    connections
+                                )
+                            );
                         }
                         run_paced!(pace);
                     }
                     if let Some(slot) = trace_slot {
-                        run_paced!(trace::Traced::new(
-                            rate::Unlimited,
-                            bench_start,
-                            slot,
-                            connections
-                        ));
+                        run_paced!(
+                            trace::Traced::<_>::new(
+                                rate::Unlimited,
+                                bench_start,
+                                slot,
+                                connections
+                            ),
+                            trace::Traced::<_, trace::SingleActive>::new(
+                                rate::Unlimited,
+                                bench_start,
+                                slot,
+                                connections
+                            )
+                        );
                     }
                     run_paced!(rate::Unlimited);
                 })
