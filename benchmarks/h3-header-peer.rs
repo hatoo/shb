@@ -26,6 +26,9 @@ struct Args {
     max_live: usize,
     #[arg(long, default_value_t = 4)]
     threads: usize,
+    /// Pad application datagrams to the current UDP payload MTU.
+    #[arg(long)]
+    pad_to_mtu: bool,
     /// Complete HEADERS + DATA response, including the 13-byte body.
     #[arg(long)]
     response: PathBuf,
@@ -82,7 +85,7 @@ async fn serve(incoming: quinn::Incoming, id: u64, response: Bytes, log: Log) ->
         "finished":finished, "response_bytes":wire_bytes, "normal_close":normal,
         "close":format!("{reason:?}"), "seconds":started.elapsed().as_secs_f64(),
         "lost_packets":stats.path.lost_packets, "sent_packets":stats.path.sent_packets,
-        "udp_tx_datagrams":stats.udp_tx.datagrams, "udp_rx_datagrams":stats.udp_rx.datagrams,
+        "udp_tx_datagrams":stats.udp_tx.datagrams, "udp_tx_bytes":stats.udp_tx.bytes, "udp_rx_datagrams":stats.udp_rx.datagrams,
         "congestion_events":stats.path.congestion_events}),
     )?;
     // Keep the critical stream open until the client closes after its final FIN.
@@ -129,6 +132,7 @@ async fn run(args: Args) -> Result<()> {
     let mut config = quinn::ServerConfig::with_crypto(Arc::new(crypto));
     let mut transport = quinn::TransportConfig::default();
     transport
+        .pad_to_mtu(args.pad_to_mtu)
         .max_concurrent_bidi_streams(args.streams.into())
         .max_concurrent_uni_streams(3_u32.into())
         .stream_receive_window(256_u32.into())
@@ -141,7 +145,7 @@ async fn run(args: Args) -> Result<()> {
         &log,
         json!({"event":"config", "streams":args.streams,
         "max_live":args.max_live, "threads":args.threads,
-        "response_bytes":response.len(), "send_window":8_u64 << 20}),
+        "response_bytes":response.len(), "pad_to_mtu":args.pad_to_mtu, "send_window":8_u64 << 20}),
     )?;
     writeln!(
         OpenOptions::new()
