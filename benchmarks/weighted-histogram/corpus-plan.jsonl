@@ -1,0 +1,10 @@
+{"corpus": "h2-128/333.groups", "groups": 32769, "samples": 4194304, "shift": 7, "distinct": 64, "skew": 16.725726097095613, "selected_groups": 4012, "selected_weight": 513508}
+{"corpus": "h2-128/336.groups", "groups": 32769, "samples": 4194304, "shift": 7, "distinct": 64, "skew": 7.464710238123076, "selected_groups": 3385, "selected_weight": 433152}
+{"corpus": "h2-16/317.groups", "groups": 262144, "samples": 4194304, "shift": 7, "distinct": 64, "skew": 24.327415043909888, "selected_groups": 34053, "selected_weight": 544848}
+{"corpus": "h2-16/320.groups", "groups": 262144, "samples": 4194304, "shift": 8, "distinct": 63, "skew": 27.32931165862332, "selected_groups": 19848, "selected_weight": 317568}
+{"corpus": "h2-32/325.groups", "groups": 131072, "samples": 4194304, "shift": 7, "distinct": 64, "skew": 14.556085738089829, "selected_groups": 14953, "selected_weight": 478496}
+{"corpus": "h2-32/328.groups", "groups": 131072, "samples": 4194304, "shift": 7, "distinct": 64, "skew": 50.64689749742887, "selected_groups": 12505, "selected_weight": 400160}
+{"corpus": "h3-plain1/345.groups", "groups": 32801, "samples": 2097152, "shift": 8, "distinct": 64, "skew": 8.854685622476946, "selected_groups": 3637, "selected_weight": 231986}
+{"corpus": "h3-plain1/352.groups", "groups": 32808, "samples": 2097152, "shift": 8, "distinct": 64, "skew": 5.705238126583945, "selected_groups": 3273, "selected_weight": 208971}
+{"corpus": "h3-plain8/361.groups", "groups": 262229, "samples": 2097152, "shift": 10, "distinct": 64, "skew": 13.29754363578362, "selected_groups": 6382, "selected_weight": 51047}
+{"corpus": "h3-plain8/368.groups", "groups": 262228, "samples": 2097152, "shift": 9, "distinct": 64, "skew": 10.300975313827056, "selected_groups": 21863, "selected_weight": 174764}
