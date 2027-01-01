@@ -1,0 +1,338 @@
+[
+  {
+    "series": "observe-h12.jsonl",
+    "case": "h1",
+    "pair": -1,
+    "variant": "cand",
+    "observer": "GROUP_EXPOSURE stored=262144 extra=0 repeats=0 weighted=false",
+    "requests": {
+      "connectErrors": 0,
+      "errors": 0,
+      "ok": 262144,
+      "total": 262144
+    },
+    "samples": 262144,
+    "budget": {
+      "unresolved": 0,
+      "used": 262144
+    },
+    "status": {
+      "200": 262144
+    }
+  },
+  {
+    "series": "observe-h12.jsonl",
+    "case": "h1",
+    "pair": -1,
+    "variant": "base",
+    "observer": "GROUP_EXPOSURE stored=262144 extra=0 repeats=0 weighted=false",
+    "requests": {
+      "connectErrors": 0,
+      "errors": 0,
+      "ok": 262144,
+      "total": 262144
+    },
+    "samples": 262144,
+    "budget": {
+      "unresolved": 0,
+      "used": 262144
+    },
+    "status": {
+      "200": 262144
+    }
+  },
+  {
+    "series": "observe-h12.jsonl",
+    "case": "h1",
+    "pair": 0,
+    "variant": "base",
+    "observer": "GROUP_EXPOSURE stored=262144 extra=0 repeats=0 weighted=false",
+    "requests": {
+      "connectErrors": 0,
+      "errors": 0,
+      "ok": 262144,
+      "total": 262144
+    },
+    "samples": 262144,
+    "budget": {
+      "unresolved": 0,
+      "used": 262144
+    },
+    "status": {
+      "200": 262144
+    }
+  },
+  {
+    "series": "observe-h12.jsonl",
+    "case": "h1",
+    "pair": 0,
+    "variant": "cand",
+    "observer": "GROUP_EXPOSURE stored=262144 extra=0 repeats=0 weighted=false",
+    "requests": {
+      "connectErrors": 0,
+      "errors": 0,
+      "ok": 262144,
+      "total": 262144
+    },
+    "samples": 262144,
+    "budget": {
+      "unresolved": 0,
+      "used": 262144
+    },
+    "status": {
+      "200": 262144
+    }
+  },
+  {
+    "series": "observe-h12.jsonl",
+    "case": "h2",
+    "pair": -1,
+    "variant": "cand",
+    "observer": "GROUP_EXPOSURE stored=4097 extra=520191 repeats=4097 weighted=true",
+    "requests": {
+      "connectErrors": 0,
+      "errors": 0,
+      "ok": 524288,
+      "total": 524288
+    },
+    "samples": 524288,
+    "budget": {
+      "unresolved": 0,
+      "used": 524288
+    },
+    "status": {
+      "200": 524288
+    }
+  },
+  {
+    "series": "observe-h12.jsonl",
+    "case": "h2",
+    "pair": -1,
+    "variant": "base",
+    "observer": "GROUP_EXPOSURE stored=4097 extra=520191 repeats=4097 weighted=true",
+    "requests": {
+      "connectErrors": 0,
+      "errors": 0,
+      "ok": 524288,
+      "total": 524288
+    },
+    "samples": 524288,
+    "budget": {
+      "unresolved": 0,
+      "used": 524288
+    },
+    "status": {
+      "200": 524288
+    }
+  },
+  {
+    "series": "observe-h12.jsonl",
+    "case": "h2",
+    "pair": 0,
+    "variant": "base",
+    "observer": "GROUP_EXPOSURE stored=4097 extra=520191 repeats=4097 weighted=true",
+    "requests": {
+      "connectErrors": 0,
+      "errors": 0,
+      "ok": 524288,
+      "total": 524288
+    },
+    "samples": 524288,
+    "budget": {
+      "unresolved": 0,
+      "used": 524288
+    },
+    "status": {
+      "200": 524288
+    }
+  },
+  {
+    "series": "observe-h12.jsonl",
+    "case": "h2",
+    "pair": 0,
+    "variant": "cand",
+    "observer": "GROUP_EXPOSURE stored=4097 extra=520191 repeats=4097 weighted=true",
+    "requests": {
+      "connectErrors": 0,
+      "errors": 0,
+      "ok": 524288,
+      "total": 524288
+    },
+    "samples": 524288,
+    "budget": {
+      "unresolved": 0,
+      "used": 524288
+    },
+    "status": {
+      "200": 524288
+    }
+  },
+  {
+    "series": "observe-h3.jsonl",
+    "case": "plain1",
+    "pair": -1,
+    "variant": "base",
+    "observer": "GROUP_EXPOSURE stored=4110 extra=258034 repeats=4107 weighted=true",
+    "requests": {
+      "connectErrors": 0,
+      "errors": 0,
+      "ok": 262144,
+      "total": 262144
+    },
+    "samples": 262144,
+    "budget": {
+      "unresolved": 0,
+      "used": 262144
+    },
+    "status": {
+      "200": 262144
+    }
+  },
+  {
+    "series": "observe-h3.jsonl",
+    "case": "plain1",
+    "pair": -1,
+    "variant": "cand",
+    "observer": "GROUP_EXPOSURE stored=4109 extra=258035 repeats=4108 weighted=true",
+    "requests": {
+      "connectErrors": 0,
+      "errors": 0,
+      "ok": 262144,
+      "total": 262144
+    },
+    "samples": 262144,
+    "budget": {
+      "unresolved": 0,
+      "used": 262144
+    },
+    "status": {
+      "200": 262144
+    }
+  },
+  {
+    "series": "observe-h3.jsonl",
+    "case": "plain1",
+    "pair": 0,
+    "variant": "base",
+    "observer": "GROUP_EXPOSURE stored=4099 extra=258045 repeats=4099 weighted=true",
+    "requests": {
+      "connectErrors": 0,
+      "errors": 0,
+      "ok": 262144,
+      "total": 262144
+    },
+    "samples": 262144,
+    "budget": {
+      "unresolved": 0,
+      "used": 262144
+    },
+    "status": {
+      "200": 262144
+    }
+  },
+  {
+    "series": "observe-h3.jsonl",
+    "case": "plain1",
+    "pair": 0,
+    "variant": "cand",
+    "observer": "GROUP_EXPOSURE stored=4111 extra=258033 repeats=4109 weighted=true",
+    "requests": {
+      "connectErrors": 0,
+      "errors": 0,
+      "ok": 262144,
+      "total": 262144
+    },
+    "samples": 262144,
+    "budget": {
+      "unresolved": 0,
+      "used": 262144
+    },
+    "status": {
+      "200": 262144
+    }
+  },
+  {
+    "series": "observe-h3.jsonl",
+    "case": "plain8",
+    "pair": -1,
+    "variant": "base",
+    "observer": "GROUP_EXPOSURE stored=32772 extra=229372 repeats=32768 weighted=true",
+    "requests": {
+      "connectErrors": 0,
+      "errors": 0,
+      "ok": 262144,
+      "total": 262144
+    },
+    "samples": 262144,
+    "budget": {
+      "unresolved": 0,
+      "used": 262144
+    },
+    "status": {
+      "200": 262144
+    }
+  },
+  {
+    "series": "observe-h3.jsonl",
+    "case": "plain8",
+    "pair": -1,
+    "variant": "cand",
+    "observer": "GROUP_EXPOSURE stored=32776 extra=229368 repeats=32768 weighted=true",
+    "requests": {
+      "connectErrors": 0,
+      "errors": 0,
+      "ok": 262144,
+      "total": 262144
+    },
+    "samples": 262144,
+    "budget": {
+      "unresolved": 0,
+      "used": 262144
+    },
+    "status": {
+      "200": 262144
+    }
+  },
+  {
+    "series": "observe-h3.jsonl",
+    "case": "plain8",
+    "pair": 0,
+    "variant": "base",
+    "observer": "GROUP_EXPOSURE stored=32771 extra=229373 repeats=32768 weighted=true",
+    "requests": {
+      "connectErrors": 0,
+      "errors": 0,
+      "ok": 262144,
+      "total": 262144
+    },
+    "samples": 262144,
+    "budget": {
+      "unresolved": 0,
+      "used": 262144
+    },
+    "status": {
+      "200": 262144
+    }
+  },
+  {
+    "series": "observe-h3.jsonl",
+    "case": "plain8",
+    "pair": 0,
+    "variant": "cand",
+    "observer": "GROUP_EXPOSURE stored=32775 extra=229369 repeats=32768 weighted=true",
+    "requests": {
+      "connectErrors": 0,
+      "errors": 0,
+      "ok": 262144,
+      "total": 262144
+    },
+    "samples": 262144,
+    "budget": {
+      "unresolved": 0,
+      "used": 262144
+    },
+    "status": {
+      "200": 262144
+    }
+  }
+]

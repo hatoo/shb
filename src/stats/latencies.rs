@@ -131,10 +131,20 @@ impl LatencySamples {
             return super::latency_summary(self.make_contiguous());
         }
         let mut groups = Vec::with_capacity(self.stored_len());
+        // Initialize the dense stored pairs and their singleton contribution
+        // sequentially. Repeat indices are already in this same logical order;
+        // apply extra weights separately instead of testing a peek on every row.
         let mut sum = 0u128;
-        for (&ns, count) in self.groups() {
-            sum += ns as u128 * count as u128;
-            groups.push((ns, count));
+        for chunk in self.sealed.iter().chain(std::iter::once(&self.current)) {
+            groups.extend(chunk.iter().map(|&ns| {
+                sum += u128::from(ns);
+                (ns, 1)
+            }));
+        }
+        for &(i, extra) in &self.repeats {
+            let group = &mut groups[i];
+            group.1 += extra;
+            sum += u128::from(group.0) * extra as u128;
         }
         if prefer_weighted_selection(&groups) {
             return Some(weighted_selection_summary(&mut groups, self.len(), sum));
@@ -436,6 +446,76 @@ mod tests {
             assert_eq!(combined, expanded);
         }
         assert_eq!(combined.stored_len(), groups.len());
+    }
+
+    #[test]
+    fn materialized_weights_and_sum_are_exact_across_chunk_and_worker_boundaries() {
+        // A weighted report can represent far more samples than can be
+        // materialized. Keep the oracle as independently sorted pairs.
+        let mut combined = LatencySamples::default();
+        let mut expected = Vec::new();
+        for worker in 0..4 {
+            let mut part = LatencySamples::default();
+            part.reserve_first_chunk(3);
+            for i in 0..8197 {
+                let ns = match (worker + i) % 5 {
+                    0 => u64::MAX,
+                    1 => u64::MAX - 1,
+                    2 => (1u64 << 53) + 1,
+                    3 => 0,
+                    _ => i as u64,
+                };
+                // Cross the first reservation and the regular chunk boundary;
+                // include a repeat at the first and last sample of workers.
+                let count = if i == 0 {
+                    usize::MAX / 8
+                } else if matches!(i, 2 | 3 | 8194 | 8195 | 8196) {
+                    131
+                } else {
+                    1
+                };
+                part.push_repeated(ns, count);
+                expected.push((ns, count));
+            }
+            combined.append(part);
+        }
+        let len = expected.iter().map(|&(_, count)| count).sum::<usize>();
+        let sum = expected
+            .iter()
+            .map(|&(ns, count)| u128::from(ns) * count as u128)
+            .sum::<u128>();
+        expected.sort_unstable_by_key(|&(ns, _)| ns);
+        let ranks = super::super::percentile_ranks(len);
+        let values = ranks.map(|rank| {
+            let mut end = 0;
+            for &(ns, count) in &expected {
+                end += count;
+                if rank < end {
+                    return (ns as f64 / 1e9).to_bits();
+                }
+            }
+            unreachable!()
+        });
+        let before = combined.clone();
+        assert_eq!(combined.len(), len);
+        for _ in 0..2 {
+            let actual = combined.summary().unwrap();
+            assert_eq!(
+                actual.mean.to_bits(),
+                (sum as f64 / len as f64 / 1e9).to_bits()
+            );
+            assert_eq!(actual.min.to_bits(), (expected[0].0 as f64 / 1e9).to_bits());
+            assert_eq!(
+                actual.max.to_bits(),
+                (expected.last().unwrap().0 as f64 / 1e9).to_bits()
+            );
+            assert_eq!(actual.percentiles.map(f64::to_bits), values);
+            assert_eq!(combined.sealed, before.sealed);
+            assert_eq!(combined.sealed_len, before.sealed_len);
+            assert_eq!(combined.current, before.current);
+            assert_eq!(combined.repeats, before.repeats);
+            assert_eq!(combined.extra, before.extra);
+        }
     }
 
     #[test]
