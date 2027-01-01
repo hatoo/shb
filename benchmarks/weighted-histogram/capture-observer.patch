@@ -1,0 +1,21 @@
+--- a/src/stats/latencies.rs
++++ b/src/stats/latencies.rs
+@@ -344,0 +345,11 @@
++        if let Some(path) = std::env::var_os("SHB_GROUP_CAPTURE") {
++            use std::io::Write;
++            let file = std::fs::OpenOptions::new().create_new(true).write(true).open(path).unwrap();
++            let mut out=std::io::BufWriter::new(file);
++            for (&ns, count) in self.groups() {
++                out.write_all(&ns.to_le_bytes()).unwrap();
++                out.write_all(&(count as u64).to_le_bytes()).unwrap();
++            }
++            out.flush().unwrap();
++            eprintln!("GROUP_CAPTURE stored={} len={} weighted={}", self.stored_len(), self.len(), self.extra > self.stored_len());
++        }
+@@ -377 +388,5 @@
+-        if prefer_weighted_selection(&groups) {
++        let selection = prefer_weighted_selection(&groups);
++        if std::env::var_os("SHB_GROUP_CAPTURE").is_some() {
++            eprintln!("GROUP_CAPTURE selection={selection}");
++        }
++        if selection {

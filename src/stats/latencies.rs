@@ -374,8 +374,22 @@ impl LatencySamples {
             group.1 += extra;
             sum += u128::from(group.0) * extra as u128;
         }
-        if prefer_weighted_selection(&groups) {
-            return Some(weighted_selection_summary(&mut groups, self.len(), sum));
+        let len = self.len();
+        match weighted_method(&groups, len) {
+            WeightedMethod::Sort => {}
+            WeightedMethod::Select => {
+                return Some(weighted_selection_summary(&mut groups, len, sum));
+            }
+            WeightedMethod::Coarse(shift) => {
+                let ranks = super::percentile_ranks(len);
+                let mean = sum as f64 / len as f64 / 1e9;
+                if let Some(summary) =
+                    weighted_broad_histogram(&mut groups, len, ranks, mean, shift)
+                {
+                    return Some(summary);
+                }
+                return Some(weighted_selection_summary(&mut groups, len, sum));
+            }
         }
         groups.sort_unstable_by_key(|&(ns, _)| ns);
         let mut i = 0;
@@ -439,23 +453,40 @@ impl LatencySamples {
     }
 }
 
-// Choose between two exact algorithms. Sorting wins for small slices, ordered
+// Choose among exact algorithms. Sorting wins for small slices, ordered
 // runs and low-cardinality values; a bounded sample detects those cases without
 // scanning the full array. Sampling is solely a performance heuristic and
 // never changes the rank or weight arithmetic.
+enum WeightedMethod {
+    Sort,
+    Select,
+    Coarse(u32),
+}
+
 #[inline(never)]
-fn prefer_weighted_selection(groups: &[(u64, usize)]) -> bool {
+fn weighted_method(groups: &[(u64, usize)], len: usize) -> WeightedMethod {
     const PROBE: usize = 64;
     if groups.len() < PROBE * PROBE {
-        return false;
+        return WeightedMethod::Sort;
     }
     let stride = groups.len() / PROBE + 1;
     let mut keys: [u64; PROBE] = std::array::from_fn(|i| groups[i * stride].0);
     if keys.is_sorted() || keys.is_sorted_by(|a, b| a >= b) {
-        return false;
+        return WeightedMethod::Sort;
     }
     keys.sort_unstable();
-    keys.windows(2).filter(|w| w[0] != w[1]).count() >= 47
+    if keys.windows(2).filter(|w| w[0] != w[1]).count() < 47 {
+        return WeightedMethod::Sort;
+    }
+    // Reuse the sorted selection probe. Only strongly right-skewed,
+    // high-cardinality reports amortize a coarse histogram scan.
+    if groups.len() >= 32768
+        && len < 1usize << 31
+        && keys[54] - keys[32] > (keys[32] - keys[8]).saturating_mul(3)
+    {
+        return WeightedMethod::Coarse((64 - keys[54].leading_zeros()).saturating_sub(12));
+    }
+    WeightedMethod::Select
 }
 
 #[inline(never)]
@@ -476,6 +507,59 @@ fn weighted_selection_summary(
         max: max as f64 / 1e9,
         percentiles: values.map(|ns| ns as f64 / 1e9),
     }
+}
+
+// Reporting only, once after the benchmark measurement has stopped.
+#[cold]
+#[inline(never)]
+fn weighted_broad_histogram(
+    groups: &mut [(u64, usize)],
+    len: usize,
+    ranks: [usize; 9],
+    mean: f64,
+    shift: u32,
+) -> Option<super::LatencySummary> {
+    // len is the expanded population, bounded below the high marker bit
+    // by weighted_method. Every positive group weight fits the counters.
+    debug_assert!(len < 1usize << 31);
+    let bucket = |ns: u64| super::coarse_bucket(ns, shift);
+    let mut counts = [0u32; super::HISTOGRAM_BINS + 1];
+    for &(ns, weight) in groups.iter() {
+        counts[bucket(ns)] += weight as u32;
+    }
+    let mut plan = super::broad_plan(&mut counts, len, ranks, shift)?;
+    // The plan uses expanded ranks, but refine only the stored groups
+    // in marked buckets. The existing weighted selector interprets those
+    // ranks using their exact weights; no expanded sample copy is needed.
+    let mut j = 0;
+    if plan.selected_count != 0 {
+        for i in 0..groups.len() {
+            if counts[bucket(groups[i].0)] & super::HISTOGRAM_MARK != 0 {
+                groups.swap(i, j);
+                j += 1;
+            }
+        }
+        debug_assert_eq!(
+            groups[..j].iter().map(|g| g.1).sum::<usize>(),
+            plan.selected_total
+        );
+        let mut selected = [0u64; 11];
+        select_weighted_ranks(
+            &mut groups[..j],
+            &plan.selected_ranks[..plan.selected_count],
+            0,
+            &mut selected[..plan.selected_count],
+        );
+        for (k, ns) in selected.into_iter().enumerate().take(plan.selected_count) {
+            plan.values[plan.selected_positions[k]] = ns;
+        }
+    }
+    Some(super::LatencySummary {
+        min: plan.values[0] as f64 / 1e9,
+        mean,
+        max: plan.values[10] as f64 / 1e9,
+        percentiles: std::array::from_fn(|i| plan.values[i + 1] as f64 / 1e9),
+    })
 }
 
 // Resolve expanded-sample ranks in a sorted slice of weighted observations.
@@ -802,7 +886,10 @@ mod tests {
             combined.append(part);
         }
         let groups: Vec<_> = combined.groups().map(|(&ns, count)| (ns, count)).collect();
-        assert!(prefer_weighted_selection(&groups));
+        assert!(!matches!(
+            weighted_method(&groups, usize::MAX),
+            WeightedMethod::Sort
+        ));
         assert!(combined.extra > combined.stored_len());
         let mut sorted = expanded.clone();
         sorted.sort_unstable();
@@ -901,11 +988,180 @@ mod tests {
     fn weighted_strategy_keeps_sort_for_ordered_and_low_cardinality_inputs() {
         for size in [4095, 4096, 8193] {
             let sorted: Vec<_> = (0..size).map(|i| (i as u64, 4)).collect();
-            assert!(!prefer_weighted_selection(&sorted));
+            assert!(matches!(
+                weighted_method(&sorted, usize::MAX),
+                WeightedMethod::Sort
+            ));
             let reversed: Vec<_> = sorted.iter().rev().copied().collect();
-            assert!(!prefer_weighted_selection(&reversed));
+            assert!(matches!(
+                weighted_method(&reversed, usize::MAX),
+                WeightedMethod::Sort
+            ));
             let duplicates: Vec<_> = (0..size).map(|i| ((i * 17 % 32) as u64, 4)).collect();
-            assert!(!prefer_weighted_selection(&duplicates));
+            assert!(matches!(
+                weighted_method(&duplicates, usize::MAX),
+                WeightedMethod::Sort
+            ));
+        }
+    }
+
+    fn weighted_oracle(groups: &[(u64, usize)]) -> super::super::LatencySummary {
+        let mut sorted = groups.to_vec();
+        sorted.sort_unstable_by_key(|g| g.0);
+        let len = sorted.iter().map(|g| g.1).sum::<usize>();
+        let sum = sorted
+            .iter()
+            .map(|&(ns, weight)| u128::from(ns) * weight as u128)
+            .sum::<u128>();
+        let ranks = super::super::percentile_ranks(len);
+        let mut i = 0;
+        let mut end = sorted[0].1;
+        super::super::LatencySummary {
+            min: sorted[0].0 as f64 / 1e9,
+            mean: sum as f64 / len as f64 / 1e9,
+            max: sorted.last().unwrap().0 as f64 / 1e9,
+            percentiles: ranks.map(|rank| {
+                while rank >= end {
+                    i += 1;
+                    end += sorted[i].1;
+                }
+                sorted[i].0 as f64 / 1e9
+            }),
+        }
+    }
+
+    fn summary_bits(s: super::super::LatencySummary) -> [u64; 12] {
+        let mut bits = [0; 12];
+        bits[..3].copy_from_slice(&[s.min.to_bits(), s.mean.to_bits(), s.max.to_bits()]);
+        bits[3..].copy_from_slice(&s.percentiles.map(f64::to_bits));
+        bits
+    }
+
+    #[test]
+    fn weighted_coarse_histogram_is_exact_with_large_weights_and_extremes() {
+        // An exact-width bucket needs no refinement except the overflow
+        // bucket. Expanded counts approach the reserved marker bit.
+        let mut groups = vec![
+            (u64::MAX, 1),
+            (4096, 4),
+            (0, 1),
+            (123, (1usize << 31) - 10),
+            (4095, 2),
+        ];
+        let expected = summary_bits(weighted_oracle(&groups));
+        let len = groups.iter().map(|g| g.1).sum();
+        let mean = weighted_oracle(&groups).mean;
+        let actual = weighted_broad_histogram(
+            &mut groups,
+            len,
+            super::super::percentile_ranks(len),
+            mean,
+            0,
+        )
+        .unwrap();
+        assert_eq!(summary_bits(actual), expected);
+        // Coarse bins must refine the exact weighted ranks, including tied
+        // values, singleton extrema and a sparse overflow bucket.
+        let mut rng = 0x31ab_8d9c_7143_109bu64;
+        let mut groups: Vec<_> = (0..65537)
+            .map(|i| {
+                rng ^= rng << 13;
+                rng ^= rng >> 7;
+                rng ^= rng << 17;
+                let ns = if i == 0 {
+                    0
+                } else if i == 1 {
+                    u64::MAX
+                } else {
+                    (rng % 200_000) * 7
+                };
+                (
+                    ns,
+                    if i % 3 == 0 {
+                        1
+                    } else {
+                        4 + rng as usize % 125
+                    },
+                )
+            })
+            .collect();
+        let expected = summary_bits(weighted_oracle(&groups));
+        let len = groups.iter().map(|g| g.1).sum();
+        let mean = weighted_oracle(&groups).mean;
+        let mut before = groups.clone();
+        before.sort_unstable();
+        let actual = weighted_broad_histogram(
+            &mut groups,
+            len,
+            super::super::percentile_ranks(len),
+            mean,
+            10,
+        )
+        .unwrap();
+        assert_eq!(summary_bits(actual), expected);
+        groups.sort_unstable();
+        assert_eq!(groups, before);
+
+        // A poor histogram rejects before moving any group.
+        let mut groups = vec![(100, 8), (101, 16), (102, 32)];
+        let before = groups.clone();
+        let len = groups.iter().map(|g| g.1).sum();
+        assert!(
+            weighted_broad_histogram(
+                &mut groups,
+                len,
+                super::super::percentile_ranks(len),
+                weighted_oracle(&before).mean,
+                16
+            )
+            .is_none()
+        );
+        assert_eq!(groups, before);
+    }
+
+    #[test]
+    fn compressed_skewed_report_uses_exact_weighted_coarse_path() {
+        let mut samples = LatencySamples::default();
+        let mut rng = 0x574a_b1c6_0192_2bb1u64;
+        for worker in 0..3 {
+            let mut part = LatencySamples::default();
+            for i in 0..65537 {
+                rng ^= rng << 13;
+                rng ^= rng >> 7;
+                rng ^= rng << 17;
+                let ns = if i == 0 && worker == 0 {
+                    0
+                } else if i == 1 && worker == 0 {
+                    u64::MAX
+                } else if rng % 5 == 0 {
+                    1_000_000 + rng % 1_000_000
+                } else {
+                    100_000 + rng % 20_000
+                };
+                let weight = if i % 7 == 0 { 1 } else { 4 + rng as usize % 29 };
+                part.push_repeated(ns, weight);
+            }
+            samples.append(part);
+        }
+        let groups: Vec<_> = samples.groups().map(|(&ns, weight)| (ns, weight)).collect();
+        let len = samples.len();
+        assert!(matches!(
+            weighted_method(&groups, len),
+            WeightedMethod::Coarse(_)
+        ));
+        // Counts at or beyond the marker boundary stay with exact selection.
+        assert!(matches!(
+            weighted_method(&groups, 1usize << 31),
+            WeightedMethod::Select
+        ));
+        let expected = summary_bits(weighted_oracle(&groups));
+        let original = samples.clone();
+        for _ in 0..2 {
+            assert_eq!(summary_bits(samples.summary().unwrap()), expected);
+            assert_eq!(samples.sealed, original.sealed);
+            assert_eq!(samples.current, original.current);
+            assert_eq!(samples.repeats, original.repeats);
+            assert_eq!(samples.extra, original.extra);
         }
     }
 
