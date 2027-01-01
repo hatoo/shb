@@ -124,7 +124,235 @@ impl LatencySamples {
         self.current = other.current;
     }
 
+    // Large dense reports can retain their per-worker chunks. Probe the same
+    // exact histogram windows as the contiguous path, and materialize only
+    // the samples that actually need refinement. Ordered input needs no copy.
+    #[inline(never)]
+    fn chunked_summary(&mut self) -> Option<super::LatencySummary> {
+        let len = self.stored_len();
+        if !(32768..1usize << 31).contains(&len) {
+            return None;
+        }
+        let mut chunks = self.sealed.iter().chain(std::iter::once(&self.current));
+        let mut chunk = chunks.next()?;
+        let mut offset = 0;
+        let mut sample = std::array::from_fn(|i| {
+            let at = super::probe_index(len, i);
+            while at >= offset + chunk.len() {
+                offset += chunk.len();
+                chunk = chunks.next().unwrap();
+            }
+            chunk[at - offset]
+        });
+        // The probe only chooses an algorithm: verify order across every
+        // chunk boundary before returning exact order statistics.
+        if sample.is_sorted()
+            && let Some(summary) = self.chunked_ordered_summary(len, false)
+        {
+            return Some(summary);
+        }
+        if sample.is_sorted_by(|a, b| a >= b)
+            && let Some(summary) = self.chunked_ordered_summary(len, true)
+        {
+            return Some(summary);
+        }
+        sample.sort_unstable();
+        if let Some((first, hi, shift)) = super::narrow_window(&sample) {
+            return self.chunked_narrow_summary(len, first, hi, shift);
+        }
+        let shift = super::broad_shift(&sample)?;
+        let bucket = |ns: u64| super::coarse_bucket(ns, shift);
+        let mut counts = [0u32; super::HISTOGRAM_BINS + 1];
+        let mut sum = 0u128;
+        for chunk in self.sealed.iter().chain(std::iter::once(&self.current)) {
+            for &ns in chunk {
+                sum += u128::from(ns);
+                counts[bucket(ns)] += 1;
+            }
+        }
+        let ranks = super::percentile_ranks(len);
+        let mean = sum as f64 / len as f64 / 1e9;
+        let Some(plan) = super::broad_plan(&mut counts, len, ranks, shift) else {
+            // This unordered input already rejected the same histogram.
+            // Materialize only once, without repeating the histogram scan.
+            return Some(super::selection_summary(
+                self.make_contiguous(),
+                ranks,
+                mean,
+            ));
+        };
+        let mut selected = Vec::with_capacity(plan.selected_total);
+        if plan.selected_count != 0 {
+            for chunk in self.sealed.iter().chain(std::iter::once(&self.current)) {
+                for &ns in chunk {
+                    if counts[bucket(ns)] & super::HISTOGRAM_MARK != 0 {
+                        selected.push(ns);
+                    }
+                }
+            }
+        }
+        Some(plan.finish(&mut selected, mean))
+    }
+
+    #[inline(never)]
+    fn chunked_narrow_summary(
+        &mut self,
+        len: usize,
+        first: u64,
+        hi: u64,
+        shift: u32,
+    ) -> Option<super::LatencySummary> {
+        let window = super::NarrowWindow::new(first, hi, shift)?;
+        // Avoid a duplicate full scan on a poor narrow-window prediction.
+        // A larger staggered probe is still only a performance heuristic.
+        let mut chunks = self.sealed.iter().chain(std::iter::once(&self.current));
+        let mut chunk = chunks.next()?;
+        let mut offset = 0;
+        let stride = len / 128;
+        let mut misses = 0;
+        for i in 0..128 {
+            let at = i * stride + (i * 67 + i * i * 17) % stride;
+            while at >= offset + chunk.len() {
+                offset += chunk.len();
+                chunk = chunks.next().unwrap();
+            }
+            misses += usize::from(window.bin(chunk[at - offset]).is_none());
+            if misses > 8 {
+                return None;
+            }
+        }
+        let mut bins = [0u32; super::HISTOGRAM_BINS];
+        let mut outside = Vec::new();
+        let limit = len / 8;
+        for chunk in self.sealed.iter().chain(std::iter::once(&self.current)) {
+            for &ns in chunk {
+                if let Some(i) = window.bin(ns) {
+                    bins[i] += 1;
+                } else {
+                    if outside.len() == limit {
+                        drop(outside);
+                        let lat = self.make_contiguous();
+                        let mean = lat.iter().map(|&x| u128::from(x)).sum::<u128>() as f64
+                            / len as f64
+                            / 1e9;
+                        return Some(super::selection_summary(
+                            lat,
+                            super::percentile_ranks(len),
+                            mean,
+                        ));
+                    }
+                    outside.push(ns);
+                }
+            }
+        }
+        // Exact bins already contain the multiplicity of every inlier.
+        // Only occupied values are representable, so skip empty bins.
+        let sum = bins
+            .iter()
+            .enumerate()
+            .filter(|&(_, &count)| count != 0)
+            .map(|(i, &count)| u128::from(window.value(i)) * u128::from(count))
+            .sum::<u128>()
+            + outside.iter().map(|&ns| u128::from(ns)).sum::<u128>();
+        super::narrow_finish(
+            &bins,
+            &mut outside,
+            len,
+            sum as f64 / len as f64 / 1e9,
+            super::percentile_ranks(len),
+            window,
+        )
+    }
+
+    #[inline(never)]
+    fn chunked_ordered_summary(&self, len: usize, reverse: bool) -> Option<super::LatencySummary> {
+        // Reject unordered chunk endpoints cheaply before scanning any long
+        // ordered prefix. The full within-chunk scan is still required.
+        let mut last_endpoint = None;
+        for chunk in self
+            .sealed
+            .iter()
+            .chain(std::iter::once(&self.current))
+            .filter(|c| !c.is_empty())
+        {
+            let first = chunk[0];
+            let last = *chunk.last().unwrap();
+            if (if reverse { first < last } else { first > last })
+                || last_endpoint
+                    .is_some_and(|prev| if reverse { prev < first } else { prev > first })
+            {
+                return None;
+            }
+            last_endpoint = Some(last);
+        }
+        let mut prev = None;
+        let ranks = super::percentile_ranks(len);
+        let mut all_ranks = [0usize; 11];
+        all_ranks[1..10].copy_from_slice(&ranks);
+        all_ranks[10] = len - 1;
+        if reverse {
+            all_ranks.reverse();
+            for rank in &mut all_ranks {
+                *rank = len - 1 - *rank;
+            }
+        }
+        let mut values = [0u64; 11];
+        let mut sum = 0u128;
+        let mut offset = 0;
+        let mut pos = 0;
+        for chunk in self.sealed.iter().chain(std::iter::once(&self.current)) {
+            if chunk.is_empty() {
+                continue;
+            }
+            if let Some(last) = prev
+                && (if reverse {
+                    last < chunk[0]
+                } else {
+                    last > chunk[0]
+                })
+            {
+                return None;
+            }
+            if if reverse {
+                !super::is_nonincreasing(chunk)
+            } else {
+                !chunk.is_sorted()
+            } {
+                return None;
+            }
+            prev = chunk.last().copied();
+            sum += chunk.iter().map(|&x| u128::from(x)).sum::<u128>();
+            while pos < all_ranks.len() && all_ranks[pos] < offset + chunk.len() {
+                values[pos] = chunk[all_ranks[pos] - offset];
+                pos += 1;
+            }
+            offset += chunk.len();
+        }
+        debug_assert_eq!(pos, all_ranks.len());
+        if reverse {
+            values.reverse();
+        }
+        Some(super::LatencySummary {
+            min: values[0] as f64 / 1e9,
+            mean: sum as f64 / len as f64 / 1e9,
+            max: values[10] as f64 / 1e9,
+            percentiles: std::array::from_fn(|i| values[i + 1] as f64 / 1e9),
+        })
+    }
+
+    #[inline(never)]
     pub fn summary(&mut self) -> Option<super::LatencySummary> {
+        if self.extra == 0
+            && !self.sealed.is_empty()
+            && let Some(summary) = self.chunked_summary()
+        {
+            return Some(summary);
+        }
+        self.summary_fallback()
+    }
+
+    #[inline(never)]
+    fn summary_fallback(&mut self) -> Option<super::LatencySummary> {
         // A weighted pair occupies two words. Keep the existing selection
         // path when the dense representation is smaller.
         if self.extra <= self.stored_len() {
@@ -329,6 +557,157 @@ impl<const N: usize> PartialEq<[u64; N]> for LatencySamples {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn dense_chunks(values: &[u64]) -> LatencySamples {
+        let mut combined = LatencySamples::default();
+        // Worker boundaries are deliberately unrelated to CHUNK_SAMPLES.
+        for (worker, size) in [3, 8197, 319, values.len() - 8519].into_iter().enumerate() {
+            let mut part = LatencySamples::default();
+            part.reserve_first_chunk(1 + worker * 19);
+            let from = combined.len();
+            for &value in &values[from..from + size] {
+                part.push(value);
+            }
+            combined.append(part);
+        }
+        combined
+    }
+
+    fn assert_dense_summary(samples: &mut LatencySamples, values: &[u64]) {
+        let mut sorted = values.to_vec();
+        sorted.sort_unstable();
+        let len = sorted.len();
+        let expected = [
+            sorted[0] as f64 / 1e9,
+            sorted.iter().map(|&x| u128::from(x)).sum::<u128>() as f64 / len as f64 / 1e9,
+            sorted[len - 1] as f64 / 1e9,
+        ]
+        .into_iter()
+        .chain(super::super::percentile_ranks(len).map(|i| sorted[i] as f64 / 1e9))
+        .map(f64::to_bits)
+        .collect::<Vec<_>>();
+        for _ in 0..2 {
+            let got = samples.summary().unwrap();
+            assert_eq!(
+                [got.min, got.mean, got.max]
+                    .into_iter()
+                    .chain(got.percentiles)
+                    .map(f64::to_bits)
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            let mut actual = samples.iter().copied().collect::<Vec<_>>();
+            actual.sort_unstable();
+            assert_eq!(actual, sorted);
+        }
+    }
+
+    #[test]
+    fn chunked_exact_reports_retain_original_chunks_and_all_bits() {
+        const N: usize = 65_537;
+        let mut seed = 0x7939_e645_37ea_91e1u64;
+        let mut random = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let mut narrow: Vec<_> = (0..N).map(|_| u64::MAX - random() % 128 * 16).collect();
+        narrow[1] = 0;
+        narrow[N - 2] = u64::MAX - 3;
+        narrow[N - 3] = u64::MAX - 100_000;
+        let mut broad: Vec<_> = (0..N)
+            .map(|_| {
+                let x = random();
+                if x % 5 == 0 {
+                    1_000_000 + x % 1_000_000
+                } else {
+                    100_000 + x % 20_000
+                }
+            })
+            .collect();
+        broad[1] = 0;
+        broad[2] = u64::MAX;
+        for values in [
+            narrow,
+            broad,
+            (0..N).map(|i| i as u64).collect(),
+            (0..N).map(|i| u64::MAX - i as u64).collect(),
+            vec![u64::MAX; N],
+            (0..N)
+                .map(|i| if i % 3 == 0 { 0 } else { 1u64 << 63 })
+                .collect(),
+        ] {
+            let mut samples = dense_chunks(&values);
+            let addresses: Vec<_> = samples.iter().map(|v| v as *const u64).collect();
+            assert!(samples.chunked_summary().is_some());
+            assert_dense_summary(&mut samples, &values);
+            assert_eq!(samples.iter().copied().collect::<Vec<_>>(), values);
+            assert_eq!(
+                samples.iter().map(|v| v as *const u64).collect::<Vec<_>>(),
+                addresses
+            );
+            assert!(!samples.sealed.is_empty());
+        }
+    }
+
+    #[test]
+    fn chunked_probe_never_assumes_order_at_worker_boundaries() {
+        let n = 65_537;
+        let mut values: Vec<_> = (0..n).map(|i| i as u64).collect();
+        // Neither inversion is in the original probe, one crosses a worker
+        // boundary. The exact summary must not treat this as ordered.
+        values.swap(2, 3);
+        values.swap(8518, 8519);
+        let mut samples = dense_chunks(&values);
+        assert!(samples.chunked_ordered_summary(n, false).is_none());
+        assert_dense_summary(&mut samples, &values);
+        values.reverse();
+        let mut samples = dense_chunks(&values);
+        assert!(samples.chunked_ordered_summary(n, true).is_none());
+        assert_dense_summary(&mut samples, &values);
+    }
+
+    #[test]
+    fn chunked_histogram_fallback_preserves_every_sample_after_misleading_probes() {
+        let n = 65_536;
+        // The first and larger probe both see only inliers, despite a quarter
+        // of the actual values missing the narrow quantized window.
+        let mut values: Vec<_> = (0..n)
+            .map(|i| {
+                if i % 4 == 0 {
+                    u64::MAX
+                } else {
+                    100_000 + (i % 127) as u64
+                }
+            })
+            .collect();
+        for i in 0..32 {
+            values[super::super::probe_index(n, i)] = 100_000 + (i * 53 % 127) as u64;
+        }
+        let stride = n / 128;
+        for i in 0..128 {
+            values[i * stride + (i * 67 + i * i * 17) % stride] = 100_000 + (i * 41 % 127) as u64;
+        }
+        let mut samples = dense_chunks(&values);
+        assert!(samples.chunked_summary().is_some()); // after exact fallback
+        assert!(samples.sealed.is_empty());
+        assert_dense_summary(&mut samples, &values);
+        // The coarse probe selects a huge bucket; direct fallback must not
+        // lose a value, duplicate an index, or round the mean.
+        let mut values: Vec<_> = (0..n).map(|i| 100_000 + (i % 127) as u64).collect();
+        for i in 0..32 {
+            values[super::super::probe_index(n, i)] = if i % 5 == 0 {
+                1_000_000_000 + i as u64 * 100_000_000
+            } else {
+                100_000 + (i * 53 % 127) as u64
+            };
+        }
+        let mut samples = dense_chunks(&values);
+        assert!(samples.chunked_summary().is_some());
+        assert!(samples.sealed.is_empty());
+        assert_dense_summary(&mut samples, &values);
+    }
 
     #[test]
     fn weighted_summary_matches_expanded_samples_across_workers() {

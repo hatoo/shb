@@ -1,0 +1,9 @@
+[package]
+name = "chunked-latency-summary"
+version = "0.1.0"
+edition = "2024"
+[dependencies]
+mimalloc = { version = "=0.1.52", default-features = false, features = ["no_thp"] }
+[profile.release]
+lto = "fat"
+codegen-units = 1

@@ -218,6 +218,19 @@ pub fn latency_summary(latencies_ns: &mut [u64]) -> Option<LatencySummary> {
     })
 }
 
+// An unordered chunked input already tried and rejected the histogram.
+fn selection_summary(lat: &mut [u64], ranks: [usize; 9], mean: f64) -> LatencySummary {
+    select_ranks(lat, &ranks, 0);
+    // Everything outside these boundary partitions lies between the lowest
+    // and highest selected percentiles.
+    LatencySummary {
+        min: *lat[..=ranks[0]].iter().min().unwrap() as f64 / 1e9,
+        mean,
+        max: *lat[ranks[ranks.len() - 1]..].iter().max().unwrap() as f64 / 1e9,
+        percentiles: ranks.map(|rank| lat[rank] as f64 / 1e9),
+    }
+}
+
 // Confirm descending samples in groups so the ordered fast path needs
 // fewer loop branches. The boundary to the previous group is also checked.
 #[inline(never)]
@@ -239,6 +252,60 @@ fn is_nonincreasing(lat: &[u64]) -> bool {
     true
 }
 
+const HISTOGRAM_BINS: usize = 4096;
+const HISTOGRAM_MARK: u32 = 1 << 31;
+
+// Stagger the offsets to avoid aliasing periodic cohorts.
+fn probe_index(len: usize, i: usize) -> usize {
+    if i == 31 {
+        len - 1
+    } else {
+        let stride = len / 32;
+        i * stride + (i * 257 + i * i * 31) % stride
+    }
+}
+
+#[derive(Clone, Copy)]
+struct NarrowWindow {
+    start: u64,
+    shift: u32,
+    residue: u64,
+    mask: u64,
+}
+
+impl NarrowWindow {
+    fn new(first: u64, hi: u64, shift: u32) -> Option<Self> {
+        let lo = first >> shift;
+        let span = (hi >> shift) - lo;
+        if span >= HISTOGRAM_BINS as u64 {
+            return None;
+        }
+        let mask = (1u64 << shift) - 1;
+        Some(Self {
+            start: lo.saturating_sub((HISTOGRAM_BINS as u64 - 1 - span) / 2),
+            shift,
+            residue: first & mask,
+            mask,
+        })
+    }
+
+    #[inline]
+    fn bin(self, ns: u64) -> Option<usize> {
+        let i = (ns >> self.shift).wrapping_sub(self.start);
+        (ns & self.mask == self.residue && i < HISTOGRAM_BINS as u64).then_some(i as usize)
+    }
+
+    #[inline]
+    fn value(self, i: usize) -> u64 {
+        ((self.start + i as u64) << self.shift) | self.residue
+    }
+}
+
+#[inline]
+fn coarse_bucket(ns: u64, shift: u32) -> usize {
+    (ns >> shift).min(HISTOGRAM_BINS as u64) as usize
+}
+
 // Exact post-run histogram selection. Sampling chooses an algorithm/window
 // only; no sampled or rounded value participates in the reported ranks.
 #[inline(never)]
@@ -248,18 +315,19 @@ fn histogram_summary(lat: &mut [u64], ranks: [usize; 9], mean: f64) -> Option<La
     if lat.len() < 32768 || lat.len() >= 1usize << 31 {
         return None;
     }
-    let stride = lat.len() / 32;
-    let mut sample: [u64; 32] = std::array::from_fn(|i| {
-        if i == 31 {
-            lat[lat.len() - 1]
-        } else {
-            // Stagger the offsets to avoid aliasing periodic cohorts.
-            lat[i * stride + (i * 257 + i * i * 31) % stride]
-        }
-    });
+    let mut sample: [u64; 32] = std::array::from_fn(|i| lat[probe_index(lat.len(), i)]);
     sample.sort_unstable();
-    // Prefer a window covering the entire probe. Only try trimming it
-    // when a few sampled outliers would otherwise hide a narrow range.
+    if let Some((first, hi, shift)) = narrow_window(&sample) {
+        return narrow_summary(lat, ranks, mean, first, hi, shift);
+    }
+    // Only try coarse buckets on high-cardinality right-skewed latency data.
+    // Uniform, broad low-cardinality and small inputs keep the existing
+    // selection path: the extra histogram scan would often cost more.
+    broad_summary(lat, ranks, mean, broad_shift(&sample)?)
+}
+
+fn narrow_window(sample: &[u64; 32]) -> Option<(u64, u64, u32)> {
+    // Prefer the whole probe. Trim only when a few outliers hide a narrow range.
     let chosen = sample.windows(28).min_by_key(|w| w[27] - w[0]).unwrap();
     for window in [&sample[..], chosen] {
         let first = window[0];
@@ -267,20 +335,20 @@ fn histogram_summary(lat: &mut [u64], ranks: [usize; 9], mean: f64) -> Option<La
         let vary = window.iter().fold(0u64, |bits, &x| bits | (first ^ x));
         let shift = if vary == 0 { 0 } else { vary.trailing_zeros() };
         // Values outside the sampled window are not discarded.
-        if (hi >> shift) - (first >> shift) < 4096 {
-            return narrow_summary(lat, ranks, mean, first, hi, shift);
+        if (hi >> shift) - (first >> shift) < HISTOGRAM_BINS as u64 {
+            return Some((first, hi, shift));
         }
     }
-    // Only try coarse buckets on high-cardinality right-skewed latency data.
-    // Uniform, broad low-cardinality and small inputs keep the existing
-    // selection path: the extra histogram scan would often cost more.
+    None
+}
+
+fn broad_shift(sample: &[u64; 32]) -> Option<u32> {
     if sample.windows(2).filter(|w| w[0] != w[1]).count() < 24
         || sample[27] - sample[16] <= (sample[16] - sample[4]).saturating_mul(2)
     {
         return None;
     }
-    let shift = (64 - sample[27].leading_zeros()).saturating_sub(12);
-    broad_summary(lat, ranks, mean, shift)
+    Some((64 - sample[27].leading_zeros()).saturating_sub(12))
 }
 // A bounded exact histogram for the central values, plus an in-place
 // outlier partition. Sorting just those exceptions recovers their exact
@@ -294,17 +362,8 @@ fn narrow_summary(
     hi: u64,
     shift: u32,
 ) -> Option<LatencySummary> {
-    const BINS: usize = 4096;
-    let mask = (1u64 << shift) - 1;
-    let residue = first & mask;
-    let lo = first >> shift;
-    let hi = hi >> shift;
-    let span = hi - lo;
-    if span >= BINS as u64 {
-        return None;
-    }
-    let start = lo.saturating_sub((BINS as u64 - 1 - span) / 2);
-    let mut bins = [0u32; BINS];
+    let window = NarrowWindow::new(first, hi, shift)?;
+    let mut bins = [0u32; HISTOGRAM_BINS];
     let mut outside_len = 0;
     // If too many samples miss the window, fall back without losing any.
     let limit = lat.len() / 8;
@@ -313,9 +372,8 @@ fn narrow_summary(
     // is unchanged, and only the outliers occupy the leading slice.
     for j in 0..lat.len() {
         let ns = lat[j];
-        let i = (ns >> shift).wrapping_sub(start);
-        if ns & mask == residue && i < BINS as u64 {
-            bins[i as usize] += 1;
+        if let Some(i) = window.bin(ns) {
+            bins[i] += 1;
         } else {
             if outside_len == limit {
                 return None;
@@ -324,11 +382,23 @@ fn narrow_summary(
             outside_len += 1;
         }
     }
+    let lat_len = lat.len();
     let outside = &mut lat[..outside_len];
+    narrow_finish(&bins, outside, lat_len, mean, ranks, window)
+}
+
+fn narrow_finish(
+    bins: &[u32; HISTOGRAM_BINS],
+    outside: &mut [u64],
+    len: usize,
+    mean: f64,
+    ranks: [usize; 9],
+    window: NarrowWindow,
+) -> Option<LatencySummary> {
     outside.sort_unstable();
     let min_bin = bins.iter().position(|&n| n != 0)?;
     let max_bin = bins.iter().rposition(|&n| n != 0)?;
-    let ns = |i: usize| ((start + i as u64) << shift) | residue;
+    let ns = |i: usize| window.value(i);
     let min = outside.first().map_or(ns(min_bin), |&x| x.min(ns(min_bin)));
     let max = outside.last().map_or(ns(max_bin), |&x| x.max(ns(max_bin)));
     let mut values = [0u64; 9];
@@ -363,7 +433,7 @@ fn narrow_summary(
         oi += 1;
     }
     debug_assert_eq!(rank, ranks.len());
-    debug_assert_eq!(end, lat.len());
+    debug_assert_eq!(end, len);
     Some(LatencySummary {
         min: min as f64 / 1e9,
         mean,
@@ -383,17 +453,42 @@ fn broad_summary(
     shift: u32,
 ) -> Option<LatencySummary> {
     // The caller bounds the count, leaving the high bit free as a marker.
-    const MARK: u32 = 1 << 31;
-    const BINS: usize = 4096;
-    let bucket = |ns: u64| (ns >> shift).min(BINS as u64) as usize;
-    let mut all_ranks = [0usize; 11];
-    all_ranks[1..10].copy_from_slice(&ranks);
-    all_ranks[10] = lat.len() - 1;
-    let ranks = all_ranks;
-    let mut counts = [0u32; BINS + 1];
+    let bucket = |ns: u64| coarse_bucket(ns, shift);
+    let mut counts = [0u32; HISTOGRAM_BINS + 1];
     for &ns in lat.iter() {
         counts[bucket(ns)] += 1;
     }
+    let plan = broad_plan(&mut counts, lat.len(), ranks, shift)?;
+    let mut j = 0;
+    if plan.selected_count != 0 {
+        for i in 0..lat.len() {
+            if counts[bucket(lat[i])] & HISTOGRAM_MARK != 0 {
+                lat.swap(i, j);
+                j += 1;
+            }
+        }
+    }
+    Some(plan.finish(&mut lat[..j], mean))
+}
+
+struct BroadPlan {
+    values: [u64; 11],
+    selected_ranks: [usize; 11],
+    selected_positions: [usize; 11],
+    selected_count: usize,
+    selected_total: usize,
+}
+
+fn broad_plan(
+    counts: &mut [u32; HISTOGRAM_BINS + 1],
+    len: usize,
+    ranks: [usize; 9],
+    shift: u32,
+) -> Option<BroadPlan> {
+    let mut all_ranks = [0usize; 11];
+    all_ranks[1..10].copy_from_slice(&ranks);
+    all_ranks[10] = len - 1;
+    let ranks = all_ranks;
     let exact = shift == 0;
     let mut values = [0u64; 11];
     let mut selected_ranks = [0usize; 11];
@@ -402,7 +497,7 @@ fn broad_summary(
         (0usize, 0usize, 0usize, 0usize);
     for (bin, count) in counts.iter_mut().enumerate() {
         let end = prefix + *count as usize;
-        let needs_select = !exact || bin == BINS;
+        let needs_select = !exact || bin == HISTOGRAM_BINS;
         let prev = rank;
         while rank < ranks.len() && ranks[rank] < end {
             if needs_select {
@@ -416,37 +511,40 @@ fn broad_summary(
         }
         if needs_select && prev != rank {
             selected_total += *count as usize;
-            *count |= MARK;
+            *count |= HISTOGRAM_MARK;
         }
         prefix = end;
     }
     debug_assert_eq!(rank, ranks.len());
-    debug_assert_eq!(prefix, lat.len());
+    debug_assert_eq!(prefix, len);
     // A poor histogram should not perform a second scan and another large
     // selection. No sample has been moved yet.
-    if selected_total > lat.len() / 2 {
+    if selected_total > len / 2 {
         return None;
     }
-    if selected_count != 0 {
-        let mut j = 0;
-        for i in 0..lat.len() {
-            if counts[bucket(lat[i])] & MARK != 0 {
-                lat.swap(i, j);
-                j += 1;
-            }
+    Some(BroadPlan {
+        values,
+        selected_ranks,
+        selected_positions,
+        selected_count,
+        selected_total,
+    })
+}
+
+impl BroadPlan {
+    fn finish(mut self, selected: &mut [u64], mean: f64) -> LatencySummary {
+        debug_assert_eq!(selected.len(), self.selected_total);
+        select_ranks(selected, &self.selected_ranks[..self.selected_count], 0);
+        for k in 0..self.selected_count {
+            self.values[self.selected_positions[k]] = selected[self.selected_ranks[k]];
         }
-        debug_assert_eq!(j, selected_total);
-        select_ranks(&mut lat[..j], &selected_ranks[..selected_count], 0);
-        for k in 0..selected_count {
-            values[selected_positions[k]] = lat[selected_ranks[k]];
+        LatencySummary {
+            min: self.values[0] as f64 / 1e9,
+            mean,
+            max: self.values[10] as f64 / 1e9,
+            percentiles: std::array::from_fn(|i| self.values[i + 1] as f64 / 1e9),
         }
     }
-    Some(LatencySummary {
-        min: values[0] as f64 / 1e9,
-        mean,
-        max: values[10] as f64 / 1e9,
-        percentiles: std::array::from_fn(|i| values[i + 1] as f64 / 1e9),
-    })
 }
 
 /// Place each requested order statistic at its original index. Ranks are

@@ -11,6 +11,9 @@ p.add_argument('--reverse', action='store_true')
 p.add_argument('--scale', type=int, default=1)
 p.add_argument('--cases', nargs='+', choices=['h1','h2'], default=['h1','h2'])
 p.add_argument('--seed', type=int, help='Randomize balanced pair starts with this seed')
+p.add_argument("--connections",type=int,default=64)
+p.add_argument("--peer-cpus",default="0-3")
+p.add_argument("--client-cpu",default="6")
 a = p.parse_args()
 bins = {'base': str(a.baseline.resolve()), 'cand': str(a.candidate.resolve())}
 
@@ -20,7 +23,7 @@ def run(case, variant):
     with tempfile.TemporaryDirectory() as dirname:
         err = pathlib.Path(dirname) / 'err'
         with err.open('w') as serr:
-            cmd = ['taskset', '-c', '0-3', str(a.h1peer.resolve()), '127.0.0.1:0', '64', 'fields'] if h1 else ['taskset', '-c', '0', str(a.h2peer.resolve()), '0', '128', str(n // 128), '0']
+            cmd = ['taskset', '-c', a.peer_cpus, str(a.h1peer.resolve()), '127.0.0.1:0', '64', 'fields'] if h1 else ['taskset', '-c', '0', str(a.h2peer.resolve()), '0', '128', str(n // 128), '0']
             peer = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=serr, text=True)
             try:
                 ready = peer.stdout.readline().strip()
@@ -30,7 +33,7 @@ def run(case, variant):
                 else:
                     assert ready.startswith('READY '), ready
                     address = '127.0.0.1:' + ready.split()[1]
-                cli = ['taskset', '-c', '6', bins[variant], '-j', '-t', '1', '-n', str(n), '-c', '64' if h1 else '1', '--timeout', '10s']
+                cli = ['taskset', '-c', a.client_cpu, bins[variant], '-j', '-t', '1', '-n', str(n), '-c', str(a.connections) if h1 else '1', '--timeout', '10s']
                 if not h1:
                     cli += ['--http2', '-p', '128']
                 cli += ['http://' + address + '/']
