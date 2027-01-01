@@ -13,9 +13,11 @@ p.add_argument('--reverse', action='store_true')
 p.add_argument('--scale', type=int, default=1)
 p.add_argument('--cases', nargs='+', choices=['h1','h2','h1-traced','h2-traced'], default=['h1-traced','h2-traced','h1','h2'])
 p.add_argument('--seed', type=int, help='Randomize balanced pair starts with this seed')
+p.add_argument('--client-cpu', default='6')
+p.add_argument('--h2-peer-cpu', default='0')
 a = p.parse_args()
 bins = {'base': str(a.baseline.resolve()), 'cand': str(a.candidate.resolve())}
-print(json.dumps(dict(meta=True, binaries={v: hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest() for v,path in bins.items()}, pairs=a.pairs, scale=a.scale, seed=a.seed, reverse=a.reverse)), flush=True)
+print(json.dumps(dict(meta=True, binaries={v: hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest() for v,path in bins.items()}, pairs=a.pairs, scale=a.scale, seed=a.seed, reverse=a.reverse, client_cpu=a.client_cpu, h2_peer_cpu=a.h2_peer_cpu)), flush=True)
 
 def run(case, variant):
     h1 = case.startswith('h1')
@@ -24,7 +26,7 @@ def run(case, variant):
     with tempfile.TemporaryDirectory() as dirname:
         err = pathlib.Path(dirname) / 'err'
         with err.open('w') as serr:
-            cmd = ['taskset', '-c', '0-3', str(a.h1peer.resolve()), '127.0.0.1:0', '64', 'fields'] if h1 else ['taskset', '-c', '0', str(a.h2peer.resolve()), '0', '128', str(n // 128), '0']
+            cmd = ['taskset', '-c', '0-3', str(a.h1peer.resolve()), '127.0.0.1:0', '64', 'fields'] if h1 else ['taskset', '-c', a.h2_peer_cpu, str(a.h2peer.resolve()), '0', '128', str(n // 128), '0']
             peer = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=serr, text=True)
             try:
                 ready = peer.stdout.readline().strip()
@@ -34,7 +36,7 @@ def run(case, variant):
                 else:
                     assert ready.startswith('READY '), ready
                     address = '127.0.0.1:' + ready.split()[1]
-                cli = ['taskset', '-c', '6', bins[variant], '-j', '-t', '1', '-n', str(n), '-c', '64' if h1 else '1', '--timeout', '10s']
+                cli = ['taskset', '-c', a.client_cpu, bins[variant], '-j', '-t', '1', '-n', str(n), '-c', '64' if h1 else '1', '--timeout', '10s']
                 if not h1:
                     cli += ['--http2', '-p', '128']
                 if traced:

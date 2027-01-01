@@ -176,11 +176,12 @@ impl Output {
         }
         let properties = Arc::new(properties.build());
         let mut writer = SerializedFileWriter::new(self.file, schema, properties)?;
+        let mut scratch = ColumnScratch::default();
         for (worker, slot) in self.slots.into_iter().enumerate() {
             let data = slot.lock().unwrap_or_else(|p| p.into_inner()).take();
             if let Some(data) = data {
                 for chunk in data.chunks {
-                    write_chunk(&mut writer, worker as u64, &chunk)?;
+                    write_chunk(&mut writer, worker as u64, &chunk, &mut scratch)?;
                 }
             }
         }
@@ -217,57 +218,95 @@ fn difference(end: u64, start: u64) -> u64 {
     }
 }
 
+fn write_int_column<const OPTIONAL: bool>(
+    group: &mut parquet::file::writer::SerializedRowGroupWriter<'_, File>,
+    records: &[Record],
+    values: &mut Vec<i64>,
+    levels: &mut Vec<i16>,
+    mut project: impl FnMut(&Record) -> u64,
+) -> Result<()> {
+    values.clear();
+    levels.clear();
+    if OPTIONAL {
+        // The value buffer is compacted in place as it is filled. Before
+        // processing row i, written <= i: even a null can safely write the
+        // next unused slot. Only present values advance it and the final
+        // truncate removes all unused slots. Definition levels remain dense.
+        values.resize(records.len(), 0);
+        levels.resize(records.len(), 0);
+        let mut written = 0;
+        for (r, level) in records.iter().zip(levels.iter_mut()) {
+            let value = project(r);
+            let valid = value != MISSING;
+            *level = i16::from(valid);
+            values[written] = value as i64;
+            written += usize::from(valid);
+        }
+        values.truncate(written);
+    } else {
+        values.extend(records.iter().map(|r| project(r) as i64));
+    }
+    let mut column = group.next_column()?.unwrap();
+    column
+        .typed::<Int64Type>()
+        .write_batch(values, OPTIONAL.then_some(levels.as_slice()), None)?;
+    column.close()?;
+    Ok(())
+}
+
+#[derive(Default)]
+struct ColumnScratch {
+    values: Vec<i64>,
+    levels: Vec<i16>,
+    outcomes: Vec<ByteArray>,
+    kinds: Vec<Outcome>,
+}
+
 fn write_chunk(
     writer: &mut SerializedFileWriter<File>,
     worker: u64,
     records: &[Record],
+    scratch: &mut ColumnScratch,
 ) -> Result<()> {
     let mut group = writer.next_row_group()?;
-    let mut values = Vec::with_capacity(records.len());
-    let mut levels = Vec::with_capacity(records.len());
-    for index in 0..14 {
-        let optional = !matches!(index, 0 | 1 | 9);
-        values.clear();
-        levels.clear();
-        for r in records {
-            let value = match index {
-                0 => worker,
-                1 => r.id,
-                2 => r.connection,
-                3 => r.generation,
-                4 => r.stream,
-                5 => r.scheduled,
-                6 => r.admitted,
-                7 => r.start,
-                8 => r.end,
-                9 => r.observed,
-                10 => difference(r.end, r.start),
-                11 => difference(r.end, r.scheduled),
-                12 => difference(r.start, r.scheduled),
-                13 => {
-                    if r.status == 0 {
-                        MISSING
-                    } else {
-                        u64::from(r.status)
-                    }
-                }
-                _ => unreachable!(),
-            };
-            if optional {
-                levels.push(i16::from(value != MISSING));
-            }
-            if !optional || value != MISSING {
-                values.push(value as i64);
-            }
+    let values = &mut scratch.values;
+    let levels = &mut scratch.levels;
+    values.clear();
+    levels.clear();
+    values.reserve(records.len());
+    levels.reserve(records.len());
+    write_int_column::<false>(&mut group, records, values, levels, |_: &Record| worker)?;
+    write_int_column::<false>(&mut group, records, values, levels, |r: &Record| r.id)?;
+    write_int_column::<true>(&mut group, records, values, levels, |r: &Record| {
+        r.connection
+    })?;
+    write_int_column::<true>(&mut group, records, values, levels, |r: &Record| {
+        r.generation
+    })?;
+    write_int_column::<true>(&mut group, records, values, levels, |r: &Record| r.stream)?;
+    write_int_column::<true>(&mut group, records, values, levels, |r: &Record| {
+        r.scheduled
+    })?;
+    write_int_column::<true>(&mut group, records, values, levels, |r: &Record| r.admitted)?;
+    write_int_column::<true>(&mut group, records, values, levels, |r: &Record| r.start)?;
+    write_int_column::<true>(&mut group, records, values, levels, |r: &Record| r.end)?;
+    write_int_column::<false>(&mut group, records, values, levels, |r: &Record| r.observed)?;
+    write_int_column::<true>(&mut group, records, values, levels, |r: &Record| {
+        difference(r.end, r.start)
+    })?;
+    write_int_column::<true>(&mut group, records, values, levels, |r: &Record| {
+        difference(r.end, r.scheduled)
+    })?;
+    write_int_column::<true>(&mut group, records, values, levels, |r: &Record| {
+        difference(r.start, r.scheduled)
+    })?;
+    write_int_column::<true>(&mut group, records, values, levels, |r: &Record| {
+        if r.status == 0 {
+            MISSING
+        } else {
+            u64::from(r.status)
         }
-        let mut column = group.next_column()?.unwrap();
-        column.typed::<Int64Type>().write_batch(
-            &values,
-            optional.then_some(levels.as_slice()),
-            None,
-        )?;
-        column.close()?;
-    }
+    })?;
     static OUTCOMES: std::sync::OnceLock<[ByteArray; 10]> = std::sync::OnceLock::new();
     let names = OUTCOMES.get_or_init(|| {
         [
@@ -284,14 +323,31 @@ fn write_chunk(
         ]
         .map(|outcome| ByteArray::from(outcome.name()))
     });
-    let outcomes: Vec<ByteArray> = records
-        .iter()
-        .map(|r| names[r.outcome as usize].clone())
-        .collect();
+    scratch
+        .outcomes
+        .reserve(records.len().saturating_sub(scratch.outcomes.len()));
+    scratch
+        .kinds
+        .reserve(records.len().saturating_sub(scratch.kinds.len()));
+    // Keep ByteArray handles for the same outcome in each physical slot.
+    // A typical all-success trace can reuse the same 8192 handles for
+    // every full row group, avoiding atomic refcount increments/decrements.
+    for (i, r) in records.iter().enumerate() {
+        if i < scratch.kinds.len() {
+            if scratch.kinds[i] != r.outcome {
+                scratch.kinds[i] = r.outcome;
+                scratch.outcomes[i] = names[r.outcome as usize].clone();
+            }
+        } else {
+            scratch.kinds.push(r.outcome);
+            scratch.outcomes.push(names[r.outcome as usize].clone());
+        }
+    }
+    let outcomes = &scratch.outcomes[..records.len()];
     let mut column = group.next_column()?.unwrap();
     column
         .typed::<ByteArrayType>()
-        .write_batch(&outcomes, None, None)?;
+        .write_batch(outcomes, None, None)?;
     column.close()?;
     group.close()?;
     Ok(())
@@ -890,6 +946,108 @@ mod tests {
         assert_eq!(actual, expected);
         drop(reader);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn projection_scratch_reuses_slots_across_partial_groups_and_all_outcomes() {
+        use parquet::file::reader::{FileReader, SerializedFileReader};
+        use parquet::record::Field;
+
+        let path = std::env::temp_dir().join(format!(
+            "shb-trace-projection-{}.parquet",
+            std::process::id()
+        ));
+        let output = Output::new(&path, 3).unwrap();
+        let kinds = [
+            Outcome::Success,
+            Outcome::Error,
+            Outcome::Timeout,
+            Outcome::ConnectError,
+            Outcome::Reset,
+            Outcome::Rejected,
+            Outcome::Unresolved,
+            Outcome::Cancelled,
+            Outcome::Aborted,
+            Outcome::Queued,
+        ];
+        let mut expected = Vec::new();
+        let opt = |v| {
+            if v == MISSING {
+                Field::Null
+            } else {
+                Field::ULong(v)
+            }
+        };
+        for (worker, size) in [CHUNK + 3, 5, CHUNK + 7].into_iter().enumerate() {
+            let mut data = Data::default();
+            for i in 0..size {
+                // Change outcome at every position when switching workers/groups.
+                // Vary nulls independently and leave every field null in some rows.
+                let outcome = kinds[(i + worker * 3 + i / CHUNK) % kinds.len()];
+                let value = |offset| {
+                    if (i + offset + worker) % 3 == 0 {
+                        MISSING
+                    } else {
+                        (1u64 << 63) + i as u64 + offset as u64
+                    }
+                };
+                let r = Record {
+                    id: i as u64,
+                    connection: value(0),
+                    stream: value(1),
+                    generation: value(2),
+                    scheduled: value(3),
+                    admitted: value(4),
+                    start: value(5),
+                    end: value(6),
+                    observed: (1u64 << 63) + i as u64 + 50,
+                    status: if i % 4 == 0 { 0 } else { 200 + i as u16 % 300 },
+                    outcome,
+                };
+                expected.push(vec![
+                    Field::ULong(worker as u64),
+                    Field::ULong(r.id),
+                    opt(r.connection),
+                    opt(r.generation),
+                    opt(r.stream),
+                    opt(r.scheduled),
+                    opt(r.admitted),
+                    opt(r.start),
+                    opt(r.end),
+                    Field::ULong(r.observed),
+                    opt(difference(r.end, r.start)),
+                    opt(difference(r.end, r.scheduled)),
+                    opt(difference(r.start, r.scheduled)),
+                    if r.status == 0 {
+                        Field::Null
+                    } else {
+                        Field::ULong(u64::from(r.status))
+                    },
+                    Field::Str(outcome.name().to_owned()),
+                ]);
+                data.push(r);
+            }
+            *output.slots[worker].lock().unwrap() = Some(data);
+        }
+        let args = Args::parse_from(["shb", "--http3", "https://127.0.0.1/"]);
+        output
+            .write(&args, UNIX_EPOCH, Duration::ZERO, true)
+            .unwrap();
+        let reader = SerializedFileReader::new(File::open(&path).unwrap()).unwrap();
+        assert_eq!(reader.num_row_groups(), 5);
+        let actual: Vec<Vec<Field>> = reader
+            .get_row_iter(None)
+            .unwrap()
+            .map(|row| {
+                row.unwrap()
+                    .get_column_iter()
+                    .map(|(_, field)| field.clone())
+                    .collect()
+            })
+            .collect();
+        assert_eq!(actual, expected);
+        drop(reader);
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]
