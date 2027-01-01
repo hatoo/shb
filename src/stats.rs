@@ -192,13 +192,15 @@ pub fn latency_summary(latencies_ns: &mut [u64]) -> Option<LatencySummary> {
     }
     let (min, max) = if len <= 1024 || lat.is_sorted() {
         (lat[0], lat[len - 1])
-    } else if lat.is_sorted_by(|a, b| a >= b) {
+    } else if is_nonincreasing(lat) {
         return Some(LatencySummary {
             min: lat[len - 1] as f64 / 1e9,
             mean,
             max: lat[0] as f64 / 1e9,
             percentiles: ranks.map(|rank| lat[len - 1 - rank] as f64 / 1e9),
         });
+    } else if let Some(summary) = histogram_summary(lat, ranks, mean) {
+        return Some(summary);
     } else {
         select_ranks(lat, &ranks, 0);
         // Everything outside these boundary partitions lies between the
@@ -213,6 +215,237 @@ pub fn latency_summary(latencies_ns: &mut [u64]) -> Option<LatencySummary> {
         mean,
         max: max as f64 / 1e9,
         percentiles: ranks.map(|rank| lat[rank] as f64 / 1e9),
+    })
+}
+
+// Confirm descending samples in groups so the ordered fast path needs
+// fewer loop branches. The boundary to the previous group is also checked.
+#[inline(never)]
+fn is_nonincreasing(lat: &[u64]) -> bool {
+    let (chunks, tail) = lat.as_chunks::<4>();
+    let mut prev = u64::MAX;
+    for &[a, b, c, d] in chunks {
+        if !((prev >= a) & (a >= b) & (b >= c) & (c >= d)) {
+            return false;
+        }
+        prev = d;
+    }
+    for &ns in tail {
+        if prev < ns {
+            return false;
+        }
+        prev = ns;
+    }
+    true
+}
+
+// Exact post-run histogram selection. Sampling chooses an algorithm/window
+// only; no sampled or rounded value participates in the reported ranks.
+#[inline(never)]
+fn histogram_summary(lat: &mut [u64], ranks: [usize; 9], mean: f64) -> Option<LatencySummary> {
+    // Keep small summaries on the existing selection path. Counters are
+    // u32, with one bit reserved for the coarse-bucket selection marker.
+    if lat.len() < 32768 || lat.len() >= 1usize << 31 {
+        return None;
+    }
+    let stride = lat.len() / 32;
+    let mut sample: [u64; 32] = std::array::from_fn(|i| {
+        if i == 31 {
+            lat[lat.len() - 1]
+        } else {
+            // Stagger the offsets to avoid aliasing periodic cohorts.
+            lat[i * stride + (i * 257 + i * i * 31) % stride]
+        }
+    });
+    sample.sort_unstable();
+    // Prefer a window covering the entire probe. Only try trimming it
+    // when a few sampled outliers would otherwise hide a narrow range.
+    let chosen = sample.windows(28).min_by_key(|w| w[27] - w[0]).unwrap();
+    for window in [&sample[..], chosen] {
+        let first = window[0];
+        let hi = *window.last().unwrap();
+        let vary = window.iter().fold(0u64, |bits, &x| bits | (first ^ x));
+        let shift = if vary == 0 { 0 } else { vary.trailing_zeros() };
+        // Values outside the sampled window are not discarded.
+        if (hi >> shift) - (first >> shift) < 4096 {
+            return narrow_summary(lat, ranks, mean, first, hi, shift);
+        }
+    }
+    // Only try coarse buckets on high-cardinality right-skewed latency data.
+    // Uniform, broad low-cardinality and small inputs keep the existing
+    // selection path: the extra histogram scan would often cost more.
+    if sample.windows(2).filter(|w| w[0] != w[1]).count() < 24
+        || sample[27] - sample[16] <= (sample[16] - sample[4]).saturating_mul(2)
+    {
+        return None;
+    }
+    let shift = (64 - sample[27].leading_zeros()).saturating_sub(12);
+    broad_summary(lat, ranks, mean, shift)
+}
+// A bounded exact histogram for the central values, plus an in-place
+// outlier partition. Sorting just those exceptions recovers their exact
+// order relative to the occupied bins.
+#[inline(never)]
+fn narrow_summary(
+    lat: &mut [u64],
+    ranks: [usize; 9],
+    mean: f64,
+    first: u64,
+    hi: u64,
+    shift: u32,
+) -> Option<LatencySummary> {
+    const BINS: usize = 4096;
+    let mask = (1u64 << shift) - 1;
+    let residue = first & mask;
+    let lo = first >> shift;
+    let hi = hi >> shift;
+    let span = hi - lo;
+    if span >= BINS as u64 {
+        return None;
+    }
+    let start = lo.saturating_sub((BINS as u64 - 1 - span) / 2);
+    let mut bins = [0u32; BINS];
+    let mut outside_len = 0;
+    // If too many samples miss the window, fall back without losing any.
+    let limit = lat.len() / 8;
+    // Each outlier replaces an already-classified inlier (or itself), so
+    // no unvisited sample is overwritten. Even on fallback the multiset
+    // is unchanged, and only the outliers occupy the leading slice.
+    for j in 0..lat.len() {
+        let ns = lat[j];
+        let i = (ns >> shift).wrapping_sub(start);
+        if ns & mask == residue && i < BINS as u64 {
+            bins[i as usize] += 1;
+        } else {
+            if outside_len == limit {
+                return None;
+            }
+            lat.swap(j, outside_len);
+            outside_len += 1;
+        }
+    }
+    let outside = &mut lat[..outside_len];
+    outside.sort_unstable();
+    let min_bin = bins.iter().position(|&n| n != 0)?;
+    let max_bin = bins.iter().rposition(|&n| n != 0)?;
+    let ns = |i: usize| ((start + i as u64) << shift) | residue;
+    let min = outside.first().map_or(ns(min_bin), |&x| x.min(ns(min_bin)));
+    let max = outside.last().map_or(ns(max_bin), |&x| x.max(ns(max_bin)));
+    let mut values = [0u64; 9];
+    let mut end = 0usize;
+    let mut rank = 0usize;
+    let mut oi = 0usize;
+    for (i, &count) in bins.iter().enumerate().take(max_bin + 1).skip(min_bin) {
+        if count == 0 {
+            continue;
+        }
+        let value = ns(i);
+        while oi < outside.len() && outside[oi] < value {
+            end += 1;
+            while rank < ranks.len() && ranks[rank] < end {
+                values[rank] = outside[oi];
+                rank += 1;
+            }
+            oi += 1;
+        }
+        end += count as usize;
+        while rank < ranks.len() && ranks[rank] < end {
+            values[rank] = value;
+            rank += 1;
+        }
+    }
+    while oi < outside.len() {
+        end += 1;
+        while rank < ranks.len() && ranks[rank] < end {
+            values[rank] = outside[oi];
+            rank += 1;
+        }
+        oi += 1;
+    }
+    debug_assert_eq!(rank, ranks.len());
+    debug_assert_eq!(end, lat.len());
+    Some(LatencySummary {
+        min: min as f64 / 1e9,
+        mean,
+        max: max as f64 / 1e9,
+        percentiles: values.map(|x| x as f64 / 1e9),
+    })
+}
+
+// Count coarse buckets in one pass, then move only the buckets containing
+// the requested order statistics (including min and max) into a prefix.
+// The existing selector refines the exact ranks in that smaller multiset.
+#[inline(never)]
+fn broad_summary(
+    lat: &mut [u64],
+    ranks: [usize; 9],
+    mean: f64,
+    shift: u32,
+) -> Option<LatencySummary> {
+    // The caller bounds the count, leaving the high bit free as a marker.
+    const MARK: u32 = 1 << 31;
+    const BINS: usize = 4096;
+    let bucket = |ns: u64| (ns >> shift).min(BINS as u64) as usize;
+    let mut all_ranks = [0usize; 11];
+    all_ranks[1..10].copy_from_slice(&ranks);
+    all_ranks[10] = lat.len() - 1;
+    let ranks = all_ranks;
+    let mut counts = [0u32; BINS + 1];
+    for &ns in lat.iter() {
+        counts[bucket(ns)] += 1;
+    }
+    let exact = shift == 0;
+    let mut values = [0u64; 11];
+    let mut selected_ranks = [0usize; 11];
+    let mut selected_positions = [0usize; 11];
+    let (mut prefix, mut rank, mut selected_count, mut selected_total) =
+        (0usize, 0usize, 0usize, 0usize);
+    for (bin, count) in counts.iter_mut().enumerate() {
+        let end = prefix + *count as usize;
+        let needs_select = !exact || bin == BINS;
+        let prev = rank;
+        while rank < ranks.len() && ranks[rank] < end {
+            if needs_select {
+                selected_ranks[selected_count] = selected_total + ranks[rank] - prefix;
+                selected_positions[selected_count] = rank;
+                selected_count += 1;
+            } else {
+                values[rank] = bin as u64;
+            }
+            rank += 1;
+        }
+        if needs_select && prev != rank {
+            selected_total += *count as usize;
+            *count |= MARK;
+        }
+        prefix = end;
+    }
+    debug_assert_eq!(rank, ranks.len());
+    debug_assert_eq!(prefix, lat.len());
+    // A poor histogram should not perform a second scan and another large
+    // selection. No sample has been moved yet.
+    if selected_total > lat.len() / 2 {
+        return None;
+    }
+    if selected_count != 0 {
+        let mut j = 0;
+        for i in 0..lat.len() {
+            if counts[bucket(lat[i])] & MARK != 0 {
+                lat.swap(i, j);
+                j += 1;
+            }
+        }
+        debug_assert_eq!(j, selected_total);
+        select_ranks(&mut lat[..j], &selected_ranks[..selected_count], 0);
+        for k in 0..selected_count {
+            values[selected_positions[k]] = lat[selected_ranks[k]];
+        }
+    }
+    Some(LatencySummary {
+        min: values[0] as f64 / 1e9,
+        mean,
+        max: values[10] as f64 / 1e9,
+        percentiles: std::array::from_fn(|i| values[i + 1] as f64 / 1e9),
     })
 }
 
@@ -476,6 +709,121 @@ mod tests {
                 assert_matches_sort(values);
             }
         }
+    }
+
+    #[test]
+    fn descending_groups_check_every_boundary() {
+        for len in 0..=33 {
+            let sorted: Vec<_> = (0..len)
+                .rev()
+                .map(|i| u64::MAX - len as u64 + i as u64)
+                .collect();
+            assert!(is_nonincreasing(&sorted));
+            for i in 0..len {
+                let mut changed = sorted.clone();
+                changed[i] = 0;
+                assert_eq!(
+                    is_nonincreasing(&changed),
+                    changed.is_sorted_by(|a, b| a >= b)
+                );
+                changed[i] = u64::MAX;
+                assert_eq!(
+                    is_nonincreasing(&changed),
+                    changed.is_sorted_by(|a, b| a >= b)
+                );
+            }
+            assert!(is_nonincreasing(&vec![u64::MAX; len]));
+        }
+    }
+
+    fn check_histogram(mut samples: Vec<u64>) {
+        let mut sorted = samples.clone();
+        sorted.sort_unstable();
+        let expected = latency_summary(&mut sorted).unwrap();
+        let len = samples.len();
+        let ranks = percentile_ranks(len);
+        let mean = samples.iter().map(|&ns| u128::from(ns)).sum::<u128>() as f64 / len as f64 / 1e9;
+        let got = histogram_summary(&mut samples, ranks, mean).expect("histogram should be used");
+        assert_eq!(got.min.to_bits(), expected.min.to_bits());
+        assert_eq!(got.mean.to_bits(), expected.mean.to_bits());
+        assert_eq!(got.max.to_bits(), expected.max.to_bits());
+        assert_eq!(
+            got.percentiles.map(f64::to_bits),
+            expected.percentiles.map(f64::to_bits)
+        );
+        samples.sort_unstable();
+        assert_eq!(samples, sorted);
+    }
+
+    #[test]
+    fn histogram_exact_with_quantization_and_outliers() {
+        let n = 65536;
+        let mut state = 0x9f1a_671b_302c_951du64;
+        let mut samples: Vec<_> = (0..n)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                u64::MAX - (state % 128) * 16
+            })
+            .collect();
+        // Neither these exceptions nor their residue should be discarded.
+        samples[1] = 0;
+        samples[n - 2] = u64::MAX - 3;
+        samples[n - 3] = u64::MAX - 100_000;
+        samples[37..102].fill(12);
+        check_histogram(samples.clone());
+        assert_matches_sort(samples);
+        // A full-width shift and coincident percentile bins.
+        let samples: Vec<_> = (0..n)
+            .map(|i| if i % 3 == 0 { 0 } else { 1u64 << 63 })
+            .collect();
+        check_histogram(samples.clone());
+        assert_matches_sort(samples);
+    }
+
+    #[test]
+    fn coarse_histogram_refines_original_ranks() {
+        let mut state = 0x2319_831a_671b_432du64;
+        let mut samples: Vec<_> = (0..131072)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                if state % 5 == 0 {
+                    1_000_000 + state % 1_000_000
+                } else {
+                    100_000 + state % 20_000
+                }
+            })
+            .collect();
+        // Extreme values outside the coarse window must remain exact,
+        // including the min/max and tail percentile ranks.
+        samples[1] = 0;
+        samples[2] = u64::MAX;
+        check_histogram(samples.clone());
+        assert_matches_sort(samples);
+    }
+
+    #[test]
+    fn histogram_fallback_preserves_all_samples() {
+        let n = 32768;
+        let mut samples: Vec<_> = (0..n).map(|i| 100_000 + (i % 1024) as u64).collect();
+        samples[3 * n / 4..].fill(u64::MAX);
+        let mut sorted = samples.clone();
+        sorted.sort_unstable();
+        let ranks = percentile_ranks(n);
+        let mean = samples.iter().map(|&ns| u128::from(ns)).sum::<u128>() as f64 / n as f64 / 1e9;
+        assert!(narrow_summary(&mut samples, ranks, mean, 100_000, 101_023, 0).is_none());
+        samples.sort_unstable();
+        assert_eq!(samples, sorted);
+        // A coarse bucket that includes nearly all values is rejected before
+        // the exact-selection compaction. No mutation is necessary.
+        let mut samples: Vec<_> = (0..n).map(|i| (i % 123) as u64).collect();
+        let before = samples.clone();
+        assert!(broad_summary(&mut samples, ranks, 0.0, 32).is_none());
+        assert_eq!(samples, before);
+        assert_matches_sort(samples);
     }
 
     #[test]
