@@ -3,7 +3,7 @@ import argparse,hashlib,json,pathlib,random,resource,statistics,subprocess,tempf
 p=argparse.ArgumentParser()
 p.add_argument('base');p.add_argument('cand');p.add_argument('peer');p.add_argument('--pairs',type=int,default=6);p.add_argument('--scale',type=int,default=1);p.add_argument('--seed',type=int,default=124);p.add_argument('--reverse',action='store_true');p.add_argument('--cases',nargs='+',default=['ordinary','headers','chunked','padded','padded-chunked'])
 a=p.parse_args()
-modes={'ordinary':(0,524288,10),'headers':(1,32768,8207),'chunked':(2,8192,8207),'padded':(3,32768,8211),'padded-chunked':(4,8192,8211)}
+modes={'ordinary':(0,524288,10),'headers':(1,32768,8207),'chunked':(2,8192,8207),'padded':(3,32768,8211),'padded-chunked':(4,8192,8211),'pair':(5,524288,24),'mixed':(6,524288,17),'data-chunked':(7,8192,8211)}
 bins={v:str(pathlib.Path(path).resolve()) for v,path in [('base',a.base),('cand',a.cand)]}
 peer=str(pathlib.Path(a.peer).resolve())
 def run(case,v):
