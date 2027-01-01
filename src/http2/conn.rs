@@ -877,27 +877,51 @@ impl<D: hpack::Table> Connection<D> {
     /// Parse received bytes and report each event to the sink.
     pub fn feed(&mut self, mut data: &[u8], events: &mut impl EventSink) -> Result<()> {
         if !self.pending.is_empty() {
-            let mut buf = std::mem::take(&mut self.pending);
-            let n = FRAME_HEADER_LEN.saturating_sub(buf.len()).min(data.len());
-            buf.extend_from_slice(&data[..n]);
-            data = &data[n..];
-            // Validate even an incomplete payload before trusting its length.
-            let used = self.run(&buf, events)?;
-            if used == 0 && buf.len() >= FRAME_HEADER_LEN {
-                let len = ((buf[0] as usize) << 16) | ((buf[1] as usize) << 8) | buf[2] as usize;
-                let n = (FRAME_HEADER_LEN + len - buf.len()).min(data.len());
+            if self.pending.len() >= FRAME_HEADER_LEN {
+                // A retained complete header was already validated by run().
+                // Incomplete unpadded DATA took data_tail instead, so this
+                // pending frame needs the whole payload before dispatch.
+                let len = ((self.pending[0] as usize) << 16)
+                    | ((self.pending[1] as usize) << 8)
+                    | self.pending[2] as usize;
+                let missing = FRAME_HEADER_LEN + len - self.pending.len();
+                let n = missing.min(data.len());
+                self.pending.extend_from_slice(&data[..n]);
+                if n < missing {
+                    return Ok(());
+                }
+                data = &data[n..];
+                let mut buf = std::mem::take(&mut self.pending);
+                let used = self.run(&buf, events)?;
+                debug_assert_eq!(used, buf.len());
+                buf.clear();
+                self.pending = buf;
+            } else {
+                let mut buf = std::mem::take(&mut self.pending);
+                let n = (FRAME_HEADER_LEN - buf.len()).min(data.len());
                 buf.extend_from_slice(&data[..n]);
                 data = &data[n..];
-                if self.run(&buf, events)? == 0 {
+                // Validate a newly completed header immediately, including
+                // the preface and frame size, before trusting its length.
+                let used = self.run(&buf, events)?;
+                if used == 0 && buf.len() >= FRAME_HEADER_LEN {
+                    let len =
+                        ((buf[0] as usize) << 16) | ((buf[1] as usize) << 8) | buf[2] as usize;
+                    let missing = FRAME_HEADER_LEN + len - buf.len();
+                    let n = missing.min(data.len());
+                    buf.extend_from_slice(&data[..n]);
+                    data = &data[n..];
+                    if n < missing || self.run(&buf, events)? == 0 {
+                        self.pending = buf;
+                        return Ok(());
+                    }
+                } else if used == 0 {
                     self.pending = buf;
                     return Ok(());
                 }
-            } else if used == 0 {
+                buf.clear();
                 self.pending = buf;
-                return Ok(());
             }
-            buf.clear();
-            self.pending = buf;
         }
         if let Some(tail) = &mut self.data_tail {
             if data.len() < tail.remaining as usize {
@@ -2269,6 +2293,89 @@ mod tests {
         assert!(events.iter().any(|e| matches!(e, Event::End { .. })));
         assert!(c.pending.is_empty());
         assert!(c.pending.capacity() < 1024);
+    }
+
+    #[test]
+    fn repeatedly_fragmented_payloads_preserve_frame_boundaries_and_early_errors() {
+        // Exercise the initial SETTINGS, HEADERS and CONTINUATION, padded
+        // DATA and a following control frame in a single receive sequence.
+        let mut wire = frame(SETTINGS, 0, 0, &[0, 3, 0, 0, 0, 100]);
+        wire.extend(frame(HEADERS, 0, 1, b"\x48\x03"));
+        wire.extend(frame(CONTINUATION, FLAG_END_HEADERS, 1, b"201"));
+        let mut padded = vec![0; 129];
+        padded[0] = 7;
+        wire.extend(frame(DATA, FLAG_PADDED | FLAG_END_STREAM, 1, &padded));
+        wire.extend(frame(
+            HEADERS,
+            FLAG_END_STREAM | FLAG_END_HEADERS,
+            3,
+            b"\xbe",
+        ));
+        wire.extend(frame(PING, 0, 0, b"12345678"));
+        let now = Instant::now();
+        for fragment in 1..=wire.len() {
+            let mut c = Connection::<Box<hpack::DynamicTable>>::with_table();
+            c.mock_open(1, now);
+            c.mock_open(3, now);
+            let mut events = Vec::new();
+            for part in wire.chunks(fragment) {
+                c.feed(part, &mut events).unwrap();
+                // Empty receives may occur while a payload is still pending.
+                c.feed(&[], &mut events).unwrap();
+            }
+            assert_eq!(
+                events,
+                [
+                    Event::Status {
+                        stream_id: 1,
+                        status: 201
+                    },
+                    Event::End {
+                        stream_id: 1,
+                        status: 201,
+                        start: now
+                    },
+                    Event::Status {
+                        stream_id: 3,
+                        status: 201
+                    },
+                    Event::End {
+                        stream_id: 3,
+                        status: 201,
+                        start: now
+                    },
+                ],
+                "fragment {fragment}"
+            );
+            let mut expected = frame(SETTINGS, FLAG_ACK, 0, &[]);
+            expected.extend(frame(PING, FLAG_ACK, 0, b"12345678"));
+            assert_eq!(c.take_output().unwrap(), expected);
+            assert_eq!(c.recv_consumed, 129);
+            assert!(c.pending.is_empty() && c.data_tail.is_none() && c.open.is_empty());
+        }
+
+        // An oversized frame must fail at its header, not after waiting for
+        // its payload; likewise an invalid server preface in pieces.
+        let oversized = [0, 0x40, 1, DATA, 0, 0, 0, 0, 1];
+        let bad_first = [0, 0, 8, PING, 0, 0, 0, 0, 0];
+        for cut in 1..FRAME_HEADER_LEN {
+            let mut c = connected();
+            c.feed(&oversized[..cut], &mut Vec::new()).unwrap();
+            assert!(
+                c.feed(&oversized[cut..], &mut Vec::new())
+                    .unwrap_err()
+                    .to_string()
+                    .contains("exceeds local limit")
+            );
+            let mut c = preface_sent();
+            c.feed(&bad_first[..cut], &mut Vec::new()).unwrap();
+            assert!(
+                c.feed(&bad_first[cut..], &mut Vec::new())
+                    .unwrap_err()
+                    .to_string()
+                    .contains("first frame")
+            );
+        }
     }
 
     #[test]

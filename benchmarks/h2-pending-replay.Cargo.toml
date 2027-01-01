@@ -1,0 +1,12 @@
+[package]
+name="h2-pending-replay"
+version="0.1.0"
+edition="2024"
+[dependencies]
+anyhow="=1.0.105"
+minstant="=0.1.7"
+mimalloc={version="=0.1.52",default-features=false,features=["no_thp"]}
+libc="=0.2.192"
+[profile.release]
+lto="fat"
+codegen-units=1
