@@ -13,10 +13,11 @@ p.add_argument('--reverse', action='store_true')
 p.add_argument('--aa', action='store_true')
 p.add_argument('--seed', type=int, help='Randomize balanced pair starts with this seed')
 p.add_argument('--cases', nargs='+', default=['trace1', 'trace8', 'plain1', 'plain8'])
+p.add_argument('--client-cpu', default='6')
 a = p.parse_args()
 bins = {'base': str(a.baseline.resolve()), 'cand': str((a.baseline if a.aa else a.candidate).resolve())}
 peer = str(a.peer.resolve())
-print(json.dumps(dict(meta=True, binaries={v: hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest() for v, path in bins.items()}, peer=hashlib.sha256(pathlib.Path(peer).read_bytes()).hexdigest(), pairs=a.pairs, scale=a.scale, reverse=a.reverse, aa=a.aa)), flush=True)
+print(json.dumps(dict(meta=True, binaries={v: hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest() for v, path in bins.items()}, peer=hashlib.sha256(pathlib.Path(peer).read_bytes()).hexdigest(), pairs=a.pairs, scale=a.scale, reverse=a.reverse, aa=a.aa, seed=a.seed, client_cpu=a.client_cpu)), flush=True)
 
 def run(case, variant):
     pad = False
@@ -37,7 +38,7 @@ def run(case, variant):
                     assert server.poll() is None and time.monotonic() < deadline, (cmd, (d / 'err').read_text())
                     time.sleep(0.01)
                 address = (d / 'ready').read_text().strip()
-                client = ['taskset', '-c', '6', bins[variant], '--http3', '-H', 'Host: localhost', '-j', '-t', '1', '-n', str(n), '-c', str(c), '-p', str(p), '--timeout', '10s', 'https://' + address + '/']
+                client = ['taskset', '-c', a.client_cpu, bins[variant], '--http3', '-H', 'Host: localhost', '-j', '-t', '1', '-n', str(n), '-c', str(c), '-p', str(p), '--timeout', '10s', 'https://' + address + '/']
                 if traced:
                     trace = d / 'trace.parquet'
                     client[-1:-1] = ['--request-trace', str(trace)]
@@ -49,6 +50,15 @@ def run(case, variant):
                 r = json.loads(proc.stdout)
                 assert r['requests']['ok'] == n and r['requests']['errors'] == 0 and (r['statusCodes'] == {'200': n}) and (r['latencySamples'] == n) and (r['requestBudget'] == {'used': n, 'unresolved': 0}), r
                 cpu = after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime
+                # Wait for the peer's complete close records before stopping it.
+                # This is after the measured client interval.
+                deadline = time.monotonic() + 10
+                while True:
+                    rows = [json.loads(line) for line in (d / 'events').read_text().splitlines(keepends=True) if line.endswith('\n')]
+                    if sum(x['event'] == 'connection' for x in rows) == c:
+                        break
+                    assert server.poll() is None and time.monotonic() < deadline, (d / 'err').read_text()
+                    time.sleep(0.01)
                 (d / 'stop').touch()
                 server.wait(timeout=15)
                 assert server.returncode == 0, (d / 'err').read_text()

@@ -1,0 +1,6 @@
+{"path": "h1-16-0.records", "rows": 524288, "sha256": "03a68b845180377adf8a0c3f559b2bae14097d28e38d5e0db164bf9997266599", "source_sha256": "b9da8895dfee0e3e64dd6869b04a0fd326a0834278aefb3450153d94df4213b1", "protocol": "h1"}
+{"path": "h1-16-1.records", "rows": 524288, "sha256": "247bd25d28e4326e71ec82bec3ca88aa2adfd421e9ff9bd0acbf5155cd18d5a0", "source_sha256": "a611405a71b225fd441e4f8c325c579c04a0777b0e256b2f7999649029ab6a22", "protocol": "h1"}
+{"path": "h2-128-0.records", "rows": 524288, "sha256": "3909365caa9396042470fc191b0e1c0fe33c7c25fd7c676701c6b5421ac5203c", "source_sha256": "4fcf0e32ecb32a13cf1064a1adc8de2b1fee1f8676d5ab375b849e8158f7bba2", "protocol": "h2"}
+{"path": "h2-128-1.records", "rows": 524288, "sha256": "517dcde85904f124de6eb61c743854b3445ae26798bacc5072ed471f07c58b55", "source_sha256": "e758b97447a2234bba350058ad26d0a0058ae56574e4d69fe52ecae108d3fc51", "protocol": "h2"}
+{"path": "h3-plain1-0.records", "rows": 524288, "sha256": "63411be5ddcaa024b0bb21500538f01f80fe7650b95c48f5ef982ead21ee41cc", "source_sha256": "6f246c31207460e13200d620d3c7c1a93afd1592e95f7b12aa5930eb0c09204d", "protocol": "h3"}
+{"path": "h3-plain1-1.records", "rows": 524288, "sha256": "4accd141bfe863a22a3997c5f760415c9e2432e986c46349e4fb27153e95e930", "source_sha256": "40db56508926f92f24ba74fe9e7555675346a53579cce45cd92c265a2ec55186", "protocol": "h3"}
