@@ -10,6 +10,7 @@ p.add_argument('--scale',type=int,default=1)
 p.add_argument('--reverse',action='store_true')
 p.add_argument('--seed',type=int,default=123)
 p.add_argument('--cases',nargs='+',default=['plain1','plain8','body4k','body16k'])
+p.add_argument('--client-cpu',default='6')
 a=p.parse_args()
 bins={'base':str(a.baseline.resolve()),'cand':str(a.candidate.resolve())}
 peer=str(a.peer.resolve())
@@ -33,7 +34,7 @@ def run(case,variant):
      assert server.poll() is None and time.monotonic()<deadline,(d/'err').read_text()
      time.sleep(.01)
     address=(d/'ready').read_text().strip()
-    cli=['taskset','-c','6',bins[variant],'--http3','-H','Host: localhost','-j','-t','1','-n',str(n),'-c',str(c),'-p',str(par),'--timeout','10s','https://'+address+'/']
+    cli=['taskset','-c',a.client_cpu,bins[variant],'--http3','-H','Host: localhost','-j','-t','1','-n',str(n),'-c',str(c),'-p',str(par),'--timeout','10s','https://'+address+'/']
     before=resource.getrusage(resource.RUSAGE_CHILDREN);start=time.monotonic()
     proc=subprocess.run(cli,capture_output=True,text=True,check=True,timeout=180)
     wall=time.monotonic()-start;after=resource.getrusage(resource.RUSAGE_CHILDREN)
@@ -53,7 +54,7 @@ def run(case,variant):
     return dict(rps=r['requestsPerSec'],cpu=cpu,wall=wall,bytes=r['bytesReceived'],n=n,report=r,ledger=rows)
    finally:
     if server.poll() is None:server.terminate();server.wait(timeout=5)
-print(json.dumps(dict(meta=True,binaries={v:hashlib.sha256(pathlib.Path(x).read_bytes()).hexdigest() for v,x in bins.items()},pairs=a.pairs,scale=a.scale,seed=a.seed,reverse=a.reverse)),flush=True)
+print(json.dumps(dict(meta=True,binaries={v:hashlib.sha256(pathlib.Path(x).read_bytes()).hexdigest() for v,x in bins.items()},pairs=a.pairs,scale=a.scale,seed=a.seed,reverse=a.reverse,client_cpu=a.client_cpu)),flush=True)
 for case in a.cases:
  starts=[(i%2==0)^a.reverse for i in range(a.pairs)];random.Random(a.seed).shuffle(starts);ds=[]
  for i in range(-1,a.pairs):
