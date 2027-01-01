@@ -17,7 +17,9 @@ CASES = [
     ("long4096", "long", 4096, 256), ("padded127", "padded", 127, 128),
     ("padded1024", "padded", 1024, 256), ("mixed", "mixed", 1024, 1024),
     ("ordinary", "ordinary", 16384, 4096), ("ordinary127", "ordinary", 127, 4096),
+    ("ordinary10", "ordinary", 10, 2048),
     ("pair", "pair", 16384, 4096), ("pair127", "pair", 127, 4096),
+    ("alternating", "alternating", 16384, 4096), ("alternating127", "alternating", 127, 2048),
     ("data127", "data", 127, 128), ("data4096", "data", 4096, 128),
 ]
 

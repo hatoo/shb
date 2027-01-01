@@ -1,7 +1,9 @@
 //! Fixed h2c peer derived from h2-unchanged-settings-server.rs. No dependencies.
 //! Usage: server PORT COHORT COHORTS REPEATS MODE
 //! Modes 0: minimal HEADERS, 1/2: large HEADERS (2 writes 1024-byte chunks),
-//! 3/4: padded DATA (4 writes 1024-byte chunks).
+//! 3/4: padded DATA (4 writes 1024-byte chunks), 5: short HEADERS+DATA,
+//! 6: alternating terminal HEADERS and short HEADERS+DATA,
+//! 7: unpadded DATA (writes 4096-byte chunks).
 use std::io::{self, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::time::Duration;
@@ -160,11 +162,27 @@ fn serve(
                     frame(1, 4, id, &[0x88], &mut output);
                     frame(0, 9, id, &padded, &mut output);
                 }
+                5 => {
+                    frame(1, 4, id, &[0x88], &mut output);
+                    frame(0, 1, id, b"hello", &mut output);
+                }
+                6 if request % 2 == 0 => {
+                    frame(1, 4, id, &[0x88], &mut output);
+                    frame(0, 1, id, b"hello", &mut output);
+                }
+                7 => {
+                    frame(1, 4, id, &[0x88], &mut output);
+                    frame(0, 1, id, &padded, &mut output);
+                }
                 _ => frame(1, 5, id, &[0x88], &mut output),
             }
         }
         if mode == 2 || mode == 4 {
             for part in output.chunks(1024) {
+                socket.write_all(part)?;
+            }
+        } else if mode == 7 {
+            for part in output.chunks(4096) {
                 socket.write_all(part)?;
             }
         } else {

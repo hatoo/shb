@@ -82,7 +82,7 @@ mod http2 {
                     }
                     "long" => frame(&mut wire, 1, 5, id, &payload),
                     "mixed" if req % 16 == 0 => frame(&mut wire, 1, 5, id, &payload),
-                    "pair" => {
+                    "pair" | "alternating" if case == "pair" || req & 1 == 0 => {
                         frame(&mut wire, 1, 4, id, &[0x88]);
                         frame(&mut wire, 0, 1, id, b"hello")
                     }

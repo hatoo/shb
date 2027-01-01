@@ -283,6 +283,25 @@ impl OpenStreams {
         }
     }
 
+    // A final HEADERS can consume the first request in a shared batch
+    // without materializing the rest of its streams. A batch has no response
+    // state yet; non-final or out-of-order headers still expand the ring.
+    fn complete_first_batch(&mut self, stream: u32) -> Option<Instant> {
+        let batch = self.batches.front_mut()?;
+        if batch.first.id != stream {
+            return None;
+        }
+        let start = batch.first.start;
+        self.batched -= 1;
+        batch.count -= 1;
+        if batch.count == 0 {
+            self.batches.pop_front();
+        } else {
+            batch.first.id += 2;
+        }
+        Some(start)
+    }
+
     fn individual(&mut self) -> &mut H2Ring<OpenStream> {
         if self.batched != 0 {
             for batch in self.batches.drain(..) {
@@ -1215,6 +1234,9 @@ impl<D: hpack::Table> Connection<D> {
             block = block.get(5..).ok_or_else(|| bad("priority in HEADERS"))?;
         }
         if flags & FLAG_END_HEADERS != 0 {
+            if flags & FLAG_END_STREAM != 0 && self.open.batched != 0 {
+                return self.complete_terminal_batch(stream, block, events);
+            }
             return self.complete_headers(stream, flags & FLAG_END_STREAM != 0, block, events);
         }
         self.carry_headers(block)?;
@@ -1258,6 +1280,34 @@ impl<D: hpack::Table> Connection<D> {
         }
         let headers = self.decoder.decode(block)?;
         self.apply_headers(stream, end_stream, headers, events);
+        Ok(())
+    }
+
+    // Only complete HEADERS reach this path directly from on_headers: the
+    // frame size and padding/priority bytes have already been checked. A
+    // CONTINUATION still goes through complete_headers and its block limit.
+    #[inline(never)]
+    fn complete_terminal_batch(
+        &mut self,
+        stream: u32,
+        block: &[u8],
+        events: &mut impl EventSink,
+    ) -> Result<()> {
+        let headers = self.decoder.decode(block)?;
+        if !headers.malformed
+            && let Some(status @ 200..=599) = headers.status
+            && let Some(start) = self.open.complete_first_batch(stream)
+        {
+            if self.emit_status {
+                events.push(Event::Status {
+                    stream_id: stream,
+                    status,
+                });
+            }
+            events.end(stream, status, start);
+            return Ok(());
+        }
+        self.apply_headers(stream, true, headers, events);
         Ok(())
     }
 
@@ -1532,6 +1582,7 @@ mod tests {
     mod huffman;
     mod settings_bounds;
     mod settings_fold;
+    mod terminal_batch;
     mod windows;
 
     #[test]
