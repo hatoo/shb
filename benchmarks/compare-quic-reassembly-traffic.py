@@ -40,6 +40,12 @@ def run(case,variant):
     r=json.loads(proc.stdout)
     assert r['requests']['ok']==n and r['requests']['errors']==0 and r['statusCodes']=={'200':n} and r['latencySamples']==n and r['requestBudget']=={'used':n,'unresolved':0},r
     cpu=after.ru_utime+after.ru_stime-before.ru_utime-before.ru_stime
+    deadline=time.monotonic()+10
+    while True:
+     rows=[json.loads(line) for line in (d/'events').read_text().splitlines(keepends=True) if line.endswith('\n')]
+     if sum(x['event']=='connection' for x in rows)==c:break
+     assert server.poll() is None and time.monotonic()<deadline,(d/'err').read_text()
+     time.sleep(.01)
     (d/'stop').touch();server.wait(timeout=15);assert server.returncode==0,(d/'err').read_text()
     rows=[json.loads(x) for x in (d/'events').read_text().splitlines()]
     sessions=[x for x in rows if x['event']=='connection'];summary=next(x for x in rows if x['event']=='summary')
