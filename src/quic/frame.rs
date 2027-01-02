@@ -205,6 +205,25 @@ impl<'a> Iter<'a> {
             PING => Frame::Ping,
             ACK | ACK_ECN => {
                 let largest = self.varint()?;
+                // Most ACKs in an established connection have a short delay
+                // and acknowledge one contiguous range. Decode the pair at
+                // once, while accepting every legal width for First ACK Range.
+                // Do not advance on a failed probe; ACK_ECN and all other
+                // encodings retain the complete general parser.
+                if kind == ACK
+                    && let Some((&[delay, 0], rest)) = self.buf.split_first_chunk::<2>()
+                    && delay < 64
+                    && let Some((first_range, width)) = get_varint(rest)
+                {
+                    self.buf = &rest[width..];
+                    return Ok(Frame::Ack {
+                        largest,
+                        delay: u64::from(delay),
+                        first_range,
+                        ranges: &self.buf[..0],
+                        range_count: 0,
+                    });
+                }
                 let delay = self.varint()?;
                 let range_count = self.varint()?;
                 let first_range = self.varint()?;
@@ -798,6 +817,100 @@ mod tests {
         assert_eq!((largest, delay, first_range, range_count), (20, 7, 2, 1));
         let got: Vec<_> = AckRanges::new(largest, first_range, ranges).collect();
         assert_eq!(got, vec![(18, 20), (12, 15)]);
+    }
+
+    #[test]
+    fn ack_prefix_preserves_all_widths_ranges_ecn_and_truncation() {
+        fn encode(out: &mut Vec<u8>, v: u64, width: usize) {
+            let prefix = u64::from(width.trailing_zeros()) << (8 * width - 2);
+            assert!(v < (1u64 << (8 * width - 2)));
+            out.extend_from_slice(&(v | prefix).to_be_bytes()[8 - width..]);
+        }
+        let widths = [1, 2, 4, 8];
+        for kind in [ACK, ACK_ECN] {
+            for type_width in widths {
+                for largest_width in widths {
+                    for delay_width in widths {
+                        for count_width in widths {
+                            for first_width in widths {
+                                for range_count in [0, 1] {
+                                    let largest = 37;
+                                    let delay = 12;
+                                    let first_range = 3;
+                                    let mut bytes = Vec::new();
+                                    encode(&mut bytes, kind, type_width);
+                                    encode(&mut bytes, largest, largest_width);
+                                    encode(&mut bytes, delay, delay_width);
+                                    encode(&mut bytes, range_count, count_width);
+                                    encode(&mut bytes, first_range, first_width);
+                                    let start = bytes.len();
+                                    if range_count == 1 {
+                                        encode(&mut bytes, 1, 2);
+                                        encode(&mut bytes, 7, 4);
+                                    }
+                                    let end = bytes.len();
+                                    if kind == ACK_ECN {
+                                        for width in [1, 2, 8] {
+                                            encode(&mut bytes, 1, width);
+                                        }
+                                    }
+                                    let len = bytes.len();
+                                    for truncated in 1..len {
+                                        let mut iter = Iter::new(&bytes[..truncated]);
+                                        assert!(iter.next().unwrap().is_err());
+                                        assert!(iter.next().is_none());
+                                    }
+                                    bytes.extend_from_slice(&[PING as u8, 0x0b, 4, 1, 42]);
+                                    let mut iter = Iter::new(&bytes);
+                                    assert_eq!(
+                                        iter.next().unwrap().unwrap(),
+                                        Frame::Ack {
+                                            largest,
+                                            delay,
+                                            first_range,
+                                            ranges: &bytes[start..end],
+                                            range_count,
+                                        }
+                                    );
+                                    assert_eq!(iter.next().unwrap().unwrap(), Frame::Ping);
+                                    assert_eq!(
+                                        iter.next().unwrap().unwrap(),
+                                        Frame::Stream {
+                                            id: 4,
+                                            offset: 0,
+                                            fin: true,
+                                            data: &[42]
+                                        }
+                                    );
+                                    assert!(iter.next().is_none());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Exercise both ends of each width (including genuinely wide values).
+        for width in widths {
+            for first_range in [0, (1u64 << (8 * width - 2)) - 1] {
+                let mut bytes = vec![ACK as u8];
+                encode(&mut bytes, first_range, width);
+                bytes.extend_from_slice(&[63, 0]);
+                encode(&mut bytes, first_range, width);
+                let mut iter = Iter::new(&bytes);
+                assert_eq!(
+                    iter.next().unwrap().unwrap(),
+                    Frame::Ack {
+                        largest: first_range,
+                        delay: 63,
+                        first_range,
+                        ranges: &[],
+                        range_count: 0
+                    }
+                );
+                assert!(iter.next().is_none());
+            }
+        }
     }
 
     #[test]
