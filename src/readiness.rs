@@ -31,6 +31,8 @@ pub struct State {
     pending: VecDeque<Event>,
     #[cfg(target_os = "linux")]
     datagrams_per_socket: usize,
+    #[cfg(target_os = "linux")]
+    datagram_batch: Option<Box<DatagramBatch>>,
     events: Events,
     poller: Arc<Poller>,
 }
@@ -165,6 +167,8 @@ impl Worker for Polling {
                 pending: VecDeque::with_capacity(count),
                 #[cfg(target_os = "linux")]
                 datagrams_per_socket: (buffers.entries as usize / count).min(MAX_DATAGRAMS),
+                #[cfg(target_os = "linux")]
+                datagram_batch: None,
                 events: Events::with_capacity(NonZeroUsize::new(count).unwrap()),
                 poller: self.0.clone(),
             },
@@ -404,6 +408,9 @@ impl Io for Polling {
                 if matches!(kind, Receive::Datagram) {
                     // Limit each socket to its share of this batch so a burst
                     // cannot starve other sockets or overwrite unread buffers.
+                    let batch = s
+                        .datagram_batch
+                        .get_or_insert_with(|| Box::new(DatagramBatch::new()));
                     let n = recv_datagrams(
                         fd,
                         buffers,
@@ -411,6 +418,7 @@ impl Io for Polling {
                         s.datagrams_per_socket,
                         cq,
                         user_data(i, g, OP_RECV),
+                        batch,
                     );
                     if n < 0 {
                         slot.receive = None;
@@ -468,6 +476,28 @@ impl Io for Polling {
 #[cfg(target_os = "linux")]
 const MAX_DATAGRAMS: usize = 8;
 
+/// Reuse the descriptor storage across nonblocking receive attempts. The
+/// payload/control pointers and iovecs are set again for each actual call;
+/// no buffer pointer is valid beyond that call.
+#[cfg(target_os = "linux")]
+struct DatagramBatch {
+    msgs: [libc::mmsghdr; MAX_DATAGRAMS],
+    iovs: [libc::iovec; MAX_DATAGRAMS],
+}
+
+#[cfg(target_os = "linux")]
+impl DatagramBatch {
+    fn new() -> Self {
+        // SAFETY: null pointers and zero scalar fields are valid empty
+        // descriptors. The IO vector count is constant for these calls.
+        let mut batch: Self = unsafe { std::mem::zeroed() };
+        for msg in &mut batch.msgs {
+            msg.msg_hdr.msg_iovlen = 1;
+        }
+        batch
+    }
+}
+
 /// Each recvmmsg entry owns a distinct buffer. Keep the same native prefix
 /// as the multishot recvmsg decoder, including GRO control data and flags.
 #[cfg(target_os = "linux")]
@@ -478,15 +508,14 @@ fn recv_datagrams(
     count: usize,
     cq: &mut VecDeque<Event>,
     tag: u64,
+    batch: &mut DatagramBatch,
 ) -> i32 {
     const PREFIX: usize = 16;
     const CONTROL: usize = unsafe { libc::CMSG_SPACE(4) } as usize;
     const OFFSET: usize = PREFIX + CONTROL;
-    let mut msgs: [libc::mmsghdr; MAX_DATAGRAMS] = unsafe { std::mem::zeroed() };
-    let mut iovs: [libc::iovec; MAX_DATAGRAMS] = unsafe { std::mem::zeroed() };
-    for ((msg, iov), buf) in msgs[..count]
+    for ((msg, iov), buf) in batch.msgs[..count]
         .iter_mut()
-        .zip(&mut iovs)
+        .zip(&mut batch.iovs)
         .zip(buffers.slots(first, count))
     {
         let (_, rest) = buf.split_at_mut(PREFIX);
@@ -494,16 +523,20 @@ fn recv_datagrams(
         iov.iov_base = payload.as_mut_ptr().cast();
         iov.iov_len = payload.len();
         msg.msg_hdr.msg_iov = iov;
-        msg.msg_hdr.msg_iovlen = 1;
         msg.msg_hdr.msg_control = control.as_mut_ptr().cast();
+        // The kernel updates these output fields. Restore the full
+        // ancillary capacity for every attempt, even after EAGAIN.
         msg.msg_hdr.msg_controllen = CONTROL as _;
+        msg.msg_hdr.msg_namelen = 0;
+        // msg_flags and msg_len are outputs. Only the returned prefix of
+        // the array is read, after the kernel has written both fields.
     }
     // SAFETY: all iovecs, control regions and payloads above are live and
     // disjoint until this nonblocking syscall returns.
     let n = result(unsafe {
         libc::recvmmsg(
             fd,
-            msgs.as_mut_ptr(),
+            batch.msgs.as_mut_ptr(),
             count as _,
             libc::MSG_DONTWAIT as _,
             std::ptr::null_mut(),
@@ -515,7 +548,7 @@ fn recv_datagrams(
     if n < 0 {
         return n;
     }
-    for (idx, msg) in msgs[..n as usize].iter().enumerate() {
+    for (idx, msg) in batch.msgs[..n as usize].iter().enumerate() {
         let bid = first + idx as u16;
         let fields = [
             0,
@@ -730,5 +763,119 @@ mod tests {
             }
             assert_eq!(next, [expected, expected]);
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn reused_datagram_descriptors_restore_control_room_and_output_metadata() {
+        use std::net::UdpSocket;
+        const PREFIX: usize = 16;
+        const CONTROL: usize = unsafe { libc::CMSG_SPACE(4) } as usize;
+        const OFFSET: usize = PREFIX + CONTROL;
+        let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
+        receiver.set_nonblocking(true).unwrap();
+        let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
+        sender.connect(receiver.local_addr().unwrap()).unwrap();
+        let mut buffers = BufRing::local(8, OFFSET + 128);
+        let mut cq = VecDeque::new();
+        let mut batch = DatagramBatch::new();
+        let receive = |buffers: &mut BufRing,
+                       first: u16,
+                       count: usize,
+                       cq: &mut VecDeque<Event>,
+                       batch: &mut DatagramBatch| {
+            let until = Instant::now() + Duration::from_secs(2);
+            loop {
+                let n = recv_datagrams(receiver.as_raw_fd(), buffers, first, count, cq, 71, batch);
+                if n != 0 {
+                    assert_eq!(n, 1);
+                    break;
+                }
+                assert!(Instant::now() < until);
+                std::thread::yield_now();
+            }
+            let (tag, n, flags) = cq.pop_front().unwrap();
+            assert_eq!(tag, 71);
+            assert_eq!(backend::cqueue::buffer_select(flags), Some(first));
+            assert!(backend::cqueue::more(flags));
+            assert!(cq.is_empty());
+            n as usize
+        };
+        let field =
+            |data: &[u8], at: usize| u32::from_ne_bytes(data[at..at + 4].try_into().unwrap());
+
+        // No ancillary message: the kernel changes msg_controllen to zero.
+        sender.send(b"plain").unwrap();
+        let n = receive(&mut buffers, 0, 4, &mut cq, &mut batch);
+        let data = buffers.data(0, n);
+        assert_eq!(field(data, 4), 0);
+        assert_eq!(field(data, 8), 5);
+        assert_eq!(&data[OFFSET..], b"plain");
+        assert_eq!(
+            recv_datagrams(
+                receiver.as_raw_fd(),
+                &mut buffers,
+                4,
+                4,
+                &mut cq,
+                71,
+                &mut batch
+            ),
+            0
+        );
+        assert!(cq.is_empty());
+
+        // The same descriptors now need their full ancillary capacity and
+        // fresh payload pointers. IP_RECVTTL supplies one native int just
+        // like UDP_GRO, without requiring segmentation offload support.
+        let one: libc::c_int = 1;
+        assert_eq!(
+            unsafe {
+                libc::setsockopt(
+                    receiver.as_raw_fd(),
+                    libc::IPPROTO_IP,
+                    libc::IP_RECVTTL,
+                    (&one as *const libc::c_int).cast(),
+                    std::mem::size_of_val(&one) as _,
+                )
+            },
+            0
+        );
+        sender.send(b"control").unwrap();
+        let n = receive(&mut buffers, 4, 4, &mut cq, &mut batch);
+        let data = buffers.data(4, n);
+        assert!(
+            (unsafe { libc::CMSG_LEN(4) } as usize..=CONTROL).contains(&(field(data, 4) as usize))
+        );
+        assert_eq!(field(data, 8), 7);
+        assert_eq!(field(data, 12), 0);
+        let header = unsafe {
+            data[PREFIX..]
+                .as_ptr()
+                .cast::<libc::cmsghdr>()
+                .read_unaligned()
+        };
+        assert_eq!(header.cmsg_level, libc::IPPROTO_IP);
+        assert_eq!(header.cmsg_type, libc::IP_TTL);
+        // The cmsghdr ABI uses different integer types on glibc and musl.
+        let header_len: usize = header.cmsg_len as _;
+        assert_eq!(header_len, unsafe { libc::CMSG_LEN(4) } as usize);
+        assert_eq!(&data[OFFSET..], b"control");
+
+        // A truncated datagram must not lend its length or flags to the
+        // following small receive, even when count and first slot change.
+        sender.send(&[42; 300]).unwrap();
+        let n = receive(&mut buffers, 1, 1, &mut cq, &mut batch);
+        let data = buffers.data(1, n);
+        assert_ne!(field(data, 12) & libc::MSG_TRUNC as u32, 0);
+        assert_eq!(field(data, 8), 128);
+        assert_eq!(&data[OFFSET..], &[42; 128]);
+
+        sender.send(b"ok").unwrap();
+        let n = receive(&mut buffers, 7, 1, &mut cq, &mut batch);
+        let data = buffers.data(7, n);
+        assert_eq!(field(data, 8), 2);
+        assert_eq!(field(data, 12), 0);
+        assert_eq!(&data[OFFSET..], b"ok");
     }
 }
