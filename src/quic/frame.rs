@@ -575,8 +575,40 @@ pub fn put_transport_close(out: &mut Vec<u8>, error: u64) {
 }
 
 /// An ACK covering `ranges`, which must be sorted largest first and not touch
+#[inline(always)]
 pub fn put_ack(out: &mut Vec<u8>, ranges: &[(u64, u64)], delay: u64) {
     let (smallest, largest) = ranges[0];
+    // An in-order receive flight usually fits in one range. Emit the
+    // entire short ACK header together, keeping the general encoding for
+    // larger delays, packet numbers and multiple disjoint ranges.
+    if ranges.len() == 1 && delay < 64 && largest < 0x4000_0000 {
+        let span = largest - smallest;
+        if largest < 64 {
+            out.extend_from_slice(&[ACK as u8, largest as u8, delay as u8, 0, span as u8]);
+            return;
+        }
+        if largest < 0x4000 {
+            let [a, b] = ((largest as u16) | 0x4000).to_be_bytes();
+            if span < 64 {
+                out.extend_from_slice(&[ACK as u8, a, b, delay as u8, 0, span as u8]);
+            } else {
+                let [c, d] = ((span as u16) | 0x4000).to_be_bytes();
+                out.extend_from_slice(&[ACK as u8, a, b, delay as u8, 0, c, d]);
+            }
+            return;
+        }
+        let [a, b, c, d] = ((largest as u32) | 0x8000_0000).to_be_bytes();
+        if span < 64 {
+            out.extend_from_slice(&[ACK as u8, a, b, c, d, delay as u8, 0, span as u8]);
+        } else if span < 0x4000 {
+            let [e, f] = ((span as u16) | 0x4000).to_be_bytes();
+            out.extend_from_slice(&[ACK as u8, a, b, c, d, delay as u8, 0, e, f]);
+        } else {
+            out.extend_from_slice(&[ACK as u8, a, b, c, d, delay as u8, 0]);
+            put_varint(out, span);
+        }
+        return;
+    }
     put_varint(out, ACK);
     put_varint(out, largest);
     put_varint(out, delay);
@@ -596,6 +628,87 @@ mod tests {
 
     fn frames(buf: &[u8]) -> Vec<Frame<'_>> {
         Iter::new(buf).map(|f| f.unwrap()).collect()
+    }
+
+    #[test]
+    fn ack_encoding_matches_independent_width_reference() {
+        fn reference_varint(out: &mut Vec<u8>, value: u64) {
+            let width: usize = match value {
+                0..=63 => 1,
+                64..=16383 => 2,
+                16384..=0x3fff_ffff => 4,
+                _ => 8,
+            };
+            let wire = (value | ((width.trailing_zeros() as u64) << (width * 8 - 2))).to_be_bytes();
+            out.extend_from_slice(&wire[8 - width..]);
+        }
+
+        fn check(ranges: &[(u64, u64)], delay: u64) {
+            let mut expected = vec![PING as u8, ACK as u8];
+            let (lo, hi) = ranges[0];
+            reference_varint(&mut expected, hi);
+            reference_varint(&mut expected, delay);
+            reference_varint(&mut expected, ranges.len() as u64 - 1);
+            reference_varint(&mut expected, hi - lo);
+            let mut previous = lo;
+            for &(lo, hi) in &ranges[1..] {
+                reference_varint(&mut expected, previous - hi - 2);
+                reference_varint(&mut expected, hi - lo);
+                previous = lo;
+            }
+            expected.push(PING as u8);
+            for capacity in [0, 1, expected.len() - 1, 1350] {
+                let mut out = Vec::with_capacity(capacity);
+                out.push(PING as u8);
+                put_ack(&mut out, ranges, delay);
+                out.push(PING as u8);
+                assert_eq!(out, expected, "ranges {ranges:?}, delay {delay}");
+                let decoded = frames(&out);
+                assert_eq!(decoded.len(), 3);
+                assert_eq!(decoded[0], Frame::Ping);
+                assert_eq!(decoded[2], Frame::Ping);
+                assert!(matches!(
+                    decoded[1],
+                    Frame::Ack {
+                        largest,
+                        delay: decoded_delay,
+                        first_range,
+                        range_count,
+                        ..
+                    } if largest == hi && decoded_delay == delay
+                        && first_range == hi - lo && range_count == ranges.len() as u64 - 1
+                ));
+            }
+        }
+
+        let edges = [
+            0,
+            1,
+            62,
+            63,
+            64,
+            65,
+            16382,
+            16383,
+            16384,
+            16385,
+            0x3fff_ffff,
+            0x4000_0000,
+            (1 << 62) - 1,
+        ];
+        for largest in edges {
+            for span in edges.into_iter().filter(|&span| span <= largest) {
+                for delay in edges {
+                    check(&[(largest - span, largest)], delay);
+                }
+            }
+        }
+        for delay in edges {
+            check(&[(65536, 131072), (64, 16384), (0, 1)], delay);
+            check(&[(0x4000_0000, (1 << 62) - 1), (2, 16384), (0, 0)], delay);
+            let ranges: Vec<_> = (0..32).rev().map(|i| (i * 100, i * 100 + 65)).collect();
+            check(&ranges, delay);
+        }
     }
 
     #[test]
