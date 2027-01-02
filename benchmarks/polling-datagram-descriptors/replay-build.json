@@ -1,0 +1,26 @@
+{
+  "rustc": "rustc 1.101.0 (4fe83d837 2026-12-22)\nbinary: rustc\ncommit-hash: 4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25\ncommit-date: 2026-12-22\nhost: x86_64-unknown-linux-gnu\nrelease: 1.101.0\nLLVM version: 23.1.8\n",
+  "libc_sha256": "2acd470f5b9977193fac3685fccd4976d09490c48a32123c63a92ccad2d547b2",
+  "binaries": {
+    "native-base": {
+      "sha256": "7db651428890e6aa53f8bd6bec31b40f7b9c8d24f91d4c4fb24f67ae628d379d"
+    },
+    "stub-base": {
+      "sha256": "3fb8f57e33fc479f3dedac846221e22e81e5c3e4d26f46f534c19ab79ef25532"
+    },
+    "native-cand": {
+      "sha256": "f4e51e31c8a9258b7d7ea6a895982f9e4129537f0c0dda6d1a213fe7004ca4ff"
+    },
+    "stub-cand": {
+      "sha256": "11b78c79f1886b464f037a4bc9d64369b65fec118879022700f6697c6121776e"
+    }
+  },
+  "base_source_sha256": "51337be97d0a7085a2e82a79b83aa449261b7c14dfd8b5c8096676f8b7e0d03f",
+  "cand_source_sha256": "ac547e39dd9bed7fd6e39ae433e73856a013c4b38e51ed93cf594a39c6957c31",
+  "profile_flags": [
+    "--edition=2024",
+    "-O",
+    "-Clto=fat",
+    "-Ccodegen-units=1"
+  ]
+}

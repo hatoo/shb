@@ -1,0 +1,66 @@
+#![allow(dead_code)]
+#[path=BUF_RING_PATH]
+mod buf_ring;
+use buf_ring::BufRing;
+use std::{collections::VecDeque,io,net::UdpSocket,os::fd::{AsRawFd,RawFd},hint::black_box};
+type Event=(u64,i32,u32);
+fn result(n:isize)->i32 {
+    if n<0 {-io::Error::last_os_error().raw_os_error().unwrap()} else {n as i32}
+}
+STUB_DECL
+include!("recv.rs");
+fn cpu_ns()->u64 {
+    let mut ts=libc::timespec{tv_sec:0,tv_nsec:0};
+    assert_eq!(unsafe{libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID,&mut ts)},0);
+    ts.tv_sec as u64*1_000_000_000+ts.tv_nsec as u64
+}
+fn main() {
+    let args:Vec<_>=std::env::args().collect();
+    let mode=&args[1];let count:usize=args[2].parse().unwrap();let iterations:usize=args[3].parse().unwrap();
+    assert!((1..=8).contains(&count));
+    let receiver=UdpSocket::bind("127.0.0.1:0").unwrap();
+    receiver.set_nonblocking(true).unwrap();
+    let sender=UdpSocket::bind("127.0.0.1:0").unwrap();
+    sender.connect(receiver.local_addr().unwrap()).unwrap();
+    const PREFIX:usize=16;
+    const CONTROL:usize=unsafe{libc::CMSG_SPACE(4)} as usize;
+    const OFFSET:usize=PREFIX+CONTROL;
+    let mut buffers=BufRing::local(64,65536+OFFSET);
+    let mut cq=VecDeque::with_capacity(16);
+    INIT_BATCH
+    let fd=receiver.as_raw_fd();
+    let datagrams=match mode.as_str(){"empty"=>0,"one"=>1,"burst"=>count,_=>panic!("invalid mode")};
+    let payload=[b'a';1200];let mut received=0usize;
+    let run=|buffers:&mut BufRing,cq:&mut VecDeque<Event>,first:u16 BATCH_ARG| {
+        for i in 0..datagrams {
+            let mut p=payload;
+            p[0]=i as u8;
+            assert_eq!(sender.send(&p).unwrap(),p.len());
+        }
+        let n=recv_datagrams(fd,buffers,first,count,cq,77 CALL_BATCH);
+        assert_eq!(n,datagrams as i32);
+        assert_eq!(cq.len(),datagrams);
+        for i in 0..datagrams {
+            let (tag,len,flags)=cq.pop_front().unwrap();
+            let bid=first+i as u16;
+            assert_eq!((tag,len,flags),(77,(OFFSET+payload.len()) as i32,3|((bid as u32)<<16)));
+            let b=buffers.data(bid,len as usize);
+            assert_eq!(u32::from_ne_bytes(b[0..4].try_into().unwrap()),0);
+            assert_eq!(u32::from_ne_bytes(b[4..8].try_into().unwrap()),0);
+            assert_eq!(u32::from_ne_bytes(b[8..12].try_into().unwrap()),1200);
+            assert_eq!(u32::from_ne_bytes(b[12..16].try_into().unwrap()),0);
+            assert_eq!(b[OFFSET],i as u8);
+            assert_eq!(&b[OFFSET+1..],&payload[1..]);
+            black_box(b);
+        }
+        n as usize
+    };
+    for i in 0..1000 {black_box(run(&mut buffers,&mut cq,(i%8*8) as u16 PASS_BATCH));}
+    let start=cpu_ns();
+    for i in 0..iterations {
+        received+=black_box(run(&mut buffers,&mut cq,(i%8*8) as u16 PASS_BATCH));
+    }
+    let elapsed=cpu_ns()-start;
+    assert_eq!(received,datagrams*iterations);
+    println!("{{\"mode\":\"{}\",\"count\":{},\"iterations\":{},\"received\":{},\"cpu_ns\":{}}}",mode,count,iterations,received,elapsed);
+}
