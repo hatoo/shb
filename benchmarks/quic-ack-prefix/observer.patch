@@ -1,0 +1,38 @@
+diff --git a/src/quic/frame.rs b/src/quic/frame.rs
+index c25c51f..7bf15c9 100644
+--- a/src/quic/frame.rs
++++ b/src/quic/frame.rs
+@@ -186,6 +186,7 @@ impl<'a> Iter<'a> {
+     }
+
+     fn next_frame(&mut self) -> Result<Frame<'a>> {
++        let frame_start = self.buf;
+         let kind = self.varint()?;
+         Ok(match kind {
+             PADDING => {
+@@ -219,6 +220,7 @@ impl<'a> Iter<'a> {
+                     self.varint()?;
+                     self.varint()?;
+                 }
++                capture_ack(&frame_start[..frame_start.len() - self.buf.len()]);
+                 Frame::Ack {
+                     largest,
+                     delay,
+@@ -1074,3 +1076,17 @@ mod tests {
+         assert_eq!(f[1], Frame::NewToken);
+     }
+ }
++
++fn capture_ack(bytes: &[u8]) {
++    use std::io::Write;
++    thread_local! {
++        static OUT: std::cell::RefCell<std::io::BufWriter<std::fs::File>> =
++          std::cell::RefCell::new(std::io::BufWriter::new(std::fs::File::create(
++            std::env::var_os("SHB_ACK_CAPTURE").unwrap()).unwrap()));
++    }
++    OUT.with(|out| {
++        let mut out = out.borrow_mut();
++        out.write_all(&(u16::try_from(bytes.len()).unwrap()).to_le_bytes()).unwrap();
++        out.write_all(bytes).unwrap();
++    });
++}
