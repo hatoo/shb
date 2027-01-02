@@ -1,0 +1,38 @@
+diff --git a/src/quic/frame.rs b/src/quic/frame.rs
+index 64f2544..206368d 100644
+--- a/src/quic/frame.rs
++++ b/src/quic/frame.rs
+@@ -576,6 +576,7 @@ pub fn put_transport_close(out: &mut Vec<u8>, error: u64) {
+
+ /// An ACK covering `ranges`, which must be sorted largest first and not touch
+ pub fn put_ack(out: &mut Vec<u8>, ranges: &[(u64, u64)], delay: u64) {
++    let capture_start = out.len();
+     let (smallest, largest) = ranges[0];
+     put_varint(out, ACK);
+     put_varint(out, largest);
+@@ -588,6 +589,7 @@ pub fn put_ack(out: &mut Vec<u8>, ranges: &[(u64, u64)], delay: u64) {
+         put_varint(out, largest - smallest);
+         prev_smallest = smallest;
+     }
++    capture_ack(&out[capture_start..]);
+ }
+
+ #[cfg(test)]
+@@ -1187,3 +1189,16 @@ mod tests {
+         assert_eq!(f[1], Frame::NewToken);
+     }
+ }
++fn capture_ack(bytes: &[u8]) {
++    use std::io::Write;
++    thread_local! {
++        static OUT: std::cell::RefCell<std::io::BufWriter<std::fs::File>> =
++          std::cell::RefCell::new(std::io::BufWriter::new(std::fs::File::create(
++            std::env::var_os("SHB_ACK_CAPTURE").unwrap()).unwrap()));
++    }
++    OUT.with(|out| {
++        let mut out = out.borrow_mut();
++        out.write_all(&(u16::try_from(bytes.len()).unwrap()).to_le_bytes()).unwrap();
++        out.write_all(bytes).unwrap();
++    });
++}
+\ No newline at end of file

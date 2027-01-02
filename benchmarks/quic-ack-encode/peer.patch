@@ -1,0 +1,13 @@
+diff --git a/benchmarks/h3-header-peer.rs b/benchmarks/h3-header-peer.rs
+index 3259799..b8c7c2d 100644
+--- a/benchmarks/h3-header-peer.rs
++++ b/benchmarks/h3-header-peer.rs
+@@ -106,7 +106,7 @@ async fn run(args: Args) -> Result<()> {
+     ensure!(!args.stop.exists(), "stop file exists");
+     let response: Bytes = std::fs::read(&args.response)?.into();
+     ensure!(
+-        (24..=32768).contains(&response.len()),
++        (24..=1048576).contains(&response.len()),
+         "response size outside bounds"
+     );
+     let log = Arc::new(Mutex::new(BufWriter::new(
